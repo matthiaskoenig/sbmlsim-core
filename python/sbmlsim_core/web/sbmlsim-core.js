@@ -4291,6 +4291,7 @@ var sbmlsimCore = (() => {
     profiles: "profiles",
     correlation: "correlation",
     sensitivity: "sensitivity",
+    sensitivity_matrix: "sensitivityMatrix",
     chains: "chains",
     marginals: "marginals",
     pairs: "pairs"

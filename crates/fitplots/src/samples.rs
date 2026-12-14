@@ -6,8 +6,8 @@
 //! best and the true values, which come in the units of the model, are taken to it.
 
 use sbmlsim_plot::{
-    ColorBar, ColorBarExtend, ColorBarPlacement, ColorScale, ElementKind, Fill, LineType,
-    MarkerType, Orientation, Style,
+    ColorBar, ColorBarExtend, ColorBarPlacement, ColorScale, ElementKind, Fill, HeatmapCells,
+    LineType, MarkerType, Orientation, Style,
 };
 
 use crate::Built;
@@ -481,6 +481,7 @@ pub fn pairs(s: &Samples) -> Built {
                             scale: share_scale(1.0),
                             x_edges: Some(x_edges),
                             y_edges: Some(y_edges),
+                            cells: HeatmapCells::Square,
                         },
                     ));
                 }

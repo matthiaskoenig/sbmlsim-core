@@ -43,6 +43,7 @@
       "elements": [
         {
           "axis": "y",
+          "cells": "circle",
           "columns": [
             "log10_Epo_degradation_BaF3",
             "log10_k_exp_hetero",

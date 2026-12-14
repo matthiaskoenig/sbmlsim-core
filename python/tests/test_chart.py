@@ -828,6 +828,30 @@ def test_heatmap_over_edges() -> None:
         heat.heatmap(None, ["a"], [[1]])
 
 
+def test_heatmap_of_circles() -> None:
+    """A heat map of circles draws a disc per cell, whose area is its magnitude."""
+    chart = Chart()
+    plot = chart.plot()
+    plot.heatmap(
+        ["a", "b"],
+        ["a", "b"],
+        [[1.0, -0.25], [-0.25, 1.0]],
+        scale="coolwarm",
+        low=-1,
+        high=1,
+        center=0,
+        cells="circle",
+    )
+    (circles,) = chart.spec()["plots"][0]["elements"]
+    assert circles["cells"] == "circle"
+    assert chart.svg().count("<circle") == 4
+
+    squares = Chart()
+    squares.plot().heatmap(["c"], ["d"], [[1.0]])
+    assert "cells" not in squares.spec()["plots"][0]["elements"][0]
+    assert "<circle" not in squares.svg()
+
+
 def test_text_size_weight_and_spaces() -> None:
     """A text has a size and a weight of its own and keeps its runs of spaces."""
     chart = Chart()

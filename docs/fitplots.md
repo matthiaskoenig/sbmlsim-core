@@ -59,13 +59,25 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 | `observables` | `observables` | `observables` | evaluation | data with error bars and the best fit over time per panel |
 | `prediction_bands` | `prediction_bands` | `predictionBands` | prediction bands | the median and the nested bands of the prediction of an ensemble over time per panel, the widest band of the observation dashed, with the data |
 | `profiles` | `profiles` | `profiles` | profiles | the profile likelihood of every parameter with the threshold, the interval and the identifiability |
-| `correlation` | `correlation` | `correlation` | correlation | the correlation matrix as a heat map |
+| `correlation` | `correlation` | `correlation` | correlation | the correlation matrix as a matrix of discs (see [Matrices](#matrices)) |
 | `sensitivity` | `sensitivity` | `sensitivity` | sensitivity | the first order and total indices of Sobol or FAST, or `mu_star` and `sigma` of Morris, with their intervals, a panel per output |
+| `sensitivity_matrix` | `sensitivity_matrix` | `sensitivityMatrix` | sensitivity | the same indices as two matrices of discs side by side, a row per parameter and a column per output (see [Matrices](#matrices)) |
 | `chains` | `chains` | `chains` | samples | the trace of the log posterior and of every parameter per chain over the iterations, the burn-in marked, the best and the true values as lines |
 | `marginals` | `marginals` | `marginals` | samples | the density of every parameter after the burn-in as a histogram, the best and the true values as lines |
 | `pairs` | `pairs` | `pairs` | samples | a corner of panels: the densities on the diagonal, every pair of parameters below it as points or a histogram of two dimensions, the best and the true values marked |
 
 A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes, and so does a sensitivity panel whose indices are all zero, of an output which does not vary over the samples. Every title is a default one which `title` replaces, an empty `title` for none; `sensitivity` has no default title.
+
+### Matrices
+
+`correlation` and `sensitivity_matrix` draw a matrix in the style of R's `corrplot` (`cells: circle` of a [heatmap](plot.md#element)): a disc per cell in a light grid, whose colour is the value on the colour bar and whose area (not radius) is its magnitude on that scale, so a value half as large covers half the area. The full disc is 0.9 of the side of a cell.
+
+- **Correlations** take `coolwarm` from -1 (blue) over 0 to 1 (red): the area is the absolute correlation, a full disc at 1 and -1 and none at 0.
+- **Sensitivity indices** take `blues` (from 0.15 of the map, so the disc of a small index stays visible) from 0 to the largest index of both matrices rounded up to 1, 2 or 5 times a power of ten, at most 1: an index of Sobol or FAST is a share of the variance of its output, so 1 is the most it can be (an estimate above 1 takes the full disc), and a problem of many parameters, whose indices are small, still shows them. The effects of Morris have the units of their output, so a disc is the effect relative to the largest of its output and matrix (`mu_star` and `sigma` each), on a scale from 0 to 1, and the cell gives the effect itself in two significant digits.
+- **Numbers**: a cell gives its value with two decimals (`-0.47`, `0.08`) while it is at least 28 pixels wide, a matrix of at most 32 cells along its longer side (a sensitivity matrix counts the columns of both matrices); a larger matrix shows its discs alone, whose values a page reads out under the pointer. The text is light on a dark disc which holds it, else dark. A matrix of at most 20 cells along a side takes 44 pixels a cell, a larger one 900 pixels in all.
+- **No value**: a correlation which is not defined and a parameter without an index of an output (`null` in the input, an estimate the analysis did not give) are grey cells marked `n/a` in muted text, as `n/a` of the bars of `sensitivity`; without numbers (a large matrix) the grey cell alone.
+
+Both triangles of the correlations are drawn, the diagonal included, so a row reads every correlation of its parameter.
 
 ### The width of a figure
 
@@ -178,7 +190,7 @@ The bands of the prediction are nested areas, the narrower ones darker, beneath 
 |---|---|---|
 | `parameters` | list of strings | the parameters |
 | `outputs` | list of outputs | a panel each, `name`, `S1`, `ST` and optional `S1_conf` and `ST_conf` (the keys of `sobol_indices` and `fast_indices`), or for `morris` `mu_star`, `sigma` and optional `mu_star_conf` (the keys of `morris_effects`); the camel case keys of JavaScript are read as well |
-| `method` | string | `sobol`, `fast` or `morris`, for the indices and the axis label |
+| `method` | string | `sobol`, `fast` or `morris`, for the indices and the axis label (the label of the colour bar of `sensitivity_matrix`) |
 | `title` | string | the title |
 
 ### Samples
@@ -226,6 +238,8 @@ The figures of the test inputs of the crate: a fit of the PEtab benchmark proble
 ![Correlations](images/fitplots/correlation.svg)
 
 ![Sensitivity indices](images/fitplots/sensitivity.svg)
+
+![Sensitivity indices as matrices](images/fitplots/sensitivity_matrix.svg)
 
 ![MCMC chains](images/fitplots/chains.svg)
 

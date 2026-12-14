@@ -49,6 +49,7 @@ __all__ = [
     "profiles",
     "residual_boxplot",
     "sensitivity",
+    "sensitivity_matrix",
     "spec",
     "traces",
     "waterfall",
@@ -204,6 +205,16 @@ def sensitivity(input: Mapping[str, Any]) -> Chart:
     `ST_conf`).
     """
     return chart("sensitivity", input)
+
+
+def sensitivity_matrix(input: Mapping[str, Any]) -> Chart:
+    """The first order and total sensitivity indices as two matrices of discs.
+
+    A row per parameter and a column per output, a disc per cell whose area is the index
+    (the input of `sensitivity`); the effects of Morris relative to the largest of their
+    output.
+    """
+    return chart("sensitivity_matrix", input)
 
 
 def chains(input: Mapping[str, Any]) -> Chart:

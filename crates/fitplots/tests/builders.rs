@@ -494,6 +494,7 @@ fn correlation_is_a_heatmap_of_minus_one_to_one() {
     assert_eq!(heat["scale"]["low"], -1.0);
     assert_eq!(heat["scale"]["high"], 1.0);
     assert_eq!(heat["text"][0][1], "-0.50");
+    assert_eq!(heat["cells"], "circle");
     let error = sbmlsim_fitplots::build(
         "correlation",
         &json!({"parameters": ["a"], "matrix": [[1.0, 2.0]]}).to_string(),
@@ -549,6 +550,114 @@ fn sensitivity_draws_first_and_total_order_bars_per_output() {
     assert_eq!(s["plots"][0]["x"]["label"], "Sobol index");
     assert_eq!(s["plots"][0]["y"]["categories"], json!(["k1", "k2"]));
     assert_eq!(s["legends"][0]["groups"], json!(["S1", "ST"]));
+}
+
+/// The values of the cells of a correlation matrix are written while a cell is at least 28
+/// pixels wide, up to 32 parameters; the discs of a larger matrix stand alone.
+#[test]
+fn correlations_carry_their_values_up_to_32_parameters() {
+    for (n, shown) in [(9, true), (32, true), (33, false), (40, false)] {
+        let names: Vec<String> = (0..n).map(|k| format!("p{k}")).collect();
+        let matrix: Vec<Vec<f64>> = (0..n)
+            .map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.1 }).collect())
+            .collect();
+        let s = spec(
+            "correlation",
+            json!({"parameters": names, "matrix": matrix}),
+        );
+        let heat = &elements(&s, 0)[0];
+        assert_eq!(heat.get("text").is_some(), shown, "{n} parameters");
+    }
+}
+
+/// A small negative estimate of an index, or a correlation which rounds to zero, reads `0.00`.
+#[test]
+fn a_value_which_rounds_to_zero_has_no_sign() {
+    let s = spec(
+        "correlation",
+        json!({"parameters": ["a", "b"], "matrix": [[1.0, -0.004], [-0.004, 1.0]]}),
+    );
+    assert_eq!(elements(&s, 0)[0]["text"][0][1], "0.00");
+    let s = spec(
+        "sensitivity_matrix",
+        json!({"parameters": ["k1"], "outputs": [{"name": "A", "S1": [-0.001], "ST": [-0.012]}]}),
+    );
+    assert_eq!(elements(&s, 0)[0]["text"][0][0], "0.00");
+    assert_eq!(elements(&s, 1)[0]["text"][0][0], "-0.01");
+}
+
+#[test]
+fn sensitivity_matrix_is_a_matrix_of_parameters_and_outputs_per_index() {
+    let s = spec(
+        "sensitivity_matrix",
+        json!({"parameters": ["k1", "k2", "k3"], "method": "sobol",
+               "outputs": [{"name": "objective", "S1": [0.06, null, 0.01], "ST": [0.07, null, 0.02]},
+                           {"name": "A", "S1": [0.01, 0.08, 0.0], "ST": [0.02, 0.09, 0.03]}]}),
+    );
+    let plots = s["plots"].as_array().unwrap();
+    assert_eq!(plots.len(), 2);
+    for (k, (key, title)) in [("S1", "S1"), ("ST", "ST")].into_iter().enumerate() {
+        let heat = &elements(&s, k)[0];
+        assert_eq!(heat["id"], key);
+        assert_eq!(heat["kind"], "heatmap");
+        assert_eq!(heat["cells"], "circle");
+        assert_eq!(heat["rows"], json!(["k1", "k2", "k3"]));
+        assert_eq!(heat["columns"], json!(["objective", "A"]));
+        // the scale to the largest index rounded up to 0.1, one for both matrices
+        assert_eq!(heat["scale"]["name"], "blues");
+        assert_eq!(heat["scale"]["low"], 0.0);
+        assert_eq!(heat["scale"]["high"], 0.1);
+        assert!(plots[k]["title"].as_str().unwrap().ends_with(title));
+        assert_eq!(plots[k]["y"]["ticks_visible"] != false, k == 0);
+    }
+    let first = &elements(&s, 0)[0];
+    assert_eq!(numbers(&first["values"][0]), vec![0.06, 0.01]);
+    assert_eq!(first["text"][0][0], "0.06");
+    // a parameter without an index is a cell marked n/a
+    assert_eq!(first["text"][1][0], "n/a");
+    let bar = &plots[1]["colorbar"];
+    assert_eq!(bar["label"], "Sobol index");
+    assert_eq!(
+        numbers(&bar["ticks"]),
+        vec![0.0, 0.02, 0.04, 0.06, 0.08, 0.1]
+    );
+    assert!(plots[0]["colorbar"].is_null());
+}
+
+/// The effects of Morris have the units of their output: the discs are the effects relative to
+/// the largest of their output, the cells the effects themselves.
+#[test]
+fn sensitivity_matrix_of_morris_is_relative_to_the_largest_effect_of_an_output() {
+    let s = spec(
+        "sensitivity_matrix",
+        json!({"parameters": ["k1", "k2"], "method": "morris",
+               "outputs": [{"name": "objective", "mu_star": [1024.0, 256.0], "sigma": [10.0, 40.0]},
+                           {"name": "A", "mu_star": [0.47, 0.094], "sigma": [0.2, 0.1]}]}),
+    );
+    let mu = &elements(&s, 0)[0];
+    assert_eq!(mu["id"], "mu_star");
+    assert_eq!(numbers(&mu["values"][0]), vec![1.0, 1.0]);
+    assert_eq!(numbers(&mu["values"][1]), vec![0.25, 0.2]);
+    assert_eq!(mu["text"][0], json!(["1000", "0.47"]));
+    assert_eq!(mu["text"][1], json!(["260", "0.094"]));
+    let sigma = &elements(&s, 1)[0];
+    assert_eq!(numbers(&sigma["values"][1]), vec![1.0, 0.5]);
+    assert_eq!(sigma["scale"]["high"], 1.0);
+}
+
+#[test]
+fn an_empty_sensitivity_matrix_says_so() {
+    for (input, note) in [
+        (json!({"parameters": ["k1"], "outputs": []}), "no outputs"),
+        (
+            json!({"parameters": [], "outputs": [{"name": "A", "S1": [], "ST": []}]}),
+            "no parameters",
+        ),
+    ] {
+        let s = spec("sensitivity_matrix", input);
+        assert_eq!(s["plots"].as_array().unwrap().len(), 1);
+        assert!(texts(&s, 0).contains(&note.to_owned()), "{note}");
+    }
 }
 
 #[test]

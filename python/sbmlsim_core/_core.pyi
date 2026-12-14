@@ -942,7 +942,7 @@ class PetabProblem:
 
         The design is uniform on the scale the fit searches a parameter; Sobol takes
         `samples` base samples (512), Morris `samples` trajectories (64). The answer is the
-        input of `fitplots.sensitivity` for Sobol.
+        input of `fitplots.sensitivity` and `fitplots.sensitivity_matrix` for Sobol.
         """
 
     def predict(

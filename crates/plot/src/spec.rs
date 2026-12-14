@@ -928,7 +928,7 @@ fn kind_fields(kind: &str) -> Option<&'static [&'static str]> {
         "violin" => &["positions", "densities"],
         "histogram" => &["edges", "counts", "base", "edge_color", "edge_width"],
         "heatmap" => &[
-            "rows", "columns", "values", "text", "scale", "x_edges", "y_edges",
+            "rows", "columns", "values", "text", "scale", "x_edges", "y_edges", "cells",
         ],
         "text" => &[
             "x", "y", "text", "anchor", "size", "weight", "family", "rotation", "baseline", "box",
@@ -1546,6 +1546,11 @@ pub enum ElementKind {
             with = "nums::opt_vec"
         )]
         y_edges: Option<Vec<f64>>,
+        /// How a cell shows its value (since 0.91.0): filled in its colour (`square`, the
+        /// default), or as a disc in its colour in a light grid (`circle`), whose area is the
+        /// magnitude of the value on the scale.
+        #[serde(default, skip_serializing_if = "HeatmapCells::is_square")]
+        cells: HeatmapCells,
     },
     /// A text.
     Text {
@@ -2073,6 +2078,26 @@ pub enum TickSide {
     Top,
     /// Below the bar.
     Bottom,
+}
+
+/// How the cells of a heatmap show their values (since 0.91.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeatmapCells {
+    /// The cell filled in the colour of its value.
+    #[default]
+    Square,
+    /// A disc in the colour of the value at the centre of the cell, in a light grid of the
+    /// cells (a plot of correlations in the style of R's `corrplot`): its area is the
+    /// magnitude of the value on the scale ([`crate::magnitude`]), from none to a disc of 0.9
+    /// of the narrower side of the cell. A cell without a value is filled in its colour.
+    Circle,
+}
+
+impl HeatmapCells {
+    fn is_square(&self) -> bool {
+        *self == HeatmapCells::Square
+    }
 }
 
 /// The ends of a colour bar with a triangle (since 0.33.0).
@@ -2972,6 +2997,7 @@ fn check_kind(p: &str, kind: &ElementKind) -> Result<(), SpecError> {
             scale,
             x_edges,
             y_edges,
+            cells: _,
         } => {
             if let Some(e) = x_edges {
                 check_edges(p, "x_edges", e, columns, "columns")?;

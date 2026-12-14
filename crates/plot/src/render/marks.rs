@@ -896,6 +896,7 @@ pub(crate) fn build(
                 scale,
                 x_edges,
                 y_edges,
+                cells,
             } => heatmap::heatmap_layers(
                 &mut layers,
                 index,
@@ -905,6 +906,7 @@ pub(crate) fn build(
                     text.as_deref(),
                     scale,
                     (x_edges.as_deref(), y_edges.as_deref()),
+                    *cells,
                 ),
                 style,
                 fonts,

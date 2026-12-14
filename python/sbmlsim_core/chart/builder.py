@@ -1611,6 +1611,7 @@ class ChartPlot:
         center: float | None = None,
         log: bool = False,
         gamma: float | None = None,
+        cells: Literal["square", "circle"] = "square",
         label: str | None = None,
         legend: str | None = None,
         id: str | None = None,
@@ -1651,6 +1652,11 @@ class ChartPlot:
             center: the value at the middle of a diverging scale.
             log: whether the scale is logarithmic.
             gamma: the exponent of a power scale, matplotlib's `PowerNorm`.
+            cells: how a cell shows its value: filled in its colour
+                (`square`), or as a disc in its colour in a light grid
+                (`circle`, as R's `corrplot`), whose area is the magnitude of
+                the value on the scale: its distance from `center` over the
+                farther end, else its share from `low` to `high`.
             label: the label in the legend.
             legend: the legend group.
             id: the id, `e<n>` by default.
@@ -1677,20 +1683,22 @@ class ChartPlot:
                 raise ValueError(
                     f"A heat map needs the names or the edges of its {which}."
                 )
-        cells = [_numbers(_magnitude(row)) for row in _rows(values)]
+        numbers = [_numbers(_magnitude(row)) for row in _rows(values)]
         data: dict[str, Any] = {}
         if rows is not None:
             data["rows"] = [str(r) for r in rows]
         if columns is not None:
             data["columns"] = [str(c) for c in columns]
-        data["values"] = cells
+        data["values"] = numbers
         if x_edges is not None:
             data["x_edges"] = _numbers(self._on("x", x_edges))
         if y_edges is not None:
             data["y_edges"] = _numbers(self._on(axis, y_edges))
         if text is not None:
             data["text"] = [[str(t) for t in row] for row in text]
-        data["scale"] = _color_scale(scale, low, high, center, log, cells, gamma)
+        data["scale"] = _color_scale(scale, low, high, center, log, numbers, gamma)
+        if cells != "square":
+            data["cells"] = cells
         return self._add(
             "heatmap",
             data,

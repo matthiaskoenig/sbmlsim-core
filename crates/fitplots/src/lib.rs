@@ -29,6 +29,7 @@ mod bands;
 mod build;
 mod correlation;
 pub mod input;
+mod matrix;
 mod observables;
 mod parameters;
 mod points;
@@ -48,12 +49,12 @@ pub use residuals::{cost_bar, residual_boxplot};
 pub use runs::{traces, waterfall};
 pub use samples::{chains, marginals, pairs};
 pub use sbmlsim_plot::Figure;
-pub use sensitivity::sensitivity;
+pub use sensitivity::{sensitivity, sensitivity_matrix};
 
 use serde::de::DeserializeOwned;
 
 /// The names of the builders, which [`build`] takes.
-pub const PLOTS: [&str; 15] = [
+pub const PLOTS: [&str; 16] = [
     "waterfall",
     "traces",
     "goodness_of_fit",
@@ -66,6 +67,7 @@ pub const PLOTS: [&str; 15] = [
     "profiles",
     "correlation",
     "sensitivity",
+    "sensitivity_matrix",
     "chains",
     "marginals",
     "pairs",
@@ -139,6 +141,7 @@ pub fn figure(plot: &str, input: &str) -> Result<Figure, FitPlotError> {
         "profiles" => profiles(&read(plot, input)?),
         "correlation" => correlation(&read(plot, input)?),
         "sensitivity" => sensitivity(&read(plot, input)?),
+        "sensitivity_matrix" => sensitivity_matrix(&read(plot, input)?),
         "chains" => chains(&read(plot, input)?),
         "marginals" => marginals(&read(plot, input)?),
         "pairs" => pairs(&read(plot, input)?),
