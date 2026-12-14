@@ -4,9 +4,11 @@
 //!
 //! A scan ([`Scan`]) walks a parameter from the optimum towards one of its bounds in the space
 //! the optimizer searches, the other parameters fitted again at every point from the point
-//! before by an optimizer of the fit ([`minimize`]). The step of a scan starts at the scale of
-//! its parameter, `sqrt(2 max_rise)` times the standard error of the Fisher information of the
-//! optimum within `[min_step, max_step]` ([`ScanSettings::first_step`]); a step which raises the
+//! before by an optimizer of the fit ([`crate::minimize`]), whose cost tolerance is relative to
+//! the misfit of the data where the source knows its rows ([`Residuals::data_rows`]). The step
+//! of a scan starts at the scale of its parameter, `sqrt(2 max_rise)` times the standard error
+//! of the Fisher information of the optimum within `[min_step, max_step]`
+//! ([`ScanSettings::first_step`]); a step which raises the
 //! cost by more than `max_rise` is reduced by the curvature its own rise gives, `step *
 //! sqrt(max_rise / (2 rise))`, and walked again, and a step which raises it by little is
 //! enlarged by `step_factor`. A scan ends where the cost crosses the threshold `cost +
@@ -26,7 +28,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CONVERGED, FitError, Objective, Scale, Settings, minimize, numbers};
+use crate::optimize::minimize_data;
+use crate::{CONVERGED, FitError, Objective, Scale, Settings, numbers};
 
 /// A parameter closer to its bound than this, in the space of the optimizer, is at the bound.
 pub const BOUND_TOLERANCE: f64 = 1e-9;
@@ -242,6 +245,14 @@ pub trait Residuals {
 
     /// The length of a residual vector.
     fn length(&self) -> usize;
+
+    /// Which rows of a residual vector are the ones of the data, whose misfit the cost
+    /// tolerance of the fits of the points is relative to (see
+    /// [`crate::Problem::data_rows`]): `None`, the default, where every row is one of the data
+    /// or the source does not know its rows yet.
+    fn data_rows(&self) -> Option<Vec<bool>> {
+        None
+    }
 }
 
 /// A point of a scan: the parameters in the space of the optimizer, the cost and whether it
@@ -408,13 +419,22 @@ impl Scans {
                 .map(|(v, (l, u))| v.max(*l).min(*u))
                 .collect();
             let length = source.length();
+            // the rows of the data of the residuals of a point, which the misfit of the cost
+            // tolerance reads: the held parameter leaves them where they are
+            let data = source.data_rows();
             let mut held = Held {
                 source: &mut *source,
                 theta: theta.clone(),
                 index,
                 failed: HashMap::new(),
             };
-            let minimum = minimize(&mut held, &self.optimizer, &start, &lower, &upper, 0)?;
+            let minimum = minimize_data(
+                &mut held,
+                &self.optimizer,
+                (&start, &lower, &upper),
+                0,
+                data,
+            )?;
             let optimum = held.embed(&minimum.x);
             // the residuals of the optimum are the ones the fit evaluated there, whose failure
             // the fit recorded; they are evaluated again only where the optimizer gives none

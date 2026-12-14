@@ -498,7 +498,9 @@ pub struct Settings {
     /// data ([`crate::Problem::data_rows`]), which is the cost of a weighted least squares:
     /// the rows of the scales of a likelihood and of the priors carry constants (the offset of
     /// every such row, the normalisation of a density), which a relative tolerance of the
-    /// whole cost would be loosened by. The optimizers of basin test the whole cost.
+    /// whole cost would be loosened by. The Levenberg-Marquardt and L-BFGS-B of basin take the
+    /// misfit in their own tests of the cost in the same way, and so does the population of a
+    /// differential evolution.
     pub cost_tolerance: Option<f64>,
     /// The largest number of evaluations of the residuals of a trust region, the `max_nfev`
     /// of scipy: 100 per parameter when it is absent; the points of a difference quotient are
@@ -661,6 +663,8 @@ struct LeastSquares<'a> {
     problem: &'a Problem,
     lower: Vec<f64>,
     upper: Vec<f64>,
+    /// The misfits of the points it evaluated, which the test of the cost reads.
+    misfits: crate::misfit::Misfits,
 }
 
 #[cfg(feature = "native")]
@@ -670,7 +674,9 @@ impl Residual for LeastSquares<'_> {
     type Error = FitError;
 
     fn residual(&self, x: &Vec<f64>) -> Result<Vec<f64>, FitError> {
-        self.problem.residuals(x)
+        let residuals = self.problem.residuals(x)?;
+        self.misfits.note(x, &residuals);
+        Ok(residuals)
     }
 }
 
@@ -695,7 +701,9 @@ impl CostFunction for LeastSquares<'_> {
     type Error = FitError;
 
     fn cost(&self, x: &Vec<f64>) -> Result<f64, FitError> {
-        self.problem.cost(x)
+        // [`Problem::cost`], of the residuals whose misfit it notes
+        let residuals = self.residual(x)?;
+        Ok(0.5 * residuals.iter().map(|value| value * value).sum::<f64>())
     }
 }
 
@@ -763,7 +771,8 @@ fn trust_region(
 }
 
 /// The differential evolution of the settings over the box of the bounds, the run `run` of a
-/// fit; `names` are the parameters a refusal of a bound names.
+/// fit whose rows of the data are `data` (see [`crate::evolution::Config::data`]); `names` are
+/// the parameters a refusal of a bound names.
 ///
 /// # Errors
 ///
@@ -772,13 +781,18 @@ fn evolution(
     evolution: &Evolution,
     settings: &Settings,
     names: &[String],
-    lower: &[f64],
-    upper: &[f64],
+    (lower, upper): (&[f64], &[f64]),
+    data: Option<Vec<bool>>,
     run: u64,
 ) -> Result<crate::evolution::Evolution, FitError> {
     finite_box("differential_evolution", names, lower, upper)?;
-    let config =
-        crate::evolution::Config::of(evolution, settings.max_iterations, lower, upper, run)?;
+    let config = crate::evolution::Config::of(
+        evolution,
+        settings.max_iterations,
+        (lower, upper),
+        data,
+        run,
+    )?;
     Ok(crate::evolution::Evolution::new(config))
 }
 
@@ -942,7 +956,14 @@ impl Driver {
                 Phase::Trust(trust_region(settings, start, lower, upper, &rows)?)
             }
             Algorithm::DifferentialEvolution(evolution) => Phase::Evolving {
-                evolution: self::evolution(&evolution, settings, names, lower, upper, run)?,
+                evolution: self::evolution(
+                    &evolution,
+                    settings,
+                    names,
+                    (lower, upper),
+                    rows.data.clone(),
+                    run,
+                )?,
                 polish: evolution.polish,
             },
             Algorithm::LevenbergMarquardt(_) => {
@@ -1159,16 +1180,29 @@ pub fn minimize<O: Objective>(
     upper: &[f64],
     run: u64,
 ) -> Result<Minimum, O::Error> {
+    minimize_data(objective, settings, (start, lower, upper), run, None)
+}
+
+/// [`minimize`] over residuals whose rows of the data are `data` (see
+/// [`Problem::data_rows`]), whose misfit the tests of the cost are relative to; `None` for
+/// residuals which are all data.
+///
+/// # Errors
+///
+/// As [`minimize`].
+pub(crate) fn minimize_data<O: Objective>(
+    objective: &mut O,
+    settings: &Settings,
+    (start, lower, upper): (&[f64], &[f64], &[f64]),
+    run: u64,
+    data: Option<Vec<bool>>,
+) -> Result<Minimum, O::Error> {
     let names: Vec<String> = (0..lower.len()).map(|k| format!("x{k}")).collect();
-    let mut driver = Driver::new(
-        settings,
-        start,
-        lower,
-        upper,
-        &names,
-        run,
-        crate::trf::Rows::default(),
-    )?;
+    let rows = crate::trf::Rows {
+        profiled: false,
+        data,
+    };
+    let mut driver = Driver::new(settings, start, lower, upper, &names, run, rows)?;
     driver.advance(objective, &mut || None)
 }
 
@@ -1387,31 +1421,45 @@ fn levenberg_marquardt_run(
 ) -> Result<Minimum, FitError> {
     let (lower, upper) = problem.bounds();
     let budget = budget_of(settings);
+    // the test of the cost relative to the misfit, in place of basin's own where the
+    // residuals carry constants
+    let mut change = crate::misfit::CostChange::of(settings, problem.data_rows());
+    let misfits = crate::misfit::Misfits::of(change.as_ref());
+    let solver_settings = crate::misfit::CostChange::basin_settings(settings, change.as_ref());
     // the check of a stop sees the state at the start and at the boundary of every step: its
     // cost is the trace of the run
     let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
     let halt = {
         let stop = stop.clone();
         let trace = Arc::clone(&trace);
+        let misfits = misfits.clone();
         move |state: &PointState<Vec<f64>, f64>| -> Option<ApplicationStop> {
             let mut trace = trace
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             record(&mut trace, state.iter(), current_cost(state));
             drop(trace);
-            stop.stopped()
-                .then(|| ApplicationStop::new("the fit was stopped"))
+            if stop.stopped() {
+                return Some(ApplicationStop::new("the fit was stopped"));
+            }
+            change
+                .as_mut()
+                .and_then(|change| change.check(state, |x| misfits.at(x)))
         }
     };
     let least_squares = LeastSquares {
         problem,
         lower,
         upper,
+        misfits,
     };
-    let mut executor =
-        Executor::from_start(least_squares, levenberg_marquardt!(settings), from.to_vec())
-            .max_iter(settings.max_iterations)
-            .stop_when(halt);
+    let mut executor = Executor::from_start(
+        least_squares,
+        levenberg_marquardt!(&solver_settings),
+        from.to_vec(),
+    )
+    .max_iter(settings.max_iterations)
+    .stop_when(halt);
     if let Some(budget) = budget {
         executor = executor.max_time(budget);
     }
@@ -1433,7 +1481,7 @@ fn levenberg_marquardt_run(
         iterations: result.iter(),
         evaluations: counts.residual_evals.max(counts.cost_evals),
         jacobians: counts.jacobian_evals,
-        status: format!("{:?}", result.report.code()),
+        status: crate::misfit::status(&result.report),
         polish_status: None,
         trace,
     })

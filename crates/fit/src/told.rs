@@ -98,6 +98,13 @@ impl Telling {
         (found.len() == points.len()).then_some(found)
     }
 
+    /// The problem of the residuals, once the tables of the conditions at the start resolved
+    /// its definition.
+    #[must_use]
+    pub fn problem(&self) -> Option<&Problem> {
+        self.problem.as_ref()
+    }
+
     /// Whether a call of [`Telling::residuals`] missed points, or an ask waits for its tell.
     #[must_use]
     pub fn missing(&self) -> bool {

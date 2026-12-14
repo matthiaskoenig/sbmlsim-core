@@ -256,6 +256,10 @@ impl Residuals for CostResiduals<'_> {
     fn length(&self) -> usize {
         self.analyses.length()
     }
+
+    fn data_rows(&self) -> Option<Vec<bool>> {
+        self.analyses.data_rows()
+    }
 }
 
 /// The Fisher information of a parameter set of a document, see the module.

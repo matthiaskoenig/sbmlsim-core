@@ -584,6 +584,69 @@ fn the_cost_tolerance_of_a_benchmark_problem_is_relative_to_its_misfit() {
     assert!(objective < -53.2, "the fit stopped at {objective}");
 }
 
+/// The fit of every parameter of `Fujita_SciSignal2010` from its nominal values by an optimizer
+/// of basin, with the settings of [`fujita_settings`] which it reads, and its objective;
+/// `None` without the PEtab benchmark collection.
+fn fujita_basin_fit(algorithm: sbmlsim_fit::Algorithm) -> Option<(f64, sbmlsim_fit::Fit)> {
+    let executor = fujita()?;
+    let plan = executor.plan();
+    let offset = plan.cost_offset().unwrap();
+    let mut definition = plan.definition(&plan.nominal()).unwrap();
+    definition.jacobian = JacobianChoice::Sensitivities;
+    let full = executor.problem_of(definition, 8).unwrap();
+    let reads = algorithm.method().settings;
+    let mut settings = Settings {
+        algorithm,
+        ..fujita_settings()
+    };
+    if !reads.contains(&"step_tolerance") {
+        settings.step_tolerance = None;
+    }
+    let fit = full.optimize(&settings).unwrap();
+    let objective = fit.cost - offset;
+    eprintln!(
+        "{}: {objective} after {} iterations, {} evaluations ({})",
+        algorithm.name(),
+        fit.iterations,
+        fit.evaluations,
+        fit.status
+    );
+    Some((objective, fit))
+}
+
+/// The Levenberg-Marquardt of basin tests the change of its cost relative to the misfit of the
+/// data, as the trust region does ([`the_cost_tolerance_of_a_benchmark_problem_is_relative_to_its_misfit`]):
+/// relative to the cost, with its offset 7200, it stopped at -53.173 after 157 evaluations,
+/// relative to the misfit it goes on to -53.195 after 373.
+#[test]
+fn the_cost_tolerance_of_the_levenberg_marquardt_of_a_benchmark_problem_is_relative_to_its_misfit()
+{
+    let Some((objective, fit)) = fujita_basin_fit(sbmlsim_fit::Algorithm::LevenbergMarquardt(
+        Default::default(),
+    )) else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    assert_eq!(fit.status, "RelativeCostTolerance");
+    assert!(objective < -53.19, "the fit stopped at {objective}");
+}
+
+/// L-BFGS-B of basin tests the reduction of its cost relative to the misfit of the data: relative
+/// to the cost, with its offset 7200, it stopped at -53.085 after 4 iterations, 7 evaluations,
+/// relative to the misfit it goes on to -53.195 after 171 iterations.
+#[test]
+fn the_cost_tolerance_of_l_bfgs_b_of_a_benchmark_problem_is_relative_to_its_misfit() {
+    let Some((objective, fit)) =
+        fujita_basin_fit(sbmlsim_fit::Algorithm::Lbfgsb(Default::default()))
+    else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    assert_eq!(fit.status, "RelativeCostTolerance");
+    assert!(fit.iterations > 100, "{} iterations", fit.iterations);
+    assert!(objective < -53.19, "the fit stopped at {objective}");
+}
+
 /// A start of the outer parameters of `Fujita_SciSignal2010` (the 31st of the starts of
 /// `docs/petab.md`, a draw up to two decades from the nominal values) from which the
 /// hierarchical fit reaches the lower optimum -66.58.
