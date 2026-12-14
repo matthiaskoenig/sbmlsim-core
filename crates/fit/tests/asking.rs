@@ -12,8 +12,8 @@ mod fixture;
 use fixture::{K, model, pair};
 use sbmlsim_abi::{EngineError, SimulationResult};
 use sbmlsim_fit::{
-    Algorithm, Ask, Asking, Evolution, Fit, JacobianChoice, Opening, Problem, Scale, Settings,
-    Simulation,
+    Algorithm, Ask, Asking, Evolution, Fit, JacobianChoice, Likelihood, NoiseKind, Opening,
+    Problem, Scale, Settings, Simulation,
 };
 
 /// Simulates what a fit asks for on the native engine.
@@ -267,6 +267,38 @@ fn every_optimizer_of_basin_asked_for_its_evaluations_is_the_one_of_the_batch() 
                 fit.iterations
             );
         }
+    }
+}
+
+#[test]
+fn the_cost_tolerance_of_the_misfit_asked_for_its_evaluations_is_the_one_of_the_batch() {
+    // a likelihood whose rows of the scales carry constants: the Levenberg-Marquardt and
+    // L-BFGS-B test the change of their cost relative to the misfit of the data at the
+    // boundary of every step, on the batch and asked for their evaluations alike
+    let mut definition = pair(1.0, 2.0, Scale::Log10);
+    for (row, value) in definition.curves[0].values.iter_mut().enumerate() {
+        *value += if row % 2 == 0 { 0.05 } else { -0.05 };
+    }
+    definition.curves[0].likelihood = Some(Likelihood {
+        distribution: NoiseKind::Normal,
+        noise_column: None,
+    });
+    for algorithm in [
+        Algorithm::LevenbergMarquardt(Default::default()),
+        Algorithm::Lbfgsb(Default::default()),
+    ] {
+        let settings = Settings {
+            algorithm,
+            cost_tolerance: Some(1e-4),
+            gradient_tolerance: Some(1e-14),
+            ..Settings::default()
+        };
+        let problem = Problem::new(definition.clone(), model(), 2).unwrap();
+        let batch = problem.optimize(&settings).unwrap();
+        let opening = Opening::new(definition.clone(), &["model".to_string()]).unwrap();
+        let (fit, _) = drive(Asking::open(opening, settings, Vec::new()));
+        assert_eq!(batch.status, "RelativeCostTolerance", "{algorithm:?}");
+        assert_same(&batch, &fit);
     }
 }
 

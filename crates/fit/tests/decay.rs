@@ -1,7 +1,8 @@
 //! A fit of the decay model `y' = -k y`: its residuals, its jacobian and its optimum.
 
+use sbmlsim_fit::profiling::{Residuals, ScanSettings, Scans};
 use sbmlsim_fit::{
-    Algorithm, JacobianChoice, Likelihood, NoiseKind, Problem, Scale, Settings, Stop,
+    Algorithm, FitError, JacobianChoice, Likelihood, NoiseKind, Problem, Scale, Settings, Stop,
 };
 
 #[path = "support/fixture.rs"]
@@ -334,6 +335,151 @@ fn the_cost_tolerance_of_a_likelihood_is_the_one_of_its_least_squares() {
         fit.x[0],
         least_squares.x[0]
     );
+}
+
+#[test]
+fn the_cost_tolerance_of_basin_of_a_likelihood_is_the_one_of_its_least_squares() {
+    // the optimizers of basin test the change of the cost relative to the cost, which the
+    // constants of the rows of the scales loosen: their test runs relative to the misfit of the
+    // data instead, so a likelihood with a fixed noise stops where its least squares stops
+    let plain = Problem::new(inconsistent_noisy(3.0), model(), 4).unwrap();
+    let likelihood = Problem::new(inconsistent_likelihood(3.0), model(), 4).unwrap();
+    for algorithm in [
+        Algorithm::LevenbergMarquardt(Default::default()),
+        Algorithm::Lbfgsb(Default::default()),
+    ] {
+        let settings = Settings {
+            algorithm,
+            cost_tolerance: Some(1e-4),
+            gradient_tolerance: Some(1e-14),
+            ..Settings::default()
+        };
+        let least_squares = plain.optimize(&settings).unwrap();
+        let fit = likelihood.optimize(&settings).unwrap();
+
+        assert_eq!(
+            least_squares.status, "RelativeCostTolerance",
+            "{algorithm:?}"
+        );
+        assert_eq!(fit.status, least_squares.status, "{algorithm:?}");
+        assert_eq!(fit.iterations, least_squares.iterations, "{algorithm:?}");
+        assert_eq!(fit.evaluations, least_squares.evaluations, "{algorithm:?}");
+        assert!(
+            (fit.x[0] - least_squares.x[0]).abs() < 1e-9,
+            "{algorithm:?}: {} != {}",
+            fit.x[0],
+            least_squares.x[0]
+        );
+    }
+}
+
+#[test]
+fn the_population_of_an_evolution_of_a_likelihood_converges_where_its_least_squares_does() {
+    // the standard deviation of the costs of a population is the one of its misfits, and the
+    // mean of the misfits, not of the costs and their constants, is what it is relative to
+    let plain = Problem::new(inconsistent_noisy(3.0), model(), 4).unwrap();
+    let likelihood = Problem::new(inconsistent_likelihood(3.0), model(), 4).unwrap();
+    let settings = Settings {
+        algorithm: Algorithm::DifferentialEvolution(sbmlsim_fit::Evolution {
+            seed: 7,
+            population: Some(12),
+            polish: false,
+            ..sbmlsim_fit::Evolution::default()
+        }),
+        max_iterations: 200,
+        ..Settings::default()
+    };
+
+    let least_squares = plain.optimize(&settings).unwrap();
+    let fit = likelihood.optimize(&settings).unwrap();
+
+    assert_eq!(least_squares.status, "PopulationConverged");
+    assert_eq!(fit.status, least_squares.status);
+    assert_eq!(fit.iterations, least_squares.iterations);
+    assert_eq!(fit.x, least_squares.x);
+}
+
+/// The fit of `k` and of the initial value of `y` ([`pair`]) of data which the model does not
+/// match, with a normal likelihood of its noise or as its weighted least squares.
+fn pair_inconsistent(likelihood: bool) -> Problem {
+    let mut definition = pair(1.0, 2.0, Scale::Log10);
+    for (row, value) in definition.curves[0].values.iter_mut().enumerate() {
+        *value += if row % 2 == 0 { 0.05 } else { -0.05 };
+    }
+    if likelihood {
+        definition.curves[0].likelihood = Some(Likelihood {
+            distribution: NoiseKind::Normal,
+            noise_column: None,
+        });
+    }
+    Problem::new(definition, model(), 2).unwrap()
+}
+
+/// The residuals of a problem, which a profile walks.
+struct Walked<'a>(&'a Problem);
+
+impl Residuals for Walked<'_> {
+    type Error = FitError;
+
+    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, FitError> {
+        self.0.residuals_failed(points)
+    }
+
+    fn pending(_: &FitError) -> bool {
+        false
+    }
+
+    fn cost(&self, residuals: &[f64]) -> f64 {
+        0.5 * residuals.iter().map(|value| value * value).sum::<f64>()
+    }
+
+    fn length(&self) -> usize {
+        self.0.n_residuals()
+    }
+
+    fn data_rows(&self) -> Option<Vec<bool>> {
+        self.0.data_rows()
+    }
+}
+
+#[test]
+fn the_fit_of_a_point_of_a_profile_of_a_likelihood_is_the_one_of_its_least_squares() {
+    // a point of a profile fits the other parameters again, with the cost tolerance relative to
+    // the misfit of the data where the source knows its rows: the constants of the rows of the
+    // scales neither stop it earlier nor move the point
+    let plain = pair_inconsistent(false);
+    let likelihood = pair_inconsistent(true);
+    let (lower, upper) = plain.bounds();
+    // the costs differ by the constants of the scales alone
+    let constant =
+        likelihood.cost(&likelihood.start()).unwrap() - plain.cost(&plain.start()).unwrap();
+    for tolerance in [1e-1, 1e-2, 1e-3, 1e-4] {
+        let scans = Scans {
+            settings: ScanSettings::default(),
+            lower: lower.clone(),
+            upper: upper.clone(),
+            optimizer: Settings {
+                cost_tolerance: Some(tolerance),
+                ..Settings::default()
+            },
+        };
+        // `k` held next to its optimum, `y` fitted again from far away
+        let theta = vec![-0.5, 0.25];
+        let (x, cost, converged) = scans.point(&mut Walked(&plain), theta.clone(), 0).unwrap();
+        let (y, other, also) = scans.point(&mut Walked(&likelihood), theta, 0).unwrap();
+
+        assert!(converged && also, "{tolerance}");
+        assert!(
+            (x[1] - y[1]).abs() < 1e-9,
+            "{tolerance}: {} != {}",
+            x[1],
+            y[1]
+        );
+        assert!(
+            (other - cost - constant).abs() < 1e-9,
+            "{tolerance}: {other} - {cost} is not {constant}"
+        );
+    }
 }
 
 #[test]

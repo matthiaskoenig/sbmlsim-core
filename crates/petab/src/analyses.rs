@@ -1465,6 +1465,12 @@ impl Residuals for Told {
     fn length(&self) -> usize {
         self.length
     }
+
+    fn data_rows(&self) -> Option<Vec<bool>> {
+        self.telling
+            .problem()
+            .and_then(sbmlsim_fit::Problem::data_rows)
+    }
 }
 
 impl Source for Told {
@@ -1501,6 +1507,10 @@ impl Residuals for Batch<'_> {
 
     fn length(&self) -> usize {
         self.problem.n_residuals()
+    }
+
+    fn data_rows(&self) -> Option<Vec<bool>> {
+        self.problem.data_rows()
     }
 }
 

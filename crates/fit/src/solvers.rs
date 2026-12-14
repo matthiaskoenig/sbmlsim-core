@@ -826,6 +826,7 @@ mod native {
     use super::{finite, gradient_of, sigma_of};
 
     use crate::Settings;
+    use crate::misfit::{CostChange, Misfits};
     use crate::optimize::{Minimum, Stop, best_cost, best_param, budget_of, fault, record};
     use crate::problem::{FitError, Problem};
 
@@ -835,6 +836,8 @@ mod native {
         problem: &'a Problem,
         lower: Vec<f64>,
         upper: Vec<f64>,
+        /// The misfits of the points it evaluated, which the test of the cost reads.
+        misfits: Misfits,
     }
 
     impl CostFunction for Cost<'_> {
@@ -844,6 +847,7 @@ mod native {
 
         fn cost(&self, x: &Vec<f64>) -> Result<f64, FitError> {
             let residuals = finite(self.problem.residuals(x)?);
+            self.misfits.note(x, &residuals);
             Ok(0.5 * crate::loss::dot(&residuals, &residuals))
         }
     }
@@ -854,6 +858,7 @@ mod native {
         fn gradient(&self, x: &Vec<f64>) -> Result<Vec<f64>, FitError> {
             let linearized = self.problem.linearize(x)?;
             let residuals = finite(linearized.residuals);
+            self.misfits.note(x, &residuals);
             Ok(gradient_of(linearized.jacobian, &residuals, x.len()))
         }
     }
@@ -869,28 +874,34 @@ mod native {
     /// Runs a solver of basin over the cost of a problem from a point with the limits of the
     /// settings, and gives its minimum with the residuals of its best point.
     macro_rules! solve {
-        ($cost:expr, $solver:expr, $from:expr, $settings:expr, $stop:expr, $trace:expr) => {{
+        ($cost:expr, $solver:expr, $from:expr, $settings:expr, $stop:expr, $trace:expr, $change:expr) => {{
             let executor = Executor::from_start($cost, $solver, $from.to_vec());
-            solve!(@limits executor, $settings, $stop, $trace)
+            solve!(@limits executor, $settings, $stop, $trace, $change)
         }};
-        ($cost:expr, $solver:expr, state $state:expr, $settings:expr, $stop:expr, $trace:expr) => {{
+        ($cost:expr, $solver:expr, state $state:expr, $settings:expr, $stop:expr, $trace:expr, $change:expr) => {{
             let executor = Executor::new($cost, $solver, $state);
-            solve!(@limits executor, $settings, $stop, $trace)
+            solve!(@limits executor, $settings, $stop, $trace, $change)
         }};
-        (@limits $executor:expr, $settings:expr, $stop:expr, $trace:expr) => {{
+        (@limits $executor:expr, $settings:expr, $stop:expr, $trace:expr, $change:expr) => {{
             let settings: &Settings = $settings;
             let stop: Stop = $stop.clone();
             let trace: Arc<Mutex<Vec<f64>>> = Arc::clone($trace);
+            let (mut change, misfits): (Option<CostChange>, Misfits) = $change;
             // the check of a stop sees the state at the start and at the boundary of every
-            // step: the cost of its best point is the trace of the run
+            // step: the cost of its best point is the trace of the run, and the test of the
+            // cost relative to the misfit runs there in place of basin's own
             let mut executor = $executor.max_iter(settings.max_iterations).stop_when(move |state| {
                 record(
                     &mut trace.lock().unwrap_or_else(PoisonError::into_inner),
                     state.iter(),
                     best_cost(state),
                 );
-                stop.stopped()
-                    .then(|| ApplicationStop::new("the fit was stopped"))
+                if stop.stopped() {
+                    return Some(ApplicationStop::new("the fit was stopped"));
+                }
+                change
+                    .as_mut()
+                    .and_then(|change| change.check(state, |x| misfits.at(x)))
             });
             if let Some(budget) = budget_of(settings) {
                 executor = executor.max_time(budget);
@@ -905,7 +916,7 @@ mod native {
                 result.iter(),
                 counts.cost_evals + counts.residual_evals,
                 counts.gradient_evals + counts.jacobian_evals,
-                format!("{:?}", result.report.code()),
+                crate::misfit::status(&result.report),
             )
         }};
     }
@@ -925,19 +936,25 @@ mod native {
     ) -> Result<Minimum, FitError> {
         let (lower, upper) = problem.bounds();
         let sigma = sigma_of(&lower, &upper);
+        // the test of the cost relative to the misfit, in place of basin's own where the
+        // residuals carry constants
+        let change = CostChange::of(settings, problem.data_rows());
+        let misfits = Misfits::of(change.as_ref());
+        let solver_settings = CostChange::basin_settings(settings, change.as_ref());
         let cost = Cost {
             problem,
             lower,
             upper,
+            misfits: misfits.clone(),
         };
         let trace = Arc::new(Mutex::new(Vec::new()));
         let (x, iterations, evaluations, jacobians, status) = problem.install(|| {
             macro_rules! go {
                 ($solver:expr, from $from:expr) => {
-                    solve!(cost, $solver, $from, settings, stop, &trace)
+                    solve!(cost, $solver, $from, settings, stop, &trace, (change, misfits))
                 };
                 ($solver:expr, state $state:expr) => {
-                    solve!(cost, $solver, state $state, settings, stop, &trace)
+                    solve!(cost, $solver, state $state, settings, stop, &trace, (change, misfits))
                 };
             }
             // the members of a generation are evaluated next to each other on the pool of the
@@ -948,7 +965,12 @@ mod native {
                 };
             }
             Ok::<_, FitError>(super::basin_solver!(
-                settings, run, sigma, from, go, parallel
+                &solver_settings,
+                run,
+                sigma,
+                from,
+                go,
+                parallel
             ))
         })?;
         let residuals = finite(problem.residuals(&x)?);

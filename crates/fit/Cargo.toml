@@ -62,3 +62,6 @@ serde_json.workspace = true
 wat = "1"
 # the two models of `tests/models.rs`, compiled from SBML so that they differ
 sbmlsim-compiler = { path = "../compiler" }
+# the runtime the tests load their models with (`tests/support/fixture.rs`), so that the tests
+# of the crate build on their own (`cargo test -p sbmlsim-fit`)
+sbmlsim-host = { path = "../host", default-features = false, features = ["native", "wasm-runtime"] }

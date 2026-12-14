@@ -10,7 +10,11 @@
 //! as **one** batch of the objective and keeps a trial whose cost is not larger than the one of
 //! its member; the best member is then the first. The evolution stops at `maxiter`
 //! generations, or when the standard deviation of the costs of the population is within
-//! `atol + tol * |mean|` (scipy's `tol` 0.01 and `atol` 0).
+//! `atol + tol * |mean|` (scipy's `tol` 0.01 and `atol` 0). The mean is the one of the misfits
+//! of the members, the costs of the rows of their data ([`crate::misfit`]): the rows of the
+//! scales of a likelihood and of the priors carry constants, which leave the deviation of the
+//! costs as it is and would loosen a tolerance relative to their mean. Where every row is one
+//! of the data the misfits are the costs, scipy's test.
 //!
 //! The draws are the ones of the streams of sbmlsim-core (xoshiro256++), never numpy's: the
 //! initial population is a Latin hypercube of the stream of the seed ([`latin_hypercube`]), and
@@ -45,6 +49,9 @@ pub(crate) struct Config {
     pub cr: f64,
     pub tol: f64,
     pub atol: f64,
+    /// The rows of the data, whose cost the convergence of the population is relative to;
+    /// `None` for every row.
+    pub data: Option<Vec<bool>>,
     pub max_generations: u64,
     pub seed: u64,
     /// The run of a fit, whose stream it draws from.
@@ -61,8 +68,8 @@ impl Config {
     pub(crate) fn of(
         evolution: &crate::Evolution,
         max_iterations: u64,
-        lower: &[f64],
-        upper: &[f64],
+        (lower, upper): (&[f64], &[f64]),
+        data: Option<Vec<bool>>,
         run: u64,
     ) -> Result<Config, FitError> {
         let n = lower.len();
@@ -109,6 +116,7 @@ impl Config {
             cr,
             tol: evolution.tol,
             atol: evolution.atol,
+            data,
             max_generations: max_iterations,
             seed: evolution.seed,
             run,
@@ -119,7 +127,7 @@ impl Config {
 /// Why an evolution stopped.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Status {
-    /// The costs of the population are within `atol + tol * |mean|`.
+    /// The costs of the population are within `atol + tol * |mean|` of their misfits.
     Converged,
     /// The generations of `maxiter`.
     MaxGenerations,
@@ -151,6 +159,8 @@ struct State {
     /// The members in the unit cube, row by row.
     population: Vec<Vec<f64>>,
     costs: Vec<f64>,
+    /// The misfits of the members, the costs of the rows of their data.
+    misfits: Vec<f64>,
     /// The order of the members which the selection of samples shuffles, scipy's
     /// `_random_population_index`.
     index: Vec<usize>,
@@ -210,18 +220,26 @@ impl Evolution {
         })
     }
 
-    /// The costs of members of the unit cube, one batch of the objective.
+    /// The costs and the misfits of members of the unit cube, one batch of the objective.
     fn costs<O: Objective>(
         &self,
         objective: &mut O,
         members: &[Vec<f64>],
-    ) -> Result<Vec<f64>, O::Error> {
+    ) -> Result<(Vec<f64>, Vec<f64>), O::Error> {
         let points: Vec<Vec<f64>> = members.iter().map(|member| self.scaled(member)).collect();
+        let data = self.config.data.as_deref();
         Ok(objective
             .residuals(&points)?
             .iter()
-            .map(|residuals| cost_of(residuals))
-            .collect())
+            .map(|residuals| {
+                let cost = cost_of(residuals);
+                let misfit = match data {
+                    None => cost,
+                    Some(_) => crate::misfit::misfit(data, residuals),
+                };
+                (cost, misfit)
+            })
+            .unzip())
     }
 
     /// Runs the next generation, the evaluation of the initial population first. Gives where
@@ -243,11 +261,12 @@ impl Evolution {
             let cube = latin_hypercube(n, members, &mut stream)
                 .map_err(|err| FitError::Optimizer(err.to_string()))?;
             let population: Vec<Vec<f64>> = cube.chunks(n).map(<[f64]>::to_vec).collect();
-            let costs = self.costs(objective, &population)?;
+            let (costs, misfits) = self.costs(objective, &population)?;
             let mut state = State {
                 stream,
                 population,
                 costs,
+                misfits,
                 index: (0..members).collect(),
                 generation: 0,
                 evaluations: members as u64,
@@ -307,17 +326,18 @@ impl Evolution {
                 }
             }
         }
-        let costs = self.costs(objective, &trials)?;
+        let (costs, misfits) = self.costs(objective, &trials)?;
         state.evaluations += members as u64;
-        for (k, (trial, cost)) in trials.into_iter().zip(costs).enumerate() {
+        for (k, ((trial, cost), misfit)) in trials.into_iter().zip(costs).zip(misfits).enumerate() {
             if cost <= state.costs[k] {
                 state.population[k] = trial;
                 state.costs[k] = cost;
+                state.misfits[k] = misfit;
             }
         }
         promote_lowest(&mut state);
         state.generation += 1;
-        if converged(&state.costs, config.tol, config.atol) {
+        if converged(&state.costs, &state.misfits, config.tol, config.atol) {
             state.status = Some(Status::Converged);
         }
         self.state = Some(state);
@@ -345,23 +365,30 @@ fn promote_lowest(state: &mut State) {
         }
     }
     state.costs.swap(0, lowest);
+    state.misfits.swap(0, lowest);
     state.population.swap(0, lowest);
 }
 
+/// The mean of values.
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len() as f64
+}
+
 /// Whether the costs of a population converged, `converged` of scipy: none is infinite and
-/// their standard deviation is within `atol + tol * |mean|`.
-fn converged(costs: &[f64], tol: f64, atol: f64) -> bool {
+/// their standard deviation is within `atol + tol * |mean|`, the mean of the misfits of the
+/// members, which are their costs where every row is one of the data.
+fn converged(costs: &[f64], misfits: &[f64], tol: f64, atol: f64) -> bool {
     if costs.iter().any(|cost| cost.is_infinite()) {
         return false;
     }
-    let n = costs.len() as f64;
-    let mean = costs.iter().sum::<f64>() / n;
-    let variance = costs
-        .iter()
-        .map(|cost| (cost - mean) * (cost - mean))
-        .sum::<f64>()
-        / n;
-    libm::sqrt(variance) <= atol + tol * mean.abs()
+    let average = mean(costs);
+    let variance = mean(
+        &costs
+            .iter()
+            .map(|cost| (cost - average) * (cost - average))
+            .collect::<Vec<f64>>(),
+    );
+    libm::sqrt(variance) <= atol + tol * mean(misfits).abs()
 }
 
 #[cfg(test)]
@@ -370,8 +397,22 @@ mod tests {
 
     #[test]
     fn a_population_of_one_cost_converged_and_one_of_an_infinite_cost_not() {
-        assert!(converged(&[2.0, 2.0, 2.0], 0.01, 0.0));
-        assert!(!converged(&[1.0, 2.0, 3.0], 0.01, 0.0));
-        assert!(!converged(&[2.0, f64::INFINITY], 0.01, 0.0));
+        let costs = [2.0, 2.0, 2.0];
+        assert!(converged(&costs, &costs, 0.01, 0.0));
+        let costs = [1.0, 2.0, 3.0];
+        assert!(!converged(&costs, &costs, 0.01, 0.0));
+        let costs = [2.0, f64::INFINITY];
+        assert!(!converged(&costs, &costs, 0.01, 0.0));
+    }
+
+    #[test]
+    fn a_population_converges_relative_to_the_misfits_of_its_members() {
+        // a constant of 7000 in every cost: a deviation of 0.8 is within 1e-2 of the mean
+        // cost (70) but not of the mean misfit (1)
+        let costs = [7000.0, 7001.0, 7002.0];
+        let misfits = [0.0, 1.0, 2.0];
+        assert!(converged(&costs, &costs, 0.01, 0.0));
+        assert!(!converged(&costs, &misfits, 0.01, 0.0));
+        assert!(converged(&costs, &misfits, 1.0, 0.0));
     }
 }

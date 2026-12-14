@@ -585,6 +585,24 @@ impl Analyses {
         Ok(placed)
     }
 
+    /// Which rows of the residual vector are the ones of the data: every row of a mapping but
+    /// the rows of the scales of the noise of a likelihood, and no row of a prior, as
+    /// [`sbmlsim_fit::Problem::data_rows`] has them; `None` for a least squares without
+    /// priors, whose rows are all data. The fits of the points of a profile take the cost
+    /// tolerance relative to the misfit of these rows, which the constants of the scales and
+    /// of the priors do not loosen.
+    pub(crate) fn data_rows(&self) -> Option<Vec<bool>> {
+        let mut rows = vec![true; self.length];
+        rows[self.length - self.prior_rows()..].fill(false);
+        if self.document.settings.objective != Objective::LeastSquares {
+            for block in &self.cost.mappings {
+                let scales = block.start + block.measurements;
+                rows[scales..scales + block.measurements].fill(false);
+            }
+        }
+        rows.contains(&false).then_some(rows)
+    }
+
     /// The number of the rows of the priors, the last ones of the residual vector.
     pub(crate) fn prior_rows(&self) -> usize {
         self.cost.priors

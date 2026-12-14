@@ -65,6 +65,7 @@ mod formula;
 mod identifiability;
 mod inner;
 mod loss;
+mod misfit;
 pub mod numbers;
 mod objective;
 mod optimize;

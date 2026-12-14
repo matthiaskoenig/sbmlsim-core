@@ -65,6 +65,7 @@ use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::misfit::CostChange;
 use crate::objective::Objective;
 use crate::optimize::{
     Driver, Halt, Minimum, best_cost, best_param, current_cost, levenberg_marquardt, record,
@@ -427,7 +428,7 @@ impl Marquardt {
             iterations: state.iter(),
             evaluations: counts.residual_evals.max(counts.cost_evals),
             jacobians: counts.jacobian_evals,
-            status: format!("{:?}", report.code()),
+            status: crate::misfit::status(&report),
             polish_status: None,
             trace: trace.to_vec(),
         })
@@ -459,17 +460,21 @@ impl Run for Marquardt {
         evaluations: &Shared,
         stop: bool,
     ) -> Result<Progress, FitError> {
-        let solver = levenberg_marquardt!(&self.settings);
+        // the test of the cost relative to the misfit, in place of basin's own where the
+        // residuals carry constants
+        let change = CostChange::of(&self.settings, problem.data_rows());
+        let settings = CostChange::basin_settings(&self.settings, change.as_ref());
+        let solver = levenberg_marquardt!(&settings);
         let state: PointState<Vec<f64>, f64> = solver.seed(&self.start);
         self.trace.clear();
         attempt(
             solver,
             state,
             self.settings.max_iterations,
-            problem,
-            evaluations,
+            (problem, evaluations),
             stop,
             &mut self.trace,
+            change,
         )
     }
 
@@ -480,15 +485,16 @@ impl Run for Marquardt {
 
 /// An attempt of the Levenberg-Marquardt from its start, as far as the evaluations of the host
 /// reach, noting the cost of its state at the start and at the boundary of every step in
-/// `trace`, as the check of a stop of the batch sees them.
+/// `trace`, as the check of a stop of the batch sees them, where the test of the cost relative
+/// to the misfit (`change`) runs as well.
 fn attempt<So>(
     mut solver: So,
     mut state: PointState<Vec<f64>, f64>,
     max_iterations: u64,
-    problem: &Arc<Problem>,
-    evaluations: &Shared,
+    (problem, evaluations): (&Arc<Problem>, &Shared),
     stop: bool,
     trace: &mut Vec<f64>,
+    mut change: Option<CostChange>,
 ) -> Result<Progress, FitError>
 where
     So: Solver<Told, PointState<Vec<f64>, f64>, Error = ConstraintSolveError<Pending>>,
@@ -525,7 +531,8 @@ where
     loop {
         record(trace, state.iter(), current_cost(&state));
         // the boundary of a step, as `step_once` of the executor of basin checks it: the
-        // iteration limit, then the convergence of the solver
+        // iteration limit, the stops of the application (the test of the misfit, which the
+        // batch runs with the check of a stop), then the convergence of the solver
         if state.iter() >= max_iterations {
             let limit = ExecutionLimit::Iterations {
                 observed: state.iter(),
@@ -534,6 +541,18 @@ where
             return Ok(Marquardt::ended(
                 &state,
                 Termination::Limit(vec![limit]),
+                TerminationStage::Boundary,
+                trace,
+            ));
+        }
+        if let Some(stop) = change.as_mut().and_then(|change| {
+            change.check_told(&state, |x| {
+                lock(evaluations).residuals.get(&key(x)).cloned()
+            })
+        }) {
+            return Ok(Marquardt::ended(
+                &state,
+                Termination::Application(stop),
                 TerminationStage::Boundary,
                 trace,
             ));
@@ -671,7 +690,7 @@ where
         iterations: state.iter(),
         evaluations: counts.cost_evals + counts.residual_evals,
         jacobians: counts.gradient_evals + counts.jacobian_evals,
-        status: format!("{:?}", report.code()),
+        status: crate::misfit::status(report),
         polish_status: None,
         trace: trace.to_vec(),
     })
@@ -705,7 +724,12 @@ impl Run for Stepped {
     ) -> Result<Progress, FitError> {
         let told = Told::new(problem, evaluations);
         let course = &mut self.course;
-        let settings = &self.settings;
+        // the test of the cost relative to the misfit, in place of basin's own where the
+        // residuals carry constants, from the start of the run and then from its checkpoint
+        if course.checkpoint.is_none() {
+            course.change = CostChange::of(&self.settings, problem.data_rows());
+        }
+        let settings = &CostChange::basin_settings(&self.settings, course.change.as_ref());
         let sigma = crate::solvers::sigma_of(&told.lower, &told.upper);
         // the optimizers whose step evaluates a generation whose members do not depend on
         // each other
@@ -756,6 +780,9 @@ struct Course {
     /// The solver, the state and the counts of the evaluations of the optimizer at the
     /// boundary of the last step it completed, `None` until it evaluated its start.
     checkpoint: Option<Vec<u8>>,
+    /// The test of the cost relative to the misfit at the checkpoint, which runs with the
+    /// stops of the executor as it does on the batch.
+    change: Option<CostChange>,
     /// The cost at the start and at the boundary of every step it completed, as the check of
     /// a stop of the batch sees it.
     trace: Vec<f64>,
@@ -778,11 +805,33 @@ impl Course {
         So: Solver<P, S, Error = ConstraintSolveError<Pending>> + Serialize + DeserializeOwned,
         S: State<Param = Vec<f64>, Float = f64> + CountsMirror + Serialize + DeserializeOwned,
     {
+        // the test of the misfit as it was at the checkpoint: a boundary which a step after it
+        // saw again tests nothing again
+        let change = Arc::new(Mutex::new(self.change.clone()));
+        let test = {
+            let change = Arc::clone(&change);
+            let evaluations = Arc::clone(evaluations);
+            move |state: &S| -> Option<ApplicationStop> {
+                change
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_mut()
+                    .and_then(|change| {
+                        change.check_told(state, |x| {
+                            lock(&evaluations)
+                                .residuals
+                                .get(&key(x))
+                                .map(|residuals| crate::solvers::finite(residuals.clone()))
+                        })
+                    })
+            }
+        };
         let mut executor = match &self.checkpoint {
             Some(checkpoint) => Executor::resume_from_checkpoint(problem, restore(checkpoint)?),
             None => Executor::new(problem, solver, state),
         }
-        .max_iter(limits.iterations);
+        .max_iter(limits.iterations)
+        .stop_when(test);
         if let Some(limit) = limits.evaluations {
             executor = executor.max_evaluations(EvaluationKind::Cost, limit);
         }
@@ -804,7 +853,7 @@ impl Course {
                 stepper.state().iter(),
                 best_cost(stepper.state()),
             );
-            self.keep(&stepper, evaluations)?;
+            self.keep(&stepper, evaluations, &change)?;
         }
         loop {
             lock(evaluations).steps += 1;
@@ -815,7 +864,7 @@ impl Course {
                 Ok(StepOutcome::Continue) => {
                     let state = stepper.state();
                     record(&mut self.trace, state.iter(), best_cost(state));
-                    self.keep(&stepper, evaluations)?;
+                    self.keep(&stepper, evaluations, &change)?;
                 }
                 Ok(StepOutcome::Stopped(report)) => {
                     let state = stepper.state();
@@ -833,13 +882,15 @@ impl Course {
         }
     }
 
-    /// Keeps the optimizer at the boundary of a step it completed as its checkpoint, and drops
-    /// the evaluations before it: the steps after it need none of them, but its point and its
-    /// best point, whose residuals the run ends with.
+    /// Keeps the optimizer at the boundary of a step it completed as its checkpoint, with the
+    /// test of the misfit as it is there, and drops the evaluations before it: the steps after
+    /// it need none of them, but its point and its best point, whose residuals the run ends
+    /// with and the test of the misfit reads.
     fn keep<P, So, S>(
         &mut self,
         stepper: &Stepper<P, S, So>,
         evaluations: &Shared,
+        change: &Mutex<Option<CostChange>>,
     ) -> Result<(), FitError>
     where
         So: Solver<P, S> + Serialize,
@@ -851,6 +902,10 @@ impl Course {
                 FitError::Optimizer(format!("could not keep the checkpoint of a step: {error}"))
             })?;
         self.checkpoint = Some(checkpoint);
+        self.change = change
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let kept = [key(state.param()), key(best_param(state))];
         let mut told = lock(evaluations);
         told.residuals.retain(|at, _| kept.contains(at));
