@@ -493,6 +493,12 @@ pub struct Settings {
     /// of scipy, `dF < ftol * F` with a ratio of the reductions above 0.25; no test of the cost
     /// when it is absent, which is the default of the optimizers. See
     /// [`Settings::step_tolerance`] for what a run without either of them costs.
+    ///
+    /// The trust region takes for `F` the misfit of the point, the cost of the rows of its
+    /// data ([`crate::Problem::data_rows`]), which is the cost of a weighted least squares:
+    /// the rows of the scales of a likelihood and of the priors carry constants (the offset of
+    /// every such row, the normalisation of a density), which a relative tolerance of the
+    /// whole cost would be loosened by. The optimizers of basin test the whole cost.
     pub cost_tolerance: Option<f64>,
     /// The largest number of evaluations of the residuals of a trust region, the `max_nfev`
     /// of scipy: 100 per parameter when it is absent; the points of a difference quotient are
@@ -732,8 +738,8 @@ fn halted(halt: Halt) -> crate::trf::Status {
     }
 }
 
-/// The trust region of the settings over the problem of its bounds, of a fit whose problem is
-/// `profiled` over an inner problem or not, see [`Settings::hessian`].
+/// The trust region of the settings over the problem of its bounds, of a fit whose residuals
+/// are `rows`, see [`crate::trf::Rows`].
 ///
 /// # Errors
 ///
@@ -743,7 +749,7 @@ fn trust_region(
     start: &[f64],
     lower: &[f64],
     upper: &[f64],
-    profiled: bool,
+    rows: &crate::trf::Rows,
 ) -> Result<crate::trf::Trf, FitError> {
     if start.len() != lower.len() {
         return Err(FitError::Optimizer(format!(
@@ -752,7 +758,7 @@ fn trust_region(
             lower.len()
         )));
     }
-    let config = crate::trf::Config::of(settings, lower, upper, profiled)?;
+    let config = crate::trf::Config::of(settings, lower, upper, rows)?;
     Ok(crate::trf::Trf::new(config, start))
 }
 
@@ -867,9 +873,9 @@ pub(crate) struct Driver {
     lower: Vec<f64>,
     upper: Vec<f64>,
     phase: Phase,
-    /// Whether the problem of the fit is profiled over an inner problem, which chooses the
-    /// model of the trust region of a polish, see [`Settings::hessian`].
-    profiled: bool,
+    /// What the trust region of a polish knows of the residuals of the problem of the fit,
+    /// see [`crate::trf::Rows`].
+    rows: crate::trf::Rows,
     /// Whether the driver evaluated its first point, before which it does not halt.
     started: bool,
     /// The cost of its point at its start and after every completed step, see [`Fit::trace`].
@@ -914,8 +920,8 @@ impl<O: Objective> Objective for Finite<'_, O> {
 
 impl Driver {
     /// The optimizer of the settings from a point of the search space, the run `run` of a fit
-    /// whose problem is `profiled` over an inner problem or not; `names` are the parameters a
-    /// refusal of a bound names.
+    /// whose residuals are `rows` (profiled over an inner problem or not, and the rows of
+    /// their data); `names` are the parameters a refusal of a bound names.
     ///
     /// # Errors
     ///
@@ -928,12 +934,12 @@ impl Driver {
         upper: &[f64],
         names: &[String],
         run: u64,
-        profiled: bool,
+        rows: crate::trf::Rows,
     ) -> Result<Driver, FitError> {
         refuse_ignored(settings)?;
         let phase = match settings.algorithm {
             Algorithm::TrustRegion => {
-                Phase::Trust(trust_region(settings, start, lower, upper, profiled)?)
+                Phase::Trust(trust_region(settings, start, lower, upper, &rows)?)
             }
             Algorithm::DifferentialEvolution(evolution) => Phase::Evolving {
                 evolution: self::evolution(&evolution, settings, names, lower, upper, run)?,
@@ -958,7 +964,7 @@ impl Driver {
             settings: settings.clone(),
             lower: lower.to_vec(),
             upper: upper.to_vec(),
-            profiled,
+            rows,
             phase,
             started: false,
             trace: Vec::new(),
@@ -999,7 +1005,7 @@ impl Driver {
                             &evolved.x,
                             &self.lower,
                             &self.upper,
-                            self.profiled,
+                            &self.rows,
                         )?;
                         Some(Phase::Polishing { evolved, trf })
                     }
@@ -1147,7 +1153,15 @@ pub fn minimize<O: Objective>(
     run: u64,
 ) -> Result<Minimum, O::Error> {
     let names: Vec<String> = (0..lower.len()).map(|k| format!("x{k}")).collect();
-    let mut driver = Driver::new(settings, start, lower, upper, &names, run, false)?;
+    let mut driver = Driver::new(
+        settings,
+        start,
+        lower,
+        upper,
+        &names,
+        run,
+        crate::trf::Rows::default(),
+    )?;
     driver.advance(objective, &mut || None)
 }
 
@@ -1257,7 +1271,16 @@ pub(crate) fn check_space(
     {
         return Ok(());
     }
-    Driver::new(settings, start, lower, upper, names, 0, false).map(|_| ())
+    Driver::new(
+        settings,
+        start,
+        lower,
+        upper,
+        names,
+        0,
+        crate::trf::Rows::default(),
+    )
+    .map(|_| ())
 }
 
 /// Runs the optimizer of the settings over the problem, from a point of the search space.
@@ -1326,7 +1349,7 @@ pub(crate) fn run(
                 &upper,
                 &names,
                 index,
-                problem.profiled(),
+                crate::trf::Rows::of(problem),
             )?;
             let mut objective = crate::objective::ProblemObjective { problem };
             driver.advance(&mut objective, &mut halt)?

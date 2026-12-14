@@ -329,7 +329,7 @@ The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, exact su
 | `max_seconds` | none | a time budget for the run; the answer is the best point reached (`"MaxTime"`) |
 | `gradient_tolerance` | 1e-8 | `gtol`: converged when `‖g ⊙ v‖∞` is below it, `g = Jᵀr`, `v` the Coleman-Li scaling; zero for no test |
 | `step_tolerance` | none | `xtol`: converged at a step `‖dx‖ < xtol (xtol + ‖x‖)`, tested on every trial step as in scipy |
-| `cost_tolerance` | none | `ftol`: converged at `dF < ftol F` for a step whose actual reduction exceeds a quarter of the predicted one |
+| `cost_tolerance` | none | `ftol`: converged at `dF < ftol F` for a step whose actual reduction exceeds a quarter of the predicted one; `F` is the misfit, the cost of the rows of the data ([below](#the-cost-tolerance-of-a-likelihood)) |
 | `max_evaluations` | 100 per parameter | `max_nfev`: residual evaluations of a trust region, without difference points; the cost evaluations of an optimizer of basin |
 | `loss` | `"linear"` | scipy's `loss` of the trust region: `"linear"`, `"soft_l1"`, `"huber"`, `"cauchy"` or `"arctan"`. Changes the steps, not the residuals or the answered cost. The loss of the residuals is the `loss` of [the request](#the-request-fit1) |
 | `f_scale` | 1 | scipy's `f_scale`: the cost is `0.5 C² Σ ρ(r² / C²)` |
@@ -341,6 +341,12 @@ The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, exact su
 A residual that is not finite (a `pk` half-life without terminal phase, a `NaN` from the host) is `FAILED_RESIDUAL` for the optimizers, with a zero Jacobian row; an analysis of such a point is refused.
 
 Without `step_tolerance` and `cost_tolerance` the last iterations chase the integration noise. sbmlsim sets all three tolerances to the integrator's relative tolerance, at least `1e-8`, as does a [PEtab fit](petab.md#the-fit).
+
+#### The cost tolerance of a likelihood
+
+The trust region tests its `cost_tolerance` against the misfit of the point, the half sum of squares of the rows of its data: the deviations of the measurements over their standard deviations. The rows of the scales of a likelihood (`sqrt(2 (ln sigma + c) + LIKELIHOOD_OFFSET)` per measurement, those of an inner problem included) and the rows of the priors are left out. Of a weighted least squares without priors the misfit is the cost, so the test is scipy's. The rows left out carry constants: `LIKELIHOOD_OFFSET / 2` per measurement, the offset of a prior, and the normalisation of a density (`ln sqrt(2 pi)`, and `ln sigma`, which moves with the units of the data). A tolerance relative to the whole cost is loosened by them. On `Fujita_SciSignal2010` the cost of the optimum is 7147, the constant 7200 of its 144 measurements over a negative log-likelihood of -53.2, while its misfit is about 380. A step which reduced the cost by less than `ftol * 7147` stopped the fit, 19 times looser than `ftol` of the misfit, in a valley where every step gains little ([the numbers](petab.md#the-cost-tolerance)).
+
+The misfit is scipy's cost of the data alone, as invariant as that to a constant or to the units of the data. fides tests the change of the negative log-likelihood itself, `|dF| < fatol + frtol |F|` (`1e-8` both by default), which pyPESTO passes on; that relative part moves with the normalisation of the density. The optimizers of basin (`lbfgsb`, `levenberg_marquardt`) test their own change of the whole cost.
 
 `algorithm` is a name (`"lbfgsb"`, default options) or a block of the name with its options (`{"lbfgsb": {"memory": 20}}`). An unknown name or option is refused by name, and so is a field of the settings the optimizer would ignore (a `loss` of the Levenberg-Marquardt, a `step_tolerance` of L-BFGS-B). `sbmlsim_core.FIT_METHODS` gives the table below per name: `kind`, the `settings` read, `options`, `uses_start`, `finite_bounds`.
 

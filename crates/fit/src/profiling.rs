@@ -352,7 +352,7 @@ impl Scans {
             &self.upper,
             &names,
             0,
-            false,
+            crate::trf::Rows::default(),
         )
         .map(|_| ())
     }
