@@ -123,3 +123,18 @@ The models: hctz (28 states), midazolam (38), repeated_dose (an oral dose every 
 - **Agreement:** the engine at rtol 1e-10 against roadrunner at rtol 1e-12, within `1e-12 + 1e-7 |c|`, or with its largest excess at most 1 % above that of roadrunner at rtol 1e-10 with the same linear solver. Every model passes, dense and sparse.
 
 `js/bench.mjs` reads `engine.wasm` from `SBMLSIM_CORE_RUNTIME`, else `js/runtime`. roadrunner's KLU baseline is a `roadrunner-sparsedq` build when `SBMLSIM_CORE_SPARSEDQ_BUILD` names its `site-packages` directory (or `--sparse-build` is given), else the KLU of the libroadrunner 2.12 in the environment.
+
+## Large models in V8
+
+V8 compiles `model.wasm` lazily with its baseline compiler Liftoff and compiles a function which runs often again with its optimizing compiler TurboFan on background threads; the function runs its Liftoff code until the TurboFan code is ready. Per call on mp_flat (919 states) and Chen 2009 (500 states), Node 24 and wasmtime on one core, in µs:
+
+| | mp_flat `model_jac` | mp_flat `model_rhs` | mp_flat `model_lu_solve` | Chen `model_jac` | Chen `model_rhs` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TurboFan | 7.2 | 3.1 | 3.3 | 1.40 | 1.16 |
+| Liftoff | 11.0 | 4.2 | 4.3 | 2.2 | 1.7 |
+| wasmtime | 7.4 | 3.0 | 5.7 | 1.74 | 1.58 |
+
+- **Once compiled** by TurboFan the large functions are as fast as in wasmtime, and a simulation in Node takes the time of the native engine (Chen 37 against 39 ms, mp_flat 42 against 43 ms). In a simulation of mp_flat `model_jac` takes 0.3 % of the time (44 calls), the solve of the sparse LU 22 %, `model_rhs` 14 % and `pow` of mathlib 10 %.
+- **Timing a function in Node:** a few thousand calls in a process pinned to one core time the Liftoff code while TurboFan compiles on the same core, 25 µs per call of the `model_jac` of mp_flat, whose 189 kB TurboFan compiles in about 100 ms. Time after the tier-up, or with `--no-liftoff` (the TurboFan code from the first call) and `--liftoff-only`.
+- **Splitting `model_rhs` and `model_jac`** below the limits of an engine makes them slower in both tiers, since every helper computes the lets it reads again: the `model_jac` of mp_flat takes 8.4 µs with helpers of 64 KiB and 9.0 µs with helpers of 16 KiB, its `model_rhs` 4.6 µs with helpers of 16 KiB. They stay one function up to `MAX_FUNCTION_BYTES`.
+- **The refactorization of the sparse LU** is cut at its columns into helpers of at most 16 KiB (`LU_REFACTOR_BYTES`), which share nothing but the arrays: TurboFan compiles them in parallel and Cranelift faster in total, at the same time per simulation. The first ten simulations in a fresh Node process take 14 % (one core) and 6 % (four cores) less time on Chen, 5 % and 2 % less on mp_flat; wasmtime compiles Chen in 28 % and mp_flat in 7 % less time (898 against 1255 ms and 990 against 1067 ms, without the cache), and in 246 against 898 ms and 388 against 526 ms with parallel compilation. The first simulation of Chen on one core takes 7 % longer, since the compilations of the helpers share the core with it; 16 KiB is the best of 16, 32, 64 and 128 KiB for the first simulation on one core and ties them otherwise.

@@ -79,7 +79,8 @@ pub use kernel::emit_kernel;
 use split::{Branch, End, Guard, Signature, Stmt, Tail};
 use wasm::{Ctx, ModuleBuilder};
 pub use wasm::{
-    Limits, MAX_FUNCTION_BYTES, MAX_LOCALS, MAX_LU_KERNEL_STATEMENTS, is_above_the_limits,
+    LU_REFACTOR_BYTES, Limits, MAX_FUNCTION_BYTES, MAX_LOCALS, MAX_LU_KERNEL_STATEMENTS,
+    is_above_the_limits,
 };
 
 /// The reason of a difference quotient which was asked for.
