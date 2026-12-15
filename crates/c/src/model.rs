@@ -1,4 +1,6 @@
-//! [`CModel`], the functions of a compiled C model as the [`ModelFns`] of the engine.
+//! [`CModel`], the functions of a native model in the C ABI as the [`ModelFns`] of the engine:
+//! those of a library of the C target ([`CModel::new`]) or those the JIT compiled
+//! (`crate::jit`), which have the same signatures.
 
 use std::os::raw::c_int;
 use std::sync::Arc;
@@ -10,11 +12,11 @@ use sbmlsim_sparse_lu::{Kernel, RefactorFn, SolveFn};
 use crate::emit::{ROOTS_INDEPENDENT, symbol_prefix};
 use crate::{CError, Library};
 
-type Defaults = unsafe extern "C" fn(*mut f64, *mut f64);
-type ParameterColumn =
+pub(crate) type Defaults = unsafe extern "C" fn(*mut f64, *mut f64);
+pub(crate) type ParameterColumn =
     unsafe extern "C" fn(u32, f64, *const f64, *const f64, *mut f64, u32) -> c_int;
 type Sizes = unsafe extern "C" fn(*mut u32);
-enum Callback<P, H> {
+pub(crate) enum Callback<P, H> {
     Plain(P),
     History(H),
 }
@@ -32,20 +34,28 @@ macro_rules! invoke {
         }
     };
 }
-struct Functions {
-    defaults: Defaults,
-    init: callback!((f64, *mut f64, *mut f64, *const u8)),
-    rhs: callback!((f64, *const f64, *const f64, *mut f64)),
-    jac: callback!((f64, *const f64, *const f64, *mut f64)),
-    jac_p: Option<ParameterColumn>,
-    roots: callback!((f64, *const f64, *const f64, *mut f64)),
-    trigger: callback!((u32,f64,*const f64,*const f64)->c_int),
-    priority: callback!((u32,f64,*const f64,*const f64)->f64),
-    delay: callback!((u32,f64,*const f64,*const f64)->f64),
-    event_values: callback!((u32, f64, *const f64, *const f64, *mut f64)),
-    event_apply: callback!((u32, f64, *const f64, *mut f64, *mut f64)),
-    selections: callback!((f64, *const f64, *const f64, *const u8, *mut f64)),
-    assign: callback!((f64, *mut f64, *mut f64)),
+pub(crate) struct Functions {
+    pub(crate) defaults: Defaults,
+    pub(crate) init: callback!((f64, *mut f64, *mut f64, *const u8)),
+    pub(crate) rhs: callback!((f64, *const f64, *const f64, *mut f64)),
+    pub(crate) jac: callback!((f64, *const f64, *const f64, *mut f64)),
+    pub(crate) jac_p: Option<ParameterColumn>,
+    pub(crate) roots: callback!((f64, *const f64, *const f64, *mut f64)),
+    pub(crate) trigger: callback!((u32,f64,*const f64,*const f64)->c_int),
+    pub(crate) priority: callback!((u32,f64,*const f64,*const f64)->f64),
+    pub(crate) delay: callback!((u32,f64,*const f64,*const f64)->f64),
+    pub(crate) event_values: callback!((u32, f64, *const f64, *const f64, *mut f64)),
+    pub(crate) event_apply: callback!((u32, f64, *const f64, *mut f64, *mut f64)),
+    pub(crate) selections: callback!((f64, *const f64, *const f64, *const u8, *mut f64)),
+    pub(crate) assign: callback!((f64, *mut f64, *mut f64)),
+}
+
+/// The owner of the code of the functions, which lives as long as a clone of the model.
+pub(crate) enum Code {
+    /// A shared library of the C target.
+    Library(Arc<Library>),
+    /// The functions the JIT compiled.
+    Jit(#[allow(dead_code, reason = "it holds the code")] Arc<crate::jit::Code>),
 }
 
 /// The lengths of the vectors the functions read and write.
@@ -65,8 +75,8 @@ struct Inner {
     roots_independent_of_algebraic: bool,
     lengths: Lengths,
     sizes: ModelSizes,
-    /// Holds the library of the functions.
-    _library: Arc<Library>,
+    /// Holds the code of the functions.
+    code: Code,
 }
 
 /// The model of a [`Library`] of the C of [`crate::generate`]: its functions as the
@@ -93,10 +103,12 @@ impl Clone for CModel {
 
 impl std::fmt::Debug for CModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CModel")
-            .field("library", &self.inner._library.path())
-            .field("sizes", &self.inner.sizes)
-            .finish()
+        let mut d = f.debug_struct("CModel");
+        match &self.inner.code {
+            Code::Library(library) => d.field("library", &library.path()),
+            Code::Jit(_) => d.field("code", &"jit"),
+        };
+        d.field("sizes", &self.inner.sizes).finish()
     }
 }
 
@@ -172,15 +184,6 @@ impl CModel {
                     .symbol::<unsafe extern "C" fn() -> u32>(&name(ROOTS_INDEPENDENT))
                     .is_ok_and(|certified| certified() == description.n_algebraic)
             };
-        let lengths = Lengths {
-            states: sizes.states as usize,
-            parameters: sizes.parameters as usize,
-            memory: (sizes.parameters + sizes.constants) as usize,
-            selections: sizes.selections as usize,
-            entries: sizes.jacobian_entries as usize,
-            roots: sizes.roots as usize,
-            assignments: sizes.assignments.iter().map(|&n| n as usize).collect(),
-        };
         // SAFETY: the kernels of `lu_kernel.rs` have these signatures, and the library stays
         // loaded with `Inner` as long as a clone of the model hands them out
         let kernel = unsafe {
@@ -198,7 +201,35 @@ impl CModel {
                 _ => None,
             }
         };
-        Ok(CModel {
+        Ok(CModel::assemble(
+            functions,
+            sizes,
+            roots_independent_of_algebraic,
+            kernel,
+            has_history,
+            Code::Library(library),
+        ))
+    }
+
+    /// The model of `functions`, whose code `code` holds, of the sizes `sizes`.
+    pub(crate) fn assemble(
+        functions: Functions,
+        sizes: ModelSizes,
+        roots_independent_of_algebraic: bool,
+        kernel: Option<Kernel>,
+        has_history: bool,
+        code: Code,
+    ) -> CModel {
+        let lengths = Lengths {
+            states: sizes.states as usize,
+            parameters: sizes.parameters as usize,
+            memory: (sizes.parameters + sizes.constants) as usize,
+            selections: sizes.selections as usize,
+            entries: sizes.jacobian_entries as usize,
+            roots: sizes.roots as usize,
+            assignments: sizes.assignments.iter().map(|&n| n as usize).collect(),
+        };
+        CModel {
             kernel,
             history: has_history.then(Default::default),
             inner: Arc::new(Inner {
@@ -206,9 +237,14 @@ impl CModel {
                 roots_independent_of_algebraic,
                 lengths,
                 sizes,
-                _library: library,
+                code,
             }),
-        })
+        }
+    }
+
+    /// Whether the functions are those of the JIT rather than of a library of the C target.
+    pub fn is_jit(&self) -> bool {
+        matches!(self.inner.code, Code::Jit(_))
     }
 
     /// The model without the compiled kernels of the sparse solver, which then runs its

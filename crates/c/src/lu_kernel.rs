@@ -25,17 +25,25 @@ pub const MAX_KERNEL_STATEMENTS: usize = 400_000;
 /// The suffix of the names of the functions of the kernel after the prefix of the model.
 pub(crate) const KERNEL_INFIX: &str = "lu_";
 
-/// The C of the kernels of the sparse solver of the model of `description` with the prefix
-/// `prefix` of its functions (`<prefix>lu_refactor`, `<prefix>lu_solve`,
-/// `<prefix>lu_fingerprint`), or `None` for a model the engine does not integrate with the
-/// sparse solver by default (at most [`SPARSE_THRESHOLD`] states), a DAE, a model with
-/// delays and a kernel above [`MAX_KERNEL_STATEMENTS`].
-pub(crate) fn kernel_source(description: &ModelDescription, prefix: &str) -> Option<String> {
+/// The factorization whose kernels the library of the model of `description` carries (see
+/// [`kernel_source`]), or `None` for a model the engine does not integrate with the sparse
+/// solver by default (at most [`SPARSE_THRESHOLD`] states), a DAE, a model with delays and a
+/// kernel above [`MAX_KERNEL_STATEMENTS`]. The C target writes it as C, the JIT
+/// (`jit.rs`) as native code.
+pub(crate) fn kernel_numeric(description: &ModelDescription) -> Option<Numeric> {
     let n = description.states.len();
     if n <= SPARSE_THRESHOLD || description.n_algebraic != 0 || description.n_delays != 0 {
         return None;
     }
     let pattern = description.jacobian.pattern();
     let numeric = Numeric::for_kernel(n, &pattern.col_ptr, &pattern.row_idx, &mut Amd::new())?;
-    numeric.kernel_source(&format!("{prefix}{KERNEL_INFIX}"), MAX_KERNEL_STATEMENTS)
+    numeric.has_kernel(MAX_KERNEL_STATEMENTS).then_some(numeric)
+}
+
+/// The C of the kernels of the sparse solver of the model of `description` with the prefix
+/// `prefix` of its functions (`<prefix>lu_refactor`, `<prefix>lu_solve`,
+/// `<prefix>lu_fingerprint`), or `None` where [`kernel_numeric`] has none.
+pub(crate) fn kernel_source(description: &ModelDescription, prefix: &str) -> Option<String> {
+    kernel_numeric(description)?
+        .kernel_source(&format!("{prefix}{KERNEL_INFIX}"), MAX_KERNEL_STATEMENTS)
 }

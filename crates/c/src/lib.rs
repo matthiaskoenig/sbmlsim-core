@@ -65,6 +65,7 @@ mod cuda;
 mod emit;
 mod history;
 mod history_emit;
+mod jit;
 mod lu_kernel;
 mod model;
 mod qfunction;
@@ -78,6 +79,7 @@ pub use emit::{
     CSource, MAX_NESTING, generate, generate_document, generate_document_with_options,
     generate_document_with_parameter_jacobian, generate_model, generate_with, symbol_prefix,
 };
+pub use jit::{JitModel, jit, jit_document, jit_document_with_options, jit_model};
 pub use lu_kernel::MAX_KERNEL_STATEMENTS;
 pub use model::CModel;
 pub use qfunction::{
@@ -96,6 +98,15 @@ pub enum CError {
         /// The feature.
         feature: String,
     },
+    /// A model the JIT does not compile, which the C target compiles.
+    #[error("the JIT does not support {feature}")]
+    JitUnsupported {
+        /// The feature.
+        feature: String,
+    },
+    /// The JIT failed (an unsupported host, or executable memory refused).
+    #[error("the JIT failed: {0}")]
+    Jit(String),
     /// The C compiler does not start.
     #[error("the C compiler `{command}` was not found (set CC to a C compiler)")]
     NoCompiler {

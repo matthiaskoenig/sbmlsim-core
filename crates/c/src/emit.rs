@@ -124,7 +124,10 @@ pub(crate) fn model_of(sbml: &str, driven: &[String]) -> Result<Model, CError> {
     document_model(&doc, driven)
 }
 
-fn document_model(doc: &sbmlsim_sbml::Document, driven: &[String]) -> Result<Model, CError> {
+pub(crate) fn document_model(
+    doc: &sbmlsim_sbml::Document,
+    driven: &[String],
+) -> Result<Model, CError> {
     let model = sbmlsim_ir::build(doc).map_err(|e| CError::Model(e.to_string()))?;
     sbmlsim_ir::driven::apply(model, driven).map_err(|e| CError::Model(e.to_string()))
 }
@@ -196,9 +199,9 @@ pub(crate) fn prepare(
     Ok((plan, description, independent_roots))
 }
 
-type NativePlan = (Plan, Option<Program>);
+pub(crate) type NativePlan = (Plan, Option<Program>);
 
-fn prepare_ordinary(
+pub(crate) fn prepare_ordinary(
     model: &Model,
     optimized: bool,
     choice: JacobianChoice,
@@ -297,7 +300,7 @@ pub fn symbol_prefix(id: &str) -> String {
 }
 
 /// Whether an expression of the model reads its history.
-fn reads_history(model: &Model, discontinuities: &[Expr]) -> bool {
+pub(crate) fn reads_history(model: &Model, discontinuities: &[Expr]) -> bool {
     fn reads(e: &Expr) -> bool {
         match e {
             Expr::Number(_) | Expr::Bool(_) | Expr::Symbol(_) => false,
@@ -1461,12 +1464,69 @@ fn indexed(
     });
 }
 
+/// The statements of `event_apply` of one event, written by the C target ([`Body`]) and by the
+/// JIT (`jit.rs`) alike, so both apply an event with the same operations in the same order.
+pub(crate) trait EventSink {
+    /// A value kept for the rest of the event.
+    type Local: Clone;
+    /// Evaluates the assignment rules into locals, which later reads of their targets take.
+    fn assign_locals(&mut self, model: &Model);
+    /// Forgets the locals of the assignment rules: later reads take the memory.
+    fn forget_rules(&mut self);
+    /// The value of `s` now (its local, else its memory), kept.
+    fn keep_symbol(&mut self, s: Symbol) -> Self::Local;
+    /// `target = values[j]`.
+    fn store_value(&mut self, target: Symbol, j: usize);
+    /// `target = values[j] * now`.
+    fn store_scaled(&mut self, target: Symbol, j: usize, now: &Self::Local);
+    /// `target = now != to ? values[j] * now / to : values[j]`.
+    fn store_rescaled(&mut self, target: Symbol, j: usize, now: &Self::Local, to: &Self::Local);
+    /// `if (from != to) target = target * from / to`.
+    fn rescale(&mut self, target: Symbol, from: &Self::Local, to: &Self::Local);
+}
+
+impl EventSink for Body {
+    type Local = String;
+    fn assign_locals(&mut self, model: &Model) {
+        Body::assign_locals(self, model);
+    }
+    fn forget_rules(&mut self) {
+        Body::forget_rules(self);
+    }
+    fn keep_symbol(&mut self, s: Symbol) -> String {
+        self.keep(&Expr::Symbol(s))
+    }
+    fn store_value(&mut self, target: Symbol, j: usize) {
+        let target = self.address(target);
+        self.line(&format!("{target} = values[{j}];"));
+    }
+    fn store_scaled(&mut self, target: Symbol, j: usize, now: &String) {
+        let target = self.address(target);
+        self.line(&format!("{target} = values[{j}] * {now};"));
+    }
+    fn store_rescaled(&mut self, target: Symbol, j: usize, now: &String, to: &String) {
+        let target = self.address(target);
+        self.open(&format!("if ({now} != {to})"));
+        self.line(&format!("{target} = values[{j}] * {now} / {to};"));
+        self.close("");
+        self.open("else");
+        self.line(&format!("{target} = values[{j}];"));
+        self.close("");
+    }
+    fn rescale(&mut self, target: Symbol, from: &String, to: &String) {
+        let target = self.address(target);
+        self.open(&format!("if ({from} != {to})"));
+        self.line(&format!("{target} = {target} * {from} / {to};"));
+        self.close("");
+    }
+}
+
 /// The body of `event_apply` for the event `e`, as `model_event_apply` of `model.wasm`
 /// (`sbmlsim_codegen`): the assignments in document order, those of compartments last; a
 /// species of a concentration gets the amount of its value times its compartment as it is at
 /// its turn; a species which stores its concentration is rescaled by its compartment before
 /// over after the event, when the compartment changed. The values are in `values`.
-fn event_apply(model: &Model, e: &Event, f: &mut Body) {
+pub(crate) fn event_apply<S: EventSink>(model: &Model, e: &Event, f: &mut S) {
     let is_compartment = |s: Symbol| matches!(model.entity(s).kind, EntityKind::Compartment);
     let is_rule_target = |s: Symbol| model.assignment_rules.iter().any(|a| a.target == s);
     // the states which store a concentration, with their compartments
@@ -1487,7 +1547,7 @@ fn event_apply(model: &Model, e: &Event, f: &mut Body) {
             compartments.push(*c);
         }
     }
-    let lookup = |list: &[(Symbol, String)], c: Symbol| {
+    let lookup = |list: &[(Symbol, S::Local)], c: Symbol| {
         list.iter()
             .find(|(s, _)| *s == c)
             .map(|(_, l)| l.clone())
@@ -1495,19 +1555,19 @@ fn event_apply(model: &Model, e: &Event, f: &mut Body) {
     };
     // the compartments before the assignments
     let mut rules_current = false;
-    let before: Vec<(Symbol, String)> = if compartments.is_empty() {
+    let before: Vec<(Symbol, S::Local)> = if compartments.is_empty() {
         Vec::new()
     } else {
         f.assign_locals(model);
         rules_current = true;
         compartments
             .iter()
-            .map(|c| (*c, f.keep(&Expr::Symbol(*c))))
+            .map(|c| (*c, f.keep_symbol(*c)))
             .collect()
     };
     // the assignments in document order, the compartments last; the amounts of the species
     // which store their concentration are kept in locals until the compartments are known
-    let mut amounts: Vec<(Symbol, usize, String)> = Vec::new();
+    let mut amounts: Vec<(Symbol, usize, S::Local)> = Vec::new();
     let order = e
         .assignments
         .iter()
@@ -1520,9 +1580,8 @@ fn event_apply(model: &Model, e: &Event, f: &mut Body) {
                 .filter(|(_, a)| is_compartment(a.target)),
         );
     for (j, a) in order {
-        let target = f.address(a.target);
         let Some(c) = a.compartment else {
-            f.line(&format!("{target} = values[{j}];"));
+            f.store_value(a.target, j);
             rules_current = false;
             continue;
         };
@@ -1531,11 +1590,11 @@ fn event_apply(model: &Model, e: &Event, f: &mut Body) {
             f.assign_locals(model);
             rules_current = true;
         }
-        let now = f.keep(&Expr::Symbol(c));
+        let now = f.keep_symbol(c);
         if stored.iter().any(|(s, _)| *s == a.target) {
             amounts.push((a.target, j, now));
         } else {
-            f.line(&format!("{target} = values[{j}] * {now};"));
+            f.store_scaled(a.target, j, &now);
             rules_current = false;
         }
     }
@@ -1545,30 +1604,20 @@ fn event_apply(model: &Model, e: &Event, f: &mut Body) {
     }
     // the compartments after the assignments
     f.assign_locals(model);
-    let after: Vec<(Symbol, String)> = compartments
+    let after: Vec<(Symbol, S::Local)> = compartments
         .iter()
-        .map(|c| (*c, f.keep(&Expr::Symbol(*c))))
+        .map(|c| (*c, f.keep_symbol(*c)))
         .collect();
     f.forget_rules();
     for (s, c) in &stored {
         let to = lookup(&after, *c);
-        let target = f.address(*s);
         match amounts.iter().find(|(t, _, _)| t == s) {
             // value * now / after, the value itself when the compartment did not change
-            Some((_, j, now)) => {
-                f.open(&format!("if ({now} != {to})"));
-                f.line(&format!("{target} = values[{j}] * {now} / {to};"));
-                f.close("");
-                f.open("else");
-                f.line(&format!("{target} = values[{j}];"));
-                f.close("");
-            }
+            Some((_, j, now)) => f.store_rescaled(*s, *j, now, &to),
             // the amount is kept: y * before / after, when the compartment changed
             None => {
                 let from = lookup(&before, *c);
-                f.open(&format!("if ({from} != {to})"));
-                f.line(&format!("{target} = {target} * {from} / {to};"));
-                f.close("");
+                f.rescale(*s, &from, &to);
             }
         }
     }
