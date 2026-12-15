@@ -20,7 +20,8 @@
 //! magnitude of the value on the scale ([`magnitude`]); a cell without a value is filled as
 //! before. Its text is light only on a dark disc which holds the whole text, else dark, the
 //! ink of the background, with a thin halo of the background over a dark disc narrower than
-//! the text (since 0.91.1).
+//! the text (since 0.91.1). Such a text beside its disc carries the class
+//! `sbmlsim-cell-text-beside`, so a page restyles it with its background (since 0.91.2).
 //!
 //! The colour bars of a plot are drawn by the crate right of the panel inside the cell of the
 //! plot, side by side in their order: a gradient of the scale from its low end at the bottom of
@@ -290,9 +291,9 @@ pub(crate) fn heatmap_layers(
             else {
                 continue;
             };
-            let (ink, halo) = disc_ink(t, size, color, *radius);
+            let ink = disc_ink(t, size, color, *radius);
             let (x, y) = px.of_u(*x, *y);
-            disc_text(&mut drawn, (x, y), t, size, (ink, halo), style.opacity);
+            disc_text(&mut drawn, (x, y), t, size, ink, style.opacity);
         }
     }
     if !drawn.is_empty() {
@@ -389,55 +390,74 @@ fn on_color(t: &str, size: f64, radius: Option<f64>) -> bool {
     })
 }
 
-/// The ink of the text of a cell with `cells: circle` and whether it takes a halo of the
-/// background:
+/// The ink of the text of a cell with `cells: circle`.
+#[derive(Clone, Copy)]
+struct DiscInk {
+    /// The fill of the text.
+    fill: &'static str,
+    /// Whether the text takes a thin halo of the background, a stroke painted under its fill.
+    halo: bool,
+    /// Whether the text lies beside its disc on the background, in the ink of the background,
+    /// which a page restyles through the class [`BESIDE_CLASS`] (since 0.91.2).
+    beside: bool,
+}
+
+/// The class of a text of a cell with `cells: circle` which lies beside its disc on the
+/// background, so a page with another background restyles its fill and its halo, while a text
+/// held by its disc keeps the ink which reads on the disc.
+const BESIDE_CLASS: &str = "sbmlsim-cell-text-beside";
+
+/// The ink of the text of a cell with `cells: circle`:
 ///
 /// - a cell without a value (`radius` `None`), filled grey: muted (its `n/a`);
 /// - a disc which holds the whole text: the ink which reads on the colour of the disc, light on
 ///   a dark disc;
 /// - a disc narrower than the text: dark, the ink of the background most of the text lies on,
-///   and over a disc which is not light (a luminance below [`HALO_BELOW`]) with a thin halo of
-///   the background, so the part of the text on the disc reads as well as the part beside it
-///   and the edge of the disc does not run through its glyphs. A light disc needs none.
-fn disc_ink(t: &str, size: f64, color: &str, radius: Option<f64>) -> (&'static str, bool) {
+///   marked as beside its disc, and over a disc which is not light (a luminance below
+///   [`HALO_BELOW`]) with a thin halo of the background, so the part of the text on the disc
+///   reads as well as the part beside it and the edge of the disc does not run through its
+///   glyphs. A light disc needs none.
+fn disc_ink(t: &str, size: f64, color: &str, radius: Option<f64>) -> DiscInk {
     let Some(r) = radius else {
-        return (theme::FG_SOFT, false);
+        return DiscInk {
+            fill: theme::FG_SOFT,
+            halo: false,
+            beside: false,
+        };
     };
-    let dark_on_disc = dark_text_on(color);
     if on_color(t, size, Some(r)) {
-        (
-            if dark_on_disc {
+        DiscInk {
+            fill: if dark_text_on(color) {
                 theme::FG
             } else {
                 theme::BACKGROUND
             },
-            false,
-        )
+            halo: false,
+            beside: false,
+        }
     } else {
-        // a disc too small to be drawn lies under no text
-        (
-            theme::FG,
-            luminance(color) < HALO_BELOW && r >= MIN_DISC_RADIUS,
-        )
+        DiscInk {
+            fill: theme::FG,
+            // a disc too small to be drawn lies under no text
+            halo: luminance(color) < HALO_BELOW && r >= MIN_DISC_RADIUS,
+            beside: true,
+        }
     }
 }
 
 /// Writes the text of a cell with a disc at `(x, y)` in pixels of its panel in its ink, with a
-/// halo of the background (a stroke painted under the fill) where [`disc_ink`] gives one.
-fn disc_text(
-    out: &mut String,
-    (x, y): (f64, f64),
-    t: &str,
-    size: f64,
-    (ink, halo): (&str, bool),
-    opacity: f64,
-) {
+/// halo of the background (a stroke painted under the fill) where [`disc_ink`] gives one and the
+/// class [`BESIDE_CLASS`] on a text beside its disc.
+fn disc_text(out: &mut String, (x, y): (f64, f64), t: &str, size: f64, ink: DiscInk, opacity: f64) {
     out.push_str("<text");
+    if ink.beside {
+        let _ = write!(out, " class=\"{BESIDE_CLASS}\"");
+    }
     attr_num(out, "x", x);
     attr_num(out, "y", y);
     attr_num(out, "font-size", size);
-    attr_css(out, "fill", ink);
-    if halo {
+    attr_css(out, "fill", ink.fill);
+    if ink.halo {
         attr_css(out, "stroke", theme::BACKGROUND);
         attr_num(out, "stroke-width", HALO_WIDTH);
         out.push_str(" stroke-linejoin=\"round\" paint-order=\"stroke\"");
