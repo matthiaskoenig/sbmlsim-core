@@ -48,10 +48,12 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo fmt --check
+      # (the Cranelift of the JIT target is in it, without wasmtime and its translation of
+      # WebAssembly)
       - name: The Python runtime has no WebAssembly execution engine
         run: |
           cargo tree -p sbmlsim-python -e normal --prefix none > "$RUNNER_TEMP/python-dependencies"
-          if grep -Eq '^(wasmtime|cranelift-codegen) v' "$RUNNER_TEMP/python-dependencies"; then
+          if grep -Eq '^(wasmtime|wasmtime-internal-cranelift|wasmparser) v' "$RUNNER_TEMP/python-dependencies"; then
             echo "Python simulation dependencies include a WebAssembly execution engine"
             exit 1
           fi
