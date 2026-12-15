@@ -21,7 +21,7 @@
 //! before. Its text is light only on a dark disc which holds the whole text, else dark, the
 //! ink of the background, with a thin halo of the background over a dark disc narrower than
 //! the text (since 0.91.1). Such a text beside its disc carries the class
-//! `sbmlsim-cell-text-beside`, so a page restyles it with its background (since 0.91.2).
+//! `sbmlsim-cell-text-beside`, so a page restyles it with its background (since 0.92.0).
 //!
 //! The colour bars of a plot are drawn by the crate right of the panel inside the cell of the
 //! plot, side by side in their order: a gradient of the scale from its low end at the bottom of
@@ -398,7 +398,7 @@ struct DiscInk {
     /// Whether the text takes a thin halo of the background, a stroke painted under its fill.
     halo: bool,
     /// Whether the text lies beside its disc on the background, in the ink of the background,
-    /// which a page restyles through the class [`BESIDE_CLASS`] (since 0.91.2).
+    /// which a page restyles through the class [`BESIDE_CLASS`] (since 0.92.0).
     beside: bool,
 }
 
