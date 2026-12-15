@@ -412,7 +412,9 @@ fn heatmap_circle_cells() {
 
 /// The number of a disc narrower than it is dark: over a dark disc with a thin halo of the
 /// background, painted under the text, so it reads on the disc and beside it; over a light
-/// disc without one; light without a halo on a dark disc which holds it.
+/// disc without one; light without a halo on a dark disc which holds it. A number beside its
+/// disc carries the class `sbmlsim-cell-text-beside`, by which a page restyles it with its
+/// background; one held by its disc and the muted `n/a` of a cell without a value carry none.
 #[test]
 fn heatmap_circle_text_over_a_small_dark_disc_has_a_halo() {
     // a power scale colours 0.1 dark (at 0.1^0.2 = 0.63 of blues), while its disc is the
@@ -423,8 +425,8 @@ fn heatmap_circle_text_over_a_small_dark_disc_has_a_halo() {
         "",
         r#"{"id": "h", "kind": "heatmap", "rows": ["r"],
             "columns": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"],
-            "values": [[1, 0.1, 0.0001, 0, 0, 0, 0, 0, 0, 0, 0]],
-            "text": [["1.00", "0.10", "0.00", "", "", "", "", "", "", "", ""]],
+            "values": [[1, 0.1, 0.0001, null, 0, 0, 0, 0, 0, 0, 0]],
+            "text": [["1.00", "0.10", "0.00", "n/a", "", "", "", "", "", "", ""]],
             "scale": {"name": "blues", "low": 0, "high": 1, "gamma": 0.2}, "cells": "circle"}"#,
     );
     let svg = render(&json);
@@ -440,6 +442,7 @@ fn heatmap_circle_text_over_a_small_dark_disc_has_a_halo() {
     let full = text("1.00");
     assert_eq!(full.attribute("fill"), Some("#ffffff"));
     assert_eq!(full.attribute("stroke"), None);
+    assert_eq!(full.attribute("class"), None);
     // dark with a halo of the background over the small dark disc
     let small = text("0.10");
     assert_eq!(small.attribute("fill"), Some("#1b1f24"));
@@ -447,10 +450,16 @@ fn heatmap_circle_text_over_a_small_dark_disc_has_a_halo() {
     assert_eq!(small.attribute("paint-order"), Some("stroke"));
     let width: f64 = small.attribute("stroke-width").unwrap().parse().unwrap();
     assert!(width > 0.0 && width <= 3.0, "a thin halo, not {width}");
+    assert_eq!(small.attribute("class"), Some("sbmlsim-cell-text-beside"));
     // dark without a halo over a light disc
     let light = text("0.00");
     assert_eq!(light.attribute("fill"), Some("#1b1f24"));
     assert_eq!(light.attribute("stroke"), None);
+    assert_eq!(light.attribute("class"), Some("sbmlsim-cell-text-beside"));
+    // muted, without a class, in a cell without a value
+    let missing = text("n/a");
+    assert_ne!(missing.attribute("fill"), Some("#1b1f24"));
+    assert_eq!(missing.attribute("class"), None);
 }
 
 /// The magnitude of a value on a scale: its distance from the centre over the farther end,
