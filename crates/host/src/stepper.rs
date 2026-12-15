@@ -45,8 +45,8 @@ pub(crate) use wasm_stepper::{ModelOfSteppers, StepperEngine};
 #[cfg(not(feature = "wasm-runtime"))]
 impl LoadedModel {
     fn stepper_model(&self) -> Result<NativeModel, EngineError> {
-        let crate::ModelCode::C(code) = &self.code;
-        Ok(NativeModel::of_c(code))
+        let crate::ModelCode::Native(code) = &self.code;
+        Ok(NativeModel::of_native(code))
     }
 }
 /// A stepper of a loaded model in the native engine ([`LoadedModel::stepper`]), see the

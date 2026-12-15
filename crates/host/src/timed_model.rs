@@ -1,7 +1,6 @@
 //! Optional execution deadline for native model callbacks.
-//! Instances without a deadline use CModel directly.
+//! Instances without a deadline call the native model directly.
 use sbmlsim_abi::ModelSizes;
-use sbmlsim_c::CModel;
 use sbmlsim_engine::{EngineError, ModelFns};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,7 +38,7 @@ impl Deadline {
 }
 
 pub(crate) struct TimedModel {
-    pub model: CModel,
+    pub model: crate::native_c::NativeCode,
     pub deadline: Arc<Deadline>,
 }
 
@@ -62,6 +61,9 @@ impl ModelFns for TimedModel {
     }
     fn defaults(&self, p: &mut [f64], y: &mut [f64]) {
         self.model.defaults(p, y)
+    }
+    fn sparse_kernel(&self) -> Option<sbmlsim_csolvers::sparse::Kernel> {
+        self.model.sparse_kernel()
     }
     fn init(&self, t: f64, p: &mut [f64], y: &mut [f64], fixed: &[u8]) {
         self.model.init(t, p, y, fixed)

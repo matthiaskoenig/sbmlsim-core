@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use sbmlsim_abi::SimulationRequest;
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeRuntime};
 use serde_json::{Value, json};
 
 /// The model directory of the decay model.
@@ -33,7 +33,7 @@ fn data() -> (Vec<f64>, Vec<f64>) {
     let mut request: SimulationRequest =
         serde_json::from_slice(&fs::read(dir.join("request.json")).unwrap()).unwrap();
     request.preinit = vec![("k".to_string(), 0.3)];
-    let mut instance = NativeCRuntime::new(None, ModuleCache::Default)
+    let mut instance = NativeRuntime::new(None, ModuleCache::Default)
         .unwrap()
         .load_sbml(
             &std::fs::read_to_string(dir.with_file_name("decay.xml")).unwrap(),

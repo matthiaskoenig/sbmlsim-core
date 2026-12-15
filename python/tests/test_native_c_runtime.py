@@ -28,8 +28,10 @@ def test_native_c_execution_and_artifact_identity(tmp_path: Path):
 
     simulation = request(end=2.0, steps=4)
     native = model.instance().simulate(simulation)
+    # the default is the JIT, which computes the bits of the C target
     default = core.Runtime().load_sbml(SBML)
-    assert default.backend == "native-c" and default.native_c_provenance is not None
+    assert default.backend == "native-jit" and default.native_code == "jit"
+    assert default.native_c_provenance is None
     np.testing.assert_array_equal(
         native.values, default.instance().simulate(simulation).values
     )
@@ -48,7 +50,7 @@ def test_native_c_execution_and_artifact_identity(tmp_path: Path):
 def test_native_c_refusals_do_not_switch_backends(tmp_path: Path, monkeypatch):
     with pytest.raises(ValueError, match="backend"):
         core.Runtime(backend="auto")  # ty: ignore[invalid-argument-type]
-    with pytest.raises(ValueError, match="native-c"):
+    with pytest.raises(ValueError, match="native-jit"):
         core.Runtime(backend="wasmtime-jit")  # ty: ignore[invalid-argument-type]
     runtime = core.Runtime(backend="native-c", timeout_ms=0, cache=False)
     compiled = core.compile_sbml(SBML)
@@ -60,6 +62,8 @@ def test_native_c_refusals_do_not_switch_backends(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("CC", str(tmp_path / "missing-compiler"))
     with pytest.raises(core.LoadError, match="compiler"):
         core.Runtime(backend="native-c", cache=False).load_sbml(SBML)
+    # the JIT needs no C compiler
+    assert core.Runtime(cache=False).load_sbml(SBML).native_code == "jit"
 
 
 def test_native_c_petab_edits_and_fit(tmp_path: Path):

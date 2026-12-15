@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use sbmlsim_abi::{EngineError, IntegratorSettings, SimulationResult};
 use sbmlsim_fit::{Algorithm, Ask, Asking, Evolution, Fit, Opening, Settings, Simulation};
-use sbmlsim_host::{LoadedModel, ModuleCache, NativeCRuntime};
+use sbmlsim_host::{LoadedModel, ModuleCache, NativeRuntime};
 use sbmlsim_petab::{Executor, Options, PetabProblem, Plan};
 
 /// The commit of the suite, the one of `tests/testsuite.rs`.
@@ -31,7 +31,7 @@ fn suite() -> Option<PathBuf> {
 }
 
 /// The models of a plan, compiled and loaded as the executor loads them.
-fn models(plan: &Plan, runtime: &NativeCRuntime) -> Vec<Arc<LoadedModel>> {
+fn models(plan: &Plan, runtime: &NativeRuntime) -> Vec<Arc<LoadedModel>> {
     (0..plan.models.len())
         .map(|k| {
             Arc::new(
@@ -75,12 +75,12 @@ fn asked(plan: &Plan, models: &[Arc<LoadedModel>], settings: &Settings) -> Fit {
 
 /// Fits a plan on the batch and ask/tell and compares the two; `None` for a plan whose fit
 /// the engine does not carry.
-fn compare(name: &str, plan: Plan, runtime: &NativeCRuntime, settings: &Settings) -> Option<Fit> {
+fn compare(name: &str, plan: Plan, runtime: &NativeRuntime, settings: &Settings) -> Option<Fit> {
     if plan.definition(&plan.nominal()).is_err() {
         return None;
     }
     let loaded = models(&plan, runtime);
-    let executor = Executor::with_native_c_runtime(plan.clone(), runtime).unwrap();
+    let executor = Executor::with_native_runtime(plan.clone(), runtime).unwrap();
     let batch = match executor.fit(settings, 2) {
         Ok(answer) => answer.fit,
         Err(err) => {
@@ -106,7 +106,7 @@ fn demo() -> Plan {
 
 #[test]
 fn the_fit_of_the_demo_asked_for_its_simulations_is_the_one_of_the_batch() {
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
     let fit = compare("demo", demo(), &runtime, &Settings::default()).unwrap();
     assert!(fit.iterations > 2, "{fit:?}");
     let evolution = Settings {
@@ -132,7 +132,7 @@ fn the_fit_of_every_case_of_the_test_suite_asked_for_its_simulations_is_the_one_
         eprintln!("the PEtab test suite {COMMIT} is not downloaded");
         return;
     };
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
     let mut fitted = 0;
     for group in ["v2.0.0/sbml", "v1.0.0-converted/sbml"] {
         let Ok(entries) = std::fs::read_dir(suite.join(group)) else {
@@ -186,10 +186,10 @@ const CONVERGED: [&str; 3] = [
 fn assert_converges_at_the_tolerance_of_the_integrator(
     name: &str,
     plan: &Plan,
-    runtime: &NativeCRuntime,
+    runtime: &NativeRuntime,
 ) {
     assert_eq!(plan.fit_tolerance(), 1e-8, "{name}");
-    let executor = Executor::with_native_c_runtime(plan.clone(), runtime).unwrap();
+    let executor = Executor::with_native_runtime(plan.clone(), runtime).unwrap();
     let fit = executor.fit(&Settings::default(), 2).unwrap();
     assert!(
         CONVERGED.contains(&fit.fit.status.as_str()),
@@ -233,7 +233,7 @@ fn assert_converges_at_the_tolerance_of_the_integrator(
 
 #[test]
 fn a_fit_ends_at_the_tolerance_of_the_integrator() {
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
     assert_converges_at_the_tolerance_of_the_integrator("demo", &demo(), &runtime);
     let Some(suite) = suite() else {
         eprintln!("the PEtab test suite {COMMIT} is not downloaded");

@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use sbmlsim_abi::{IntegratorSettings, Tolerance};
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeRuntime};
 use sbmlsim_petab::{DataAtChange, Executor, Options, PetabProblem, Plan};
 use serde::{Deserialize, Serialize};
 
@@ -375,7 +375,7 @@ fn run_problem(
     path: &Path,
     name: &str,
     reference: Option<f64>,
-    runtime: &NativeCRuntime,
+    runtime: &NativeRuntime,
 ) -> Outcome {
     let mut timings = [0.0; 3];
     let directory = path.join("v2").join(name);
@@ -425,7 +425,7 @@ fn run_problem(
         Ok(plan) => plan,
         Err(err) => return Outcome::failed(Status::Error, format!("plan: {err}"), timings),
     };
-    let executor = match Executor::with_native_c_runtime(plan, runtime) {
+    let executor = match Executor::with_native_runtime(plan, runtime) {
         Ok(executor) => executor,
         Err(err) => return Outcome::failed(Status::Error, format!("compile: {err}"), timings),
     };
@@ -493,7 +493,7 @@ fn the_petab_benchmark_collection_passes_its_baseline() {
         .collect();
     names.sort();
 
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).expect("the native engine");
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).expect("the native engine");
     // the problems on up to 4 threads, each problem on one (the 34 one after the other took 47 s
     // of a test build in CI), so the times of the table below are of problems run side by side
     let next = AtomicUsize::new(0);

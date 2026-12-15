@@ -102,11 +102,11 @@ impl PetabProblemPy {
     fn of(
         problem: &PetabProblem,
         options: &Options,
-        runtime: Option<&sbmlsim_host::NativeCRuntime>,
+        runtime: Option<&sbmlsim_host::NativeRuntime>,
     ) -> PyResult<Self> {
         let plan = Plan::new(problem, options).map_err(petab_error)?;
         let executor = match runtime {
-            Some(runtime) => Executor::with_native_c_runtime(plan, runtime),
+            Some(runtime) => Executor::with_native_runtime(plan, runtime),
             None => Executor::new(plan),
         }
         .map_err(petab_error)?;
@@ -148,13 +148,15 @@ fn evaluation_dict<'py>(
 
 #[pymethods]
 impl PetabProblemPy {
-    /// Execution backend and native-C artifact metadata for each edited PEtab model.
+    /// The backend, the code which runs the functions and the metadata of the library of the C
+    /// target of each edited PEtab model.
     #[getter]
     fn model_provenance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let out = PyDict::new(py);
         for (planned, loaded) in self.plan().models.iter().zip(self.executor.loaded_models()) {
             let item = PyDict::new(py);
             item.set_item("backend", loaded.backend())?;
+            item.set_item("native_code", loaded.native_code())?;
             item.set_item(
                 "native_c",
                 pythonize::pythonize(py, &loaded.native_c_provenance())?,

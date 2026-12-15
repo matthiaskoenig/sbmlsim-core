@@ -14,12 +14,13 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use sbmlsim_abi::SimulationRequest;
+use sbmlsim_cli::NativeBackendArg;
 use sbmlsim_cli::bench::{self, BenchArgs};
 use sbmlsim_cli::csv::to_csv;
 use sbmlsim_cli::scaling::{self, ScalingArgs};
 use sbmlsim_cli::testsuite::{self, TestsuiteArgs};
 use sbmlsim_compiler::{CompileOptions, KernelOptions};
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeBackend, NativeRuntime};
 
 /// The command line of sbmlsim-core.
 #[derive(Parser)]
@@ -99,6 +100,9 @@ enum Command {
         /// Execution deadline in milliseconds; 0 disables it for trusted long runs.
         #[arg(long, default_value_t = 30_000)]
         timeout_ms: u64,
+        /// The code of the functions of an SBML model (a compile directory is the C target).
+        #[arg(long, value_enum, default_value_t = NativeBackendArg::Jit)]
+        native_backend: NativeBackendArg,
     },
     /// Fits the parameters of a compiled model to data with a request of the contract `fit/1`.
     Fit {
@@ -113,6 +117,9 @@ enum Command {
         /// of the machine.
         #[arg(short, long)]
         threads: Option<usize>,
+        /// The code of the functions of an SBML model (a compile directory is the C target).
+        #[arg(long, value_enum, default_value_t = NativeBackendArg::Jit)]
+        native_backend: NativeBackendArg,
     },
     /// Evaluates a PEtab v2 problem at the nominal values of its parameters, fits it or samples
     /// its posterior.
@@ -251,15 +258,17 @@ fn main() -> ExitCode {
             request,
             output,
             timeout_ms,
+            native_backend,
         } => {
+            let backend = native_backend.backend();
             #[cfg(feature = "browser")]
             if browser {
                 simulate_browser(&model_dir, &request, output.as_deref(), timeout_ms)
             } else {
-                simulate(&model_dir, &request, output.as_deref(), timeout_ms)
+                simulate(&model_dir, &request, output.as_deref(), timeout_ms, backend)
             }
             #[cfg(not(feature = "browser"))]
-            simulate(&model_dir, &request, output.as_deref(), timeout_ms)
+            simulate(&model_dir, &request, output.as_deref(), timeout_ms, backend)
         }
         .map(|()| true),
         Command::Fit {
@@ -267,7 +276,15 @@ fn main() -> ExitCode {
             request,
             output,
             threads,
-        } => fit(&model_dir, &request, output.as_deref(), threads).map(|()| true),
+            native_backend,
+        } => fit(
+            &model_dir,
+            &request,
+            output.as_deref(),
+            threads,
+            native_backend.backend(),
+        )
+        .map(|()| true),
         Command::Petab(args) => petab(&args).map(|()| true),
         Command::Testsuite(args) => testsuite::run(&args),
         Command::Bench(args) => bench::run(&args),
@@ -318,7 +335,7 @@ fn compile(
             options.parameter_jacobian,
         )?;
         let cache = cache_dir.map_or(ModuleCache::Default, ModuleCache::Directory);
-        NativeCRuntime::new(None, cache)?.load_generated(&source)?;
+        NativeRuntime::new(None, cache)?.load_generated(&source)?;
         fs::create_dir_all(output)?;
         fs::write(output.join("model.c"), source.code)?;
         fs::write(
@@ -376,9 +393,10 @@ fn fit(
     request: &Path,
     output: Option<&Path>,
     threads: Option<usize>,
+    backend: NativeBackend,
 ) -> anyhow::Result<()> {
     let fit: sbmlsim_fit::FitRequest = read_json(request)?;
-    let model = std::sync::Arc::new(load_native(model_dir)?);
+    let model = std::sync::Arc::new(load_native(model_dir, backend)?);
     let answer = sbmlsim_fit::fit(&fit, model, threads)?;
     let json = serde_json::to_string_pretty(&answer).context("cannot write the answer")?;
     match output {
@@ -429,9 +447,9 @@ fn fit(
     Ok(())
 }
 
-/// Load trusted generated C or compile an SBML source directly.
-fn load_native(path: &Path) -> anyhow::Result<sbmlsim_host::LoadedModel> {
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+/// Load trusted generated C or compile an SBML source directly with `backend`.
+fn load_native(path: &Path, backend: NativeBackend) -> anyhow::Result<sbmlsim_host::LoadedModel> {
+    let runtime = NativeRuntime::new(None, ModuleCache::Default)?.with_backend(backend);
     if path.is_file() {
         let text = fs::read_to_string(path)?;
         let base = path.parent().unwrap_or(Path::new("."));
@@ -454,9 +472,10 @@ fn simulate(
     request: &Path,
     output: Option<&Path>,
     timeout_ms: u64,
+    backend: NativeBackend,
 ) -> anyhow::Result<()> {
     let req: SimulationRequest = read_json(request)?;
-    let mut instance = load_native(model_dir)?.instantiate_native()?;
+    let mut instance = load_native(model_dir, backend)?.instantiate_native()?;
     // A native model cannot be interrupted inside a C solver callback.
     // The CLI process owns the deadline and exits even if that callback stalls.
     let (done, wait) = std::sync::mpsc::channel::<()>();

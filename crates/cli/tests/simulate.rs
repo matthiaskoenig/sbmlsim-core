@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use sbmlsim_abi::{ModelDescription, SimulationRequest};
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeRuntime};
 
 /// The model directory of the decay model.
 fn model_dir() -> PathBuf {
@@ -24,7 +24,7 @@ fn expected_rows() -> (Vec<String>, Vec<Vec<f64>>) {
     let dir = model_dir();
     let req: SimulationRequest =
         serde_json::from_slice(&std::fs::read(dir.join("request.json")).unwrap()).unwrap();
-    let result = NativeCRuntime::new(None, ModuleCache::Default)
+    let result = NativeRuntime::new(None, ModuleCache::Default)
         .unwrap()
         .load_sbml(
             &std::fs::read_to_string(dir.with_file_name("decay.xml")).unwrap(),

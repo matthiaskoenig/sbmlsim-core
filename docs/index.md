@@ -114,7 +114,7 @@ A model passes through three parts, joined by two contracts defined in the crate
 
 **The engine** (`crates/engine`, built into `engine.wasm`) is Rust with CVODE, IDA and its own sparse direct solver (`crates/sparse-lu`). It runs a simulation request on a compiled model: pre-initialization, changes, events, steady states, and the dense or the sparse linear solver. `mathlib.wasm` is the one implementation of every math function a model calls, so results do not depend on the host. See [Simulating](simulating.md).
 
-**The hosts** link `mathlib.wasm`, `model.wasm` and `engine.wasm` into one instance: wasmtime (`crates/host`, the command line `sbmlsim-core`) and JavaScript (`js/loader.mjs`, Node and browsers, with a worker pool and the panel endpoint). The python wheel and Rust also run models as native code. See [Python](python.md), [JavaScript](javascript.md) and [Rust](rust.md).
+**The hosts** link `mathlib.wasm`, `model.wasm` and `engine.wasm` into one instance: wasmtime (`crates/host`, the command line `sbmlsim-core`) and JavaScript (`js/loader.mjs`, Node and browsers, with a worker pool and the panel endpoint). The python wheel and Rust also run models as native code, compiled in the process by a JIT (Cranelift) or by the C compiler of the machine. See [Python](python.md), [JavaScript](javascript.md) and [Rust](rust.md).
 
 ## Contracts
 

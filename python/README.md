@@ -5,7 +5,7 @@
 
 # sbmlsim-core
 
-[sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles SBML model functions into native C libraries. Its PyO3 bindings run the Rust engine and native SUNDIALS integrator directly. Explicit WebAssembly exports run in the [JavaScript host](https://www.npmjs.com/package/sbmlsim-core).
+[sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles SBML model functions into native code, in the process with a JIT (Cranelift, no C compiler needed) or as C libraries. Its PyO3 bindings run the Rust engine and native SUNDIALS integrator directly. Explicit WebAssembly exports run in the [JavaScript host](https://www.npmjs.com/package/sbmlsim-core).
 
 ## Install
 
@@ -32,7 +32,7 @@ out.columns, out.values  # names, float64 array (rows, columns)
 results = model.simulate_many(requests, threads=None)
 ```
 
-Pass `cache_dir` to `Runtime` to reuse compiled native libraries across processes. Load original SBML with `runtime.load_sbml(sbml_text)` or use `runtime.load_compiled(compiled)` for native compiler output.
+`Runtime(backend="native-c")` builds C libraries with the C compiler of the machine instead of the JIT, and `"native-tiered"` starts on the JIT and takes the library when it is built; every backend computes the same bits. Pass `cache_dir` to `Runtime` to reuse compiled native libraries across processes. Load original SBML with `runtime.load_sbml(sbml_text)` or use `runtime.load_compiled(compiled)` for native compiler output.
 
 `model.wasm` and `model.json` written from `compiled.wasm` and `compiled.wasm_description` are what the JavaScript host loads, so a model compiled in python is simulated in a page without a server. The request and its fields, the errors and the semantics are documented on the [pages of sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/python/).
 

@@ -61,7 +61,7 @@ mod native_c;
 #[cfg(feature = "native")]
 mod timed_model;
 #[cfg(feature = "native")]
-pub use native_c::{NativeCProvenance, NativeCRuntime};
+pub use native_c::{NativeBackend, NativeCProvenance, NativeRuntime};
 #[cfg(feature = "native")]
 pub use sbmlsim_c::CError as NativeCError;
 
@@ -369,7 +369,7 @@ impl Runtime {
 
     /// Takes the execution deadlines of the runtime, of its models and of their instances and
     /// steppers off the time of the machine, for good: their time passes only by
-    /// [`ExecutionClock::advance`] of the clock this gives. The models of a `NativeCRuntime`
+    /// [`ExecutionClock::advance`] of the clock this gives. The models of a `NativeRuntime`
     /// keep the wall-clock deadline of their own.
     pub fn manual_execution_clock(&self) -> ExecutionClock {
         self.execution.manual()
@@ -569,7 +569,7 @@ enum ModelCode {
     #[cfg(feature = "wasm-runtime")]
     Wasm(Box<WasmCode>),
     #[cfg(feature = "native")]
-    C(native_c::CompiledC),
+    Native(Box<native_c::CompiledNative>),
 }
 
 #[cfg(feature = "wasm-runtime")]
@@ -604,7 +604,7 @@ impl LoadedModel {
         match &self.code {
             ModelCode::Wasm(code) => Ok(code),
             #[cfg(feature = "native")]
-            ModelCode::C(_) => bail!("a native-c model has no WebAssembly module"),
+            ModelCode::Native(_) => bail!("a native model has no WebAssembly module"),
         }
     }
 
@@ -614,7 +614,7 @@ impl LoadedModel {
             #[cfg(feature = "wasm-runtime")]
             ModelCode::Wasm(_) => "wasmtime-jit",
             #[cfg(feature = "native")]
-            ModelCode::C(_) => "native-c",
+            ModelCode::Native(code) => code.backend_name(),
         }
     }
 
@@ -747,7 +747,7 @@ impl LoadedModel {
             return Err(sbmlsim_abi::draws::no_seed(desc).into());
         }
         #[cfg(feature = "native")]
-        if matches!(&self.code, ModelCode::C(_)) {
+        if matches!(&self.code, ModelCode::Native(_)) {
             return Ok(self.instantiate_native()?.initial_selections()?);
         }
         if desc.n_algebraic > 0 || desc.n_delays > 0 {

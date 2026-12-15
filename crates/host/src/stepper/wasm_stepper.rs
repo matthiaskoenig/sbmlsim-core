@@ -79,7 +79,7 @@ impl LoadedModel {
     pub(super) fn stepper_model(&self) -> Result<NativeModel, EngineError> {
         let steppers = match &self.code {
             crate::ModelCode::Wasm(code) => &code.steppers,
-            crate::ModelCode::C(code) => return Ok(NativeModel::of_c(code)),
+            crate::ModelCode::Native(code) => return Ok(NativeModel::of_native(code)),
         };
         let (engine, mathlib) = steppers.engine.get()?;
         let module = steppers

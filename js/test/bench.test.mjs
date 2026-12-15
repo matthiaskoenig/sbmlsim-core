@@ -38,7 +38,8 @@ test("Native benchmark requests replay in Node with exact browser reference outp
     now: () => performance.now(),
     instantiateReps: 1,
   });
-  assert.equal(native.host, "native-c");
+  // the model code of the JIT, the default of the command bench
+  assert.equal(native.host, "native-jit");
   const [w] = native.models;
   const [entry] = manifest.models;
   const browser = await createRuntime(runtimeBytes());

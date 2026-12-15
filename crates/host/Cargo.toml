@@ -19,7 +19,14 @@ wasm-runtime = ["dep:wasmtime", "dep:anyhow", "browser-assets"]
 # engine, so that a wheel carries no test model. The tests of this crate reach `Decay` and
 # `Robertson` through the dev-dependency on the engine below, which enables `test-models` for
 # a test build alone.
-native = ["dep:anyhow", "dep:sbmlsim-engine", "dep:sbmlsim-c", "dep:sbmlsim-sbml"]
+native = [
+    "dep:anyhow",
+    "dep:sbmlsim-engine",
+    "dep:sbmlsim-c",
+    "dep:sbmlsim-csolvers",
+    "dep:sbmlsim-ir",
+    "dep:sbmlsim-sbml",
+]
 # Optional parallel Wasmtime compilation for applications loading large model catalogs.
 parallel-compilation = ["wasm-runtime", "wasmtime/parallel-compilation"]
 
@@ -31,6 +38,10 @@ sbmlsim-compiler = { path = "../compiler" }
 # Optional adapter for benchmarking the engine compiled for the native machine
 sbmlsim-engine = { path = "../engine", optional = true }
 sbmlsim-c = { path = "../c", optional = true }
+# the compiled kernels of the sparse solver, which a native model hands to the engine
+sbmlsim-csolvers = { path = "../csolvers", optional = true }
+# the model representation, which the JIT and the C target of a tiered model share
+sbmlsim-ir = { path = "../ir", optional = true }
 sbmlsim-sbml = { path = "../sbml", optional = true }
 serde.workspace = true
 serde_json.workspace = true

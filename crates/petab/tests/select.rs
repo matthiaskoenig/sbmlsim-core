@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sbmlsim_abi::{EngineError, SimulationResult};
-use sbmlsim_host::{LoadedModel, ModuleCache, NativeCRuntime};
+use sbmlsim_host::{LoadedModel, ModuleCache, NativeRuntime};
 use sbmlsim_petab::select::{
     Choice, Criterion, Famos, Method, ModelSpace, Move, SelectAnswer, SelectAsk, SelectAsking,
     SelectRequest, Selection, Start, StartModel, Stop,
@@ -479,7 +479,7 @@ fn a_selection_reads_back_from_a_store_of_results_to_the_bit() {
 
 /// The models of a plan loaded as the executor loads them.
 fn models(plan: &Plan) -> Vec<Arc<LoadedModel>> {
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
     (0..plan.models.len())
         .map(|k| {
             Arc::new(

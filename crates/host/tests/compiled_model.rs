@@ -950,11 +950,15 @@ fn native_batch_reads_match_scalar_bits_and_solver_work() {
 
 #[test]
 fn native_c_instances_keep_their_private_library_and_prepared_identity() {
-    use sbmlsim_host::{ModuleCache, NativeCRuntime};
+    use sbmlsim_host::{ModuleCache, NativeBackend, NativeRuntime};
     use sha2::{Digest, Sha256};
     let xml = include_str!("decay.xml");
-    let a = NativeCRuntime::new(None, ModuleCache::Disabled).unwrap();
-    let b = NativeCRuntime::new(Some(8), ModuleCache::Disabled).unwrap();
+    let a = NativeRuntime::new(None, ModuleCache::Disabled)
+        .unwrap()
+        .with_backend(NativeBackend::C);
+    let b = NativeRuntime::new(Some(8), ModuleCache::Disabled)
+        .unwrap()
+        .with_backend(NativeBackend::C);
     let model = std::sync::Arc::new(a.load_sbml(xml, &[]).unwrap());
     let other = b.load_sbml(xml, &[]).unwrap();
     let info = model.native_c_provenance().unwrap();
@@ -998,12 +1002,12 @@ fn native_c_instances_keep_their_private_library_and_prepared_identity() {
 
 #[test]
 fn native_c_parameter_jacobian_uses_sparse_rule_chains_for_forward_sensitivities() {
-    use sbmlsim_host::{ModuleCache, NativeCRuntime};
+    use sbmlsim_host::{ModuleCache, NativeRuntime};
     let xml = include_str!("decay.xml")
         .replace("<listOfParameters>", r#"<listOfParameters><parameter id="q" constant="false"/><parameter id="unused" value="17" constant="true"/>"#)
         .replace("<listOfRules>", &format!(r#"<listOfRules><assignmentRule variable="q"><math {MATH}><apply><times/><ci>k</ci><ci>k</ci></apply></math></assignmentRule>"#))
         .replace("<minus/><ci>k</ci>", "<minus/><ci>q</ci>");
-    let native = NativeCRuntime::new(None, ModuleCache::Disabled).unwrap();
+    let native = NativeRuntime::new(None, ModuleCache::Disabled).unwrap();
     let analytic = native
         .load_sbml_with_parameter_jacobian(&xml, &[], true)
         .unwrap();

@@ -24,9 +24,9 @@ pub fn load(xml: &str) -> Models {
         .unwrap();
     #[cfg(feature = "native")]
     let native_c = {
-        use sbmlsim_host::{ModuleCache, NativeCRuntime};
-        static C: OnceLock<NativeCRuntime> = OnceLock::new();
-        C.get_or_init(|| NativeCRuntime::new(None, ModuleCache::Default).unwrap())
+        use sbmlsim_host::{ModuleCache, NativeRuntime};
+        static C: OnceLock<NativeRuntime> = OnceLock::new();
+        C.get_or_init(|| NativeRuntime::new(None, ModuleCache::Default).unwrap())
             .load_sbml(xml, &[])
             .unwrap()
     };

@@ -25,7 +25,7 @@ use sbmlsim_abi::{EngineError, IntegratorSettings, SimulationResult};
 use sbmlsim_fit::{
     Ask, Asking, Hessian, JacobianChoice, Opening, Settings, Simulation, Subproblem,
 };
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeRuntime};
 use sbmlsim_petab::{Executor, Hierarchical, InMemory, Options, PetabProblem, Plan};
 
 /// The directory of the problem.
@@ -225,8 +225,8 @@ fn the_jacobian_of_the_sensitivities_is_the_one_of_the_differences() {
 fn the_hierarchical_fit_asked_for_its_simulations_is_the_one_of_the_batch() {
     let executor = executor();
     let plan = executor.plan();
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
-    let batch = Executor::with_native_c_runtime(plan.clone(), &runtime)
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
+    let batch = Executor::with_native_runtime(plan.clone(), &runtime)
         .unwrap()
         .fit_hierarchical(&Settings::default(), 2)
         .unwrap();

@@ -512,12 +512,27 @@ class LoadedModel:
     """A model compiled for an engine, which makes the instances that simulate it."""
 
     @property
-    def backend(self) -> Literal["native-c"]:
-        """The execution backend of this model."""
+    def backend(self) -> Literal["native-jit", "native-c", "native-tiered"]:
+        """The backend of the runtime which loaded this model."""
+
+    @property
+    def native_code(self) -> Literal["jit", "c"] | None:
+        """The code which runs the functions of the model now."""
+
+    @property
+    def native_fallback(self) -> str | None:
+        """Why a model of "native-jit" or "native-tiered" runs the code of the C target."""
+
+    def wait_for_native_c(self) -> None:
+        """Wait until the library of the C target of a "native-tiered" model is taken.
+
+        Raises LoadError with the error of its compilation, after which the model keeps the
+        JIT; returns at once for a model of another backend.
+        """
 
     @property
     def native_c_provenance(self) -> dict[str, Any] | None:
-        """Actual compiler, flags, source and library hashes for native C."""
+        """Compiler, flags, source and library hashes of the code of the C target, or None."""
 
     @property
     def description(self) -> dict[str, Any]:
@@ -736,7 +751,7 @@ class PetabProblem:
 
     @property
     def model_provenance(self) -> dict[str, dict[str, Any]]:
-        """Report the execution backend and native-C provenance of every edited model."""
+        """Report the backend, the code and the C provenance of every edited model."""
 
     @staticmethod
     def from_yaml(
@@ -1077,13 +1092,20 @@ class Runtime:
         timeout_ms: int | None = None,
         cache: bool = True,
         cache_dir: str | PathLike[str] | None = None,
-        backend: Literal["native-c"] = "native-c",
+        backend: Literal["native-jit", "native-c", "native-tiered"] = "native-jit",
     ) -> None:
-        """A positive timeout bounds each native execution. None or zero disables it."""
+        """A positive timeout bounds each native execution. None or zero disables it.
+
+        `backend`: "native-jit" compiles a model in the process (Cranelift), without a C
+        compiler, and takes the C target for a model the JIT does not compile (delays);
+        "native-c" compiles C with the C compiler of the machine; "native-tiered" starts on the
+        JIT and takes the library of the C target when it is compiled. All compute the same
+        bits.
+        """
 
     @property
-    def backend(self) -> Literal["native-c"]:
-        """The chosen execution backend."""
+    def backend(self) -> Literal["native-jit", "native-c", "native-tiered"]:
+        """The chosen native backend."""
 
     def load_sbml(
         self, sbml: str, *, driven: Sequence[str] = (), parameter_jacobian: bool = False

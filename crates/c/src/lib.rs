@@ -1,7 +1,14 @@
-//! The C, QFunction and CUDA targets of sbmlsim-core: the functions of a model as native code
-//! for the engine, without WebAssembly (the C target), a model with a Rosenbrock integrator as a
-//! libCEED QFunction (the QFunction target), and a model with the integrator Rodas3 as a CUDA
-//! kernel of one thread per point (the CUDA target).
+//! The native targets of sbmlsim-core: the functions of a model as native code for the engine,
+//! without WebAssembly, compiled in the process (the JIT target) or as C with the C compiler of
+//! the machine (the C target), a model with a Rosenbrock integrator as a libCEED QFunction (the
+//! QFunction target), and a model with the integrator Rodas3 as a CUDA kernel of one thread per
+//! point (the CUDA target).
+//!
+//! [`jit`] (and [`jit_document`], [`jit_model`] and their variants of options) compiles the
+//! functions of the C target and the kernels of its sparse solver with Cranelift into native code
+//! of the same signatures, in milliseconds to half a second and without a C compiler, as a [`CModel`] which gives
+//! the bits of the C (`jit/`); a model which reads its history is refused
+//! ([`CError::JitUnsupported`]), which the C target compiles.
 //!
 //! [`generate`] translates an SBML document into C (`emit.rs`): the functions of the contract
 //! `model/2` (`defaults`, `init`, `rhs`, `jac`, `roots`, `trigger`, `priority`, `delay`,
@@ -65,6 +72,7 @@ mod cuda;
 mod emit;
 mod history;
 mod history_emit;
+mod jit;
 mod lu_kernel;
 mod model;
 mod qfunction;
@@ -75,8 +83,12 @@ pub use build::{BuildOptions, FLAGS, Library};
 pub use conservation::ConservationLaw;
 pub use cuda::{CudaSource, generate_cuda, generate_cuda_model};
 pub use emit::{
-    CSource, MAX_NESTING, generate, generate_document, generate_document_with_options,
-    generate_document_with_parameter_jacobian, generate_model, generate_with, symbol_prefix,
+    CSource, MAX_NESTING, document_model, generate, generate_document,
+    generate_document_with_options, generate_document_with_parameter_jacobian, generate_model,
+    generate_model_with_options, generate_with, symbol_prefix,
+};
+pub use jit::{
+    JitModel, jit, jit_document, jit_document_with_options, jit_model, jit_model_with_options,
 };
 pub use lu_kernel::MAX_KERNEL_STATEMENTS;
 pub use model::CModel;
@@ -96,6 +108,15 @@ pub enum CError {
         /// The feature.
         feature: String,
     },
+    /// A model the JIT does not compile, which the C target compiles.
+    #[error("the JIT does not support {feature}")]
+    JitUnsupported {
+        /// The feature.
+        feature: String,
+    },
+    /// The JIT failed (an unsupported host, or executable memory refused).
+    #[error("the JIT failed: {0}")]
+    Jit(String),
     /// The C compiler does not start.
     #[error("the C compiler `{command}` was not found (set CC to a C compiler)")]
     NoCompiler {

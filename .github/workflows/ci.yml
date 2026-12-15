@@ -48,10 +48,12 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo fmt --check
+      # (the Cranelift of the JIT target is in it, without wasmtime and its translation of
+      # WebAssembly)
       - name: The Python runtime has no WebAssembly execution engine
         run: |
           cargo tree -p sbmlsim-python -e normal --prefix none > "$RUNNER_TEMP/python-dependencies"
-          if grep -Eq '^(wasmtime|cranelift-codegen) v' "$RUNNER_TEMP/python-dependencies"; then
+          if grep -Eq '^(wasmtime|wasmtime-internal-cranelift|wasmparser) v' "$RUNNER_TEMP/python-dependencies"; then
             echo "Python simulation dependencies include a WebAssembly execution engine"
             exit 1
           fi
@@ -319,8 +321,9 @@ jobs:
   testsuite-parity:
     # the whole SBML Test Suite against the baseline (testdata/testsuite_baseline.json), with the
     # repeat checks: a case which passes or fails otherwise than the baseline says fails the job.
-    # The model code is the one of the C target on the native engine (the default of the command
-    # testsuite), whose refusals (the delays) must be the ones pinned in
+    # The model code is the one of the JIT on the native engine (the default of the command
+    # testsuite, the C target for the cases the JIT does not compile, as the native runtime does)
+    # and the one of the C target, whose refusals (the delays) must be the ones pinned in
     # testdata/testsuite_refused_c.json; then the difference Jacobian, the models compiled without
     # the optimizer, and the composed models of comp. The model code of model.wasm on engine.wasm
     # runs the whole suite in same_bits_as_wasmtime.
@@ -353,6 +356,8 @@ jobs:
       - run: cargo build --release -p sbmlsim-cli
       - name: The cache of the libraries of the C target, compiled once per model source
         run: echo "SBMLSIM_C_CACHE=$RUNNER_TEMP/sbmlsim-c" >> "$GITHUB_ENV"
+      - name: testsuite parity (the model code of the JIT, analytic Jacobian)
+        run: target/release/sbmlsim-core testsuite testdata/cases --model-code jit
       - name: testsuite parity (the model code of the C target, analytic Jacobian)
         run: target/release/sbmlsim-core testsuite testdata/cases --model-code c
       - name: testsuite parity (difference Jacobian)

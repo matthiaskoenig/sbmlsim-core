@@ -1,6 +1,6 @@
 # Rust
 
-This page covers the Rust crates: the native runtime, batches, the C, QFunction and CUDA targets, and the stepper. Rust callers use `sbmlsim_host::NativeCRuntime` to compile SBML into a native library and run it on the Rust engine; the `wasm-runtime` feature (the wasmtime `Runtime`) is only needed to test the WebAssembly artifacts of the browser.
+This page covers the Rust crates: the native runtime, batches, the C, QFunction and CUDA targets, and the stepper. Rust callers use `sbmlsim_host::NativeRuntime` to compile SBML into a native library and run it on the Rust engine; the `wasm-runtime` feature (the wasmtime `Runtime`) is only needed to test the WebAssembly artifacts of the browser.
 
 Depend on the crates by git tag. The SBML reader `sbmlsim-sbml` is also on [crates.io](https://crates.io/crates/sbmlsim-sbml), for projects which read SBML without simulating it.
 
@@ -24,11 +24,11 @@ A runtime and a loaded model can be shared between threads; an instance runs one
 
 ```rust
 use sbmlsim_abi::{IntegratorSettings, Output, SIMULATION_CONTRACT, SimulationRequest};
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeRuntime};
 
 fn main() -> anyhow::Result<()> {
     let sbml = std::fs::read_to_string("model.xml")?;
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+    let runtime = NativeRuntime::new(None, ModuleCache::Default)?;
     let model = runtime.load_sbml(&sbml, &[])?;
     let mut instance = model.instantiate_native()?;
 
@@ -79,11 +79,11 @@ use std::sync::Arc;
 
 use sbmlsim_abi::{IntegratorSettings, Output, SIMULATION_CONTRACT, SimulationRequest};
 use sbmlsim_batch::{WorkerPool, thread_count};
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeRuntime};
 
 fn main() -> anyhow::Result<()> {
     let sbml = std::fs::read_to_string("model.xml")?;
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+    let runtime = NativeRuntime::new(None, ModuleCache::Default)?;
     let model = Arc::new(runtime.load_sbml(&sbml, &[])?);
 
     let request = SimulationRequest {
@@ -153,7 +153,7 @@ Preparation resolves output columns, times, changes and varying targets once; ev
 | `sbmlsim-compiler` | SBML to `model.wasm` and `model.json`, or to the batched kernel `kernel.wasm` and `kernel.json` |
 | `sbmlsim-engine` | the integrator (CVODE, IDA, the dense and the sparse solver), also compiled to `engine.wasm` |
 | `sbmlsim-c` | the C, QFunction and CUDA targets |
-| `sbmlsim-host` | the hosts: `NativeCRuntime`, and the wasmtime `Runtime`, `LoadedModel`, `Instance` |
+| `sbmlsim-host` | the hosts: `NativeRuntime`, and the wasmtime `Runtime`, `LoadedModel`, `Instance` |
 | `sbmlsim-batch` | the thread pool of a batch |
 | `sbmlsim-fit` | fitting, the contract `fit/1`: objective, optimizers, profiles, Fisher information (feature `native`, the default); without it the objective over a host's tables and ask/tell optimizers for `wasm32-unknown-unknown`, see [Fitting](fitting.md#a-fit-whose-host-simulates) |
 | `sbmlsim-petab` | PEtab v2 (feature `native`); reader, plan, likelihood and fit definition also for `wasm32-unknown-unknown`, see [PEtab](petab.md); the sampling of the posterior ([Posterior sampling](mcmc.md)) and the selection of a model ([Model selection](selection.md)) |
@@ -174,17 +174,25 @@ The wasmtime `Runtime`: `Runtime::embedded()` uses the built-in `engine.wasm` an
 
 ## Without WebAssembly
 
-With the `native` feature, `NativeCRuntime` loads SBML as a native shared library for the Rust engine with SUNDIALS. Its models support prepared requests, worker pools, fitting and steppers; `native_c_provenance()` reports the generated C source hash, library hash, compiler and flags.
+With the `native` feature, `NativeRuntime` compiles SBML into native model functions for the Rust engine with SUNDIALS. Its models support prepared requests, worker pools, fitting and steppers. `NativeRuntime::with_backend` chooses the code of the functions:
+
+| `NativeBackend` | the code of the model |
+|---|---|
+| `Jit` (the default) | the [JIT target](#the-jit-target), in the process, without a C compiler; the C target for a model the JIT does not compile (`LoadedModel::native_fallback` gives the reason) |
+| `C` | the library of the [C target](#the-c-target), cached across processes |
+| `Tiered` | the JIT at once, and the library of the C target compiled on a thread of its own, which every instance takes from its next call on; a library which fails leaves the JIT (`LoadedModel::wait_for_native_c` waits for it and gives its error) |
+
+Every backend computes the same bits and counters. `LoadedModel::native_code()` says which code runs now (`"jit"` or `"c"`), `native_c_provenance()` reports the generated C source hash, library hash, compiler and flags of a library.
 
 ```rust
-use sbmlsim_host::{ModuleCache, NativeCRuntime};
+use sbmlsim_host::{ModuleCache, NativeBackend, NativeRuntime};
 
-let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+let runtime = NativeRuntime::new(None, ModuleCache::Default)?.with_backend(NativeBackend::Jit);
 let model = runtime.load_sbml(&std::fs::read_to_string("model.xml")?, &[])?;
 let result = model.instantiate_native()?.simulate(&request)?;
 ```
 
-The optional memory bound limits the number of output values. Native C execution has no deadline; enforce one from a parent process.
+The optional memory bound limits the number of output values. Native execution has no deadline; enforce one from a parent process.
 
 ## The C target
 
@@ -210,10 +218,27 @@ let result = engine.simulate(&request)?;
 | compiler | `$CC`, else `cc`, with `-O3 -march=native -ffp-contract=off -fno-fast-math -fPIC -shared` |
 | sparse solver | for a model of more than `SPARSE_THRESHOLD` states (an ODE without delays), the C has the refactorization and the solve of the sparse direct solver as straight-line code (compiled at `-O1` with GCC) for the pivot sequence of the factorization the model expects, its diagonal; the solver runs through them whenever its factorization has their structure (`Numeric::kernel_source` of `sbmlsim-sparse-lu`), with the bits of its generic code, and through the generic code otherwise. `CModel::without_sparse_kernel` turns them off; kernels above `MAX_KERNEL_STATEMENTS` statements are not written. `model.wasm` carries the same kernels as WebAssembly (the optional exports `model_lu_refactor`, `model_lu_solve` and `model_lu_fingerprint`, which `engine.wasm` calls; `Limits::lu_kernel` of the compiler, 0 for none), the refactorization cut at its columns into helper functions of at most `LU_REFACTOR_BYTES` (16 KiB, `Limits::lu_refactor_bytes`), which engines compile sooner, with the same bits |
 | cache | `$SBMLSIM_C_CACHE`, else `$XDG_CACHE_HOME/sbmlsim/c`, else `~/.cache/sbmlsim/c`; one library per source, compiler, flags and processor; safe for parallel processes |
-| errors | `CError`: `Unsupported { feature }`, `NoCompiler { command }`, `Compiler { command, stderr }`, `Load`, `Model` |
+| errors | `CError`: `Unsupported { feature }`, `JitUnsupported { feature }`, `Jit`, `NoCompiler { command }`, `Compiler { command, stderr }`, `Load`, `Model` |
 | accuracy | every function of the math from mathlib, written into the C (`exp`, `log` and `pow` of ARM optimized-routines, the trigonometric and hyperbolic functions, `log1p`, `expm1`, `erf` and `erfc` of libm): a model simulates to the bits and the counters of `engine.wasm` on any processor, with or without fused multiply adds |
 | Jacobian | colored finite differences over the sparsity pattern where no analytic state derivatives exist |
 | delays | supported, with historical values evaluated in C |
+
+## The JIT target
+
+`sbmlsim_c::jit` compiles the functions of a model in the process with [Cranelift](https://cranelift.dev) (the code generator of wasmtime), into native code of the signatures of the C target, so a `CModel` runs them as it runs a library, without a C compiler and without a file.
+
+```rust
+use sbmlsim_engine::Engine;
+
+let jitted = sbmlsim_c::jit(&std::fs::read_to_string("model.xml")?)?;
+let mut engine = Engine::new(Box::new(jitted.model), jitted.description)?;
+let result = engine.simulate(&request)?;
+```
+
+- **The same code.** The functions are those of the C of `generate`, from the same programs of the optimizer, with the same operations in the same order, the functions of mathlib, and no fused multiply adds or other rewrites that are not exact; the kernels of the sparse solver are the operations of `Numeric::write_refactor` and `Numeric::write_solve`, as the C writes them. Every function of every case of the SBML Test Suite gives the bits of the C, and every simulation its bits and counters (`crates/c/tests/jit.rs`). `jit_document`, `jit_document_with_options`, `jit_model` and `jit_model_with_options` take the arguments of the `generate` functions.
+- **Time.** The JIT compiles the models of the benchmark in 3 ms (4 states), 10 to 35 ms (28 to 43 states) and 0.5 s (500 and 919 states, most of it the kernels of the sparse solver), where `cc -O3` takes 0.05 s, 0.4 to 0.5 s and 30 to 45 s. Its code simulates in 1.00 to 1.03 times the time of the C on the models up to 43 states, and 1.1 to 1.2 times on those of 500 and 919 states, whose kernels of the sparse solver Cranelift compiles to slower code than GCC (1.15 to 1.2 times the refactorization of the C) as it does the right hand side of 500 mass action reactions (1.4 times the C's), with the same steps and bits. The kernels are compiled without the optimizations of Cranelift, which only lengthen the lives of their values (twice the time of a refactorization and of its compilation); the functions of the model with them (`speed`). `NativeBackend::Tiered` takes the code of the C for a long run.
+- **Refused.** A model which reads its history (a delay) is `CError::JitUnsupported`, which the C target compiles; `CError::Jit` is a failure of Cranelift on the host, which `NativeRuntime` answers with the C target as well.
+- **Memory.** The machine code of a model is freed with its last `CModel`.
 
 ## A stepper
 
