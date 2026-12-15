@@ -25,6 +25,17 @@
 //! which fails (an invalid pattern, a singular matrix) is unrecoverable (`SUN_ERR_EXT_FAIL`), a
 //! refactorization with a zero pivot recoverable (`SUNLS_PACKAGE_FAIL_REC`), after which CVODE
 //! and IDA try again with a smaller step.
+//!
+//! A matrix with a value which is not finite is recoverable as well, whatever the setup, and is
+//! not factorized: the model was evaluated outside of its domain (a power of a negative base
+//! with an exponent which is no integer, at a state the predictor of CVODE overshot to a tiny
+//! negative value), where a smaller step evaluates it at another state. The dense solver of
+//! SUNDIALS answers such a matrix the same way in effect: it factorizes the NaN, and the Newton
+//! iteration which solves with it fails to converge, recoverably. KLU takes the same path, as its
+//! checks of the condition are false for a NaN; the checks of this solver are the other way
+//! around (true for a well conditioned matrix), so without this answer a NaN went on to a
+//! factorization with pivoting, which found no pivot and stopped the integration
+//! (BIOMD0000000994 of BioModels, sbmlsim-core#502).
 
 use std::ffi::c_void;
 use std::os::raw::c_int;
@@ -66,6 +77,9 @@ pub struct SparseStats {
     pub condition_estimates: u64,
     /// The refactorizations through the compiled kernel of [`set_kernel`].
     pub kernel_refactorizations: u64,
+    /// The setups of a matrix with a value which is not finite, answered recoverable without a
+    /// factorization.
+    pub non_finite: u64,
 }
 
 /// The state of a solver, which `csrc/sunlinsol_sparse.c` holds and frees: the kept analysis,
@@ -181,6 +195,12 @@ unsafe extern "C" fn setup(
         stats,
         kernel,
     } = solver;
+    if values.iter().any(|value| !value.is_finite()) {
+        // the factorization of the last finite matrix stays, as after a refactorization which
+        // fails: it is not used, since the integrator sets up again before it solves
+        stats.non_finite += 1;
+        return RECOVERABLE;
+    }
     if first == 0 && numeric.n() == n {
         return refactor(symbolic.as_ref(), numeric, values, stats, kernel.as_ref());
     }

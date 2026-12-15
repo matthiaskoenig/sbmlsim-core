@@ -5,7 +5,7 @@ use sbmlsim_abi::{
     Change, EventInfo, IntegratorSettings, MODEL_CONTRACT, ModelDescription, Output,
     SIMULATION_CONTRACT, SimulationRequest, SimulationResult, SteadyState, Tolerance,
 };
-use sbmlsim_engine::model::{Decay, Derived, NanRhs, Robertson};
+use sbmlsim_engine::model::{Decay, Derived, NanRhs, NegativePower, Robertson};
 use sbmlsim_engine::{Engine, EngineError, MAX_OUTPUT_VALUES, simulate};
 
 /// A request from `start` to `end` with the given output, all selections, the default settings.
@@ -45,6 +45,30 @@ fn assert_request<T: std::fmt::Debug>(result: Result<T, EngineError>, texts: &[&
         }
         other => panic!("expected a Request error with {texts:?}, got {other:?}"),
     }
+}
+
+#[test]
+fn a_jacobian_which_is_not_finite_fails_the_sparse_solver_as_the_dense_one() {
+    // the decay overshoots to a negative y, where the right hand side and the Jacobian are NaN,
+    // and so is its difference quotient: the sparse solver answers the matrix recoverable, as
+    // the Newton iteration of the dense one fails recoverably, so CVODE tries smaller steps with
+    // either and both end at the same failure of the corrector, at the same time; the sparse
+    // solver stopped earlier at the factorization of the NaN (`CV_LSETUP_FAIL`, -6)
+    let model = NegativePower;
+    let mut req = request(0.0, 1000.0, Output::Uniform { steps: 1000 });
+    req.settings.relative_tolerance = 1e-10;
+    req.settings.absolute_tolerance = Tolerance::Scalar(1e-12);
+    let end = |linear_solver| {
+        let mut req = req.clone();
+        req.settings.linear_solver = linear_solver;
+        match simulate(&model, &model.description(), &req) {
+            Err(EngineError::Integration { flag, time, .. }) => (flag, time.to_bits()),
+            other => panic!("{linear_solver:?}: {other:?}"),
+        }
+    };
+    let dense = end(sbmlsim_abi::LinearSolver::Dense);
+    assert_eq!(dense.0, -4, "CV_CONV_FAILURE");
+    assert_eq!(end(sbmlsim_abi::LinearSolver::Sparse), dense);
 }
 
 #[test]

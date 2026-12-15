@@ -14,7 +14,8 @@
  * succeeds, `solve` copies the right hand side into the solution and solves in place. A setup
  * whose first factorization fails returns `SUN_ERR_EXT_FAIL`, which stops the integrator, a
  * refactorization with a zero pivot `SUNLS_PACKAGE_FAIL_REC`, after which the integrator tries
- * again with a smaller step, as with KLU.
+ * again with a smaller step, as with KLU. A matrix with a value which is not finite is
+ * `SUNLS_PACKAGE_FAIL_REC` as well, in any setup (see `src/sparse.rs`).
  */
 
 #include <stdlib.h>
