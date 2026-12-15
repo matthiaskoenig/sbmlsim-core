@@ -70,9 +70,9 @@ impl Executor {
     ///
     /// A model which does not compile and an engine which cannot be loaded.
     pub fn new(plan: Plan) -> Result<Executor, PetabError> {
-        let runtime = sbmlsim_host::NativeCRuntime::new(None, sbmlsim_host::ModuleCache::Default)
+        let runtime = sbmlsim_host::NativeRuntime::new(None, sbmlsim_host::ModuleCache::Default)
             .map_err(|err| PetabError::Engine(err.to_string()))?;
-        Executor::with_native_c_runtime(plan, &runtime)
+        Executor::with_native_runtime(plan, &runtime)
     }
 
     /// Compiles the models of a plan and loads them into a runtime.
@@ -90,14 +90,14 @@ impl Executor {
         })
     }
 
-    /// Load the edited PEtab model documents directly into a native-C runtime.
+    /// Load the edited PEtab model documents directly into a native runtime.
     ///
     /// # Errors
     ///
-    /// A model or toolchain the native compiler cannot load.
-    pub fn with_native_c_runtime(
+    /// A model which neither the JIT nor the C target (and its compiler) loads.
+    pub fn with_native_runtime(
         plan: Plan,
-        runtime: &sbmlsim_host::NativeCRuntime,
+        runtime: &sbmlsim_host::NativeRuntime,
     ) -> Result<Executor, PetabError> {
         Self::with_loader(plan, |plan, k| {
             let model = &plan.models[k];

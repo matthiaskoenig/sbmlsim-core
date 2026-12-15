@@ -2,7 +2,7 @@
 //! [`crate::Runtime`] uses Wasmtime for its model functions and math library.
 //! Calls copy states and results across the Wasmtime store. Parameters remain
 //! resident during scoped solver calls and synchronize after parameter changes.
-//! A model loaded by [`crate::NativeCRuntime`] uses native function pointers
+//! A model loaded by [`crate::NativeRuntime`] uses native function pointers
 //! and the host math library, with direct access to the caller's state vectors.
 //!
 //! The native solver uses the host math library for operations such as CVODE's
@@ -204,7 +204,7 @@ fn native_instance(loaded: &crate::LoadedModel) -> anyhow::Result<NativeInstance
     let desc = loaded.description();
     let max_memory = loaded.max_memory();
     let NativeModel { model, store } = match &loaded.code {
-        crate::ModelCode::C(code) => NativeModel::of_c(code),
+        crate::ModelCode::Native(code) => NativeModel::of_native(code),
         #[cfg(feature = "wasm-runtime")]
         crate::ModelCode::Wasm(code) => native_model(
             &code.engine,
@@ -247,7 +247,7 @@ enum StoreKind {
 }
 
 impl NativeModel {
-    pub(crate) fn of_c(code: &crate::native_c::CompiledC) -> Self {
+    pub(crate) fn of_native(code: &crate::native_c::CompiledNative) -> Self {
         let deadline = code.timeout.map(crate::timed_model::Deadline::new);
         let model: Box<dyn ModelFns + Send> = match &deadline {
             Some(deadline) => Box::new(crate::timed_model::TimedModel {

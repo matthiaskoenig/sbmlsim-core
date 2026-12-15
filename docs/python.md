@@ -1,6 +1,6 @@
 # Python
 
-The `sbmlsim-core` package exposes the Rust compiler and engine through PyO3. Models run as native C callbacks with the native SUNDIALS solver; the same SBML can be exported for the [JavaScript host](javascript.md).
+The `sbmlsim-core` package exposes the Rust compiler and engine through PyO3. Models run as native code with the native SUNDIALS solver, compiled in the process by a JIT, without a C compiler; the same SBML can be exported for the [JavaScript host](javascript.md).
 
 ```bash
 pip install sbmlsim-core
@@ -35,7 +35,15 @@ print(out.values)  # a float64 array, (rows, columns)
 
 ## The engine of the wheel
 
-Native compilation generates the model callbacks in C and links them into a shared library, so the machine which prepares a model needs a C compiler. `model.native_c_provenance` records the compiler, flags and hashes. Reuse a loaded model, its instances and prepared requests across evaluations.
+The functions of a model are native code, compiled by the backend of the `Runtime`:
+
+| `Runtime(backend=...)` | the code of the model |
+|---|---|
+| `"native-jit"` (the default) | compiled in the process by the JIT of `sbmlsim-c` ([Cranelift](https://cranelift.dev)), in milliseconds (half a second for a model of hundreds of states) and without a C compiler; a model the JIT does not compile (one which reads its history, a delay) takes the C target, which needs a C compiler |
+| `"native-c"` | C compiled with the C compiler of the machine (`CC`, else `cc`) into a shared library, cached across processes (see [Compilation cache](#compilation-cache)) |
+| `"native-tiered"` | the JIT at once, and the library of the C target built on a thread of its own, which every instance of the model takes from its next call on |
+
+Every backend computes the same bits and the same counters (the JIT is the C target operation for operation, checked over the SBML Test Suite), so the choice changes the time to load a model and the time of a call, never a result. The JIT compiles a large model (919 states) in about 0.5 s where the C compiler takes about 45 s, and its code simulates within 3 % of the time of the C at `-O3` on models up to 43 states and 10 to 20 % above it on models of 500 to 919 states; "native-tiered" gets both for a long fit. `model.native_code` says which code runs now (`"jit"` or `"c"`), `model.native_fallback` why a model of the JIT runs the code of the C target, `model.wait_for_native_c()` waits for the library of a tiered model (and raises the error of its build, after which the model keeps the JIT), and `model.native_c_provenance` records the compiler, flags and hashes of a library. Reuse a loaded model, its instances and prepared requests across evaluations.
 
 The native model computes every function of its math (`exp`, `log`, `pow`, the trigonometric and hyperbolic functions, `log1p`, `expm1` and the normal distribution) with the code of the browser's WebAssembly math library (mathlib), and so does the step size control of the integrator, so native and browser trajectories are the same bits, on any processor.
 
@@ -211,7 +219,7 @@ A chain of 6 min steps agrees with roadrunner `oneStep` on a liver tissue model 
 
 ## Compilation cache
 
-`Runtime(cache_dir=directory)` keeps native model libraries across processes; a library is reused when source, C compiler and options match. `cache=False` uses a private temporary directory.
+`Runtime(cache_dir=directory)` keeps the libraries of the C target (`backend="native-c"` and `"native-tiered"`, and `load_compiled`) across processes; a library is reused when source, C compiler and options match. `cache=False` uses a private temporary directory. The JIT compiles a model again in every process.
 
 ```python
 runtime = sbmlsim_core.Runtime(cache_dir=".cache/sbml-native")

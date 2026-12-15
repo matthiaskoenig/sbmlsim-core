@@ -23,7 +23,7 @@ def initialize(barrier):
 def load_and_hold(directory):
     import sbmlsim_core
 
-    runtime = sbmlsim_core.Runtime(cache_dir=directory)
+    runtime = sbmlsim_core.Runtime(backend="native-c", cache_dir=directory)
     if _barrier is not None:
         _barrier.wait(timeout=60)
     model = runtime.load_sbml(SBML)

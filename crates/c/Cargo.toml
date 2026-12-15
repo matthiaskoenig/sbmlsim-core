@@ -7,7 +7,7 @@ publish = false
 # the license of sbmlsim-engine, whose `ModelFns` it implements
 license.workspace = true
 authors.workspace = true
-description = "The C, QFunction and CUDA targets of sbmlsim-core: native model code for the engine, a model with a Rosenbrock integrator as a libCEED QFunction, and a model with Rodas3 as a CUDA kernel"
+description = "The native targets of sbmlsim-core: model code for the engine compiled in the process (a Cranelift JIT) or as C, a model with a Rosenbrock integrator as a libCEED QFunction, and a model with Rodas3 as a CUDA kernel"
 
 [dependencies]
 # the JIT target: the functions of a model compiled in the process (`src/jit/`); the version of

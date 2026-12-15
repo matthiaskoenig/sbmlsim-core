@@ -21,20 +21,21 @@ pub(crate) enum ModelSource<'a> {
 /// Loads native model libraries for the Rust simulation engine.
 #[pyclass(frozen, module = "sbmlsim_core")]
 pub(crate) struct Runtime {
-    runtime: sbmlsim_host::NativeCRuntime,
+    runtime: sbmlsim_host::NativeRuntime,
 }
 
 impl Runtime {
-    pub(crate) fn host(&self) -> &sbmlsim_host::NativeCRuntime {
+    pub(crate) fn host(&self) -> &sbmlsim_host::NativeRuntime {
         &self.runtime
     }
 }
 
 #[pymethods]
 impl Runtime {
-    /// Configure the native model library cache and the maximum simulation output size.
+    /// Configure the native backend, the native model library cache and the maximum simulation
+    /// output size.
     #[new]
-    #[pyo3(signature = (max_memory_bytes=None, *, timeout_ms=None, cache=true, cache_dir=None, backend="native-c"))]
+    #[pyo3(signature = (max_memory_bytes=None, *, timeout_ms=None, cache=true, cache_dir=None, backend="native-jit"))]
     fn new(
         py: Python<'_>,
         max_memory_bytes: Option<usize>,
@@ -43,11 +44,11 @@ impl Runtime {
         cache_dir: Option<PathBuf>,
         backend: &str,
     ) -> PyResult<Runtime> {
-        if backend != "native-c" {
-            return Err(PyValueError::new_err(
-                "Python simulation requires backend='native-c'",
-            ));
-        }
+        let Some(backend) = sbmlsim_host::NativeBackend::from_name(backend) else {
+            return Err(PyValueError::new_err(format!(
+                "backend must be 'native-jit', 'native-c' or 'native-tiered', not {backend:?}"
+            )));
+        };
         if !cache && cache_dir.is_some() {
             return Err(PyValueError::new_err("cache_dir requires cache=True"));
         }
@@ -57,9 +58,10 @@ impl Runtime {
             (true, None) => sbmlsim_host::ModuleCache::Default,
         };
         let runtime = py
-            .detach(|| sbmlsim_host::NativeCRuntime::new(max_memory_bytes, cache))
+            .detach(|| sbmlsim_host::NativeRuntime::new(max_memory_bytes, cache))
             .map_err(native_error)?
-            .with_execution_timeout(timeout_ms.map(std::time::Duration::from_millis));
+            .with_execution_timeout(timeout_ms.map(std::time::Duration::from_millis))
+            .with_backend(backend);
         Ok(Runtime { runtime })
     }
 
@@ -69,9 +71,10 @@ impl Runtime {
         self.runtime.cache_directory().map(PathBuf::from)
     }
 
+    /// The native backend of the models this runtime loads.
     #[getter]
     fn backend(&self) -> &'static str {
-        "native-c"
+        self.runtime.backend().name()
     }
 
     /// Compile SBML with the selected backend and load its model.
@@ -158,7 +161,29 @@ impl LoadedModel {
         self.model.backend()
     }
 
-    /// The native compiler, flags and artifact identities of the loaded library.
+    /// The code which runs the functions of the model now: "jit" or "c".
+    #[getter]
+    fn native_code(&self) -> Option<&'static str> {
+        self.model.native_code()
+    }
+
+    /// Why a model of the backends "native-jit" or "native-tiered" runs the code of the C
+    /// target (a model the JIT does not compile), or None.
+    #[getter]
+    fn native_fallback(&self) -> Option<String> {
+        self.model.native_fallback().map(str::to_owned)
+    }
+
+    /// Wait until the library of the C target of a model of "native-tiered" is compiled and
+    /// taken; raises the error of its compilation, after which the model keeps the JIT.
+    /// Returns at once for a model of another backend.
+    fn wait_for_native_c(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| self.model.wait_for_native_c())
+            .map_err(LoadError::new_err)
+    }
+
+    /// The native compiler, flags and artifact identities of the loaded library of the C
+    /// target, or None for a model which runs the code of the JIT.
     #[getter]
     fn native_c_provenance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         self.model

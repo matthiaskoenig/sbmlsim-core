@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use sbmlsim_abi::SimulationResult;
 use sbmlsim_fit::Settings;
-use sbmlsim_host::{LoadedModel, ModuleCache, NativeCRuntime};
+use sbmlsim_host::{LoadedModel, ModuleCache, NativeRuntime};
 use sbmlsim_petab::sample::{
     Covariance, EnsembleSettings, Method, ProposalSettings, SampleAnswer, SampleAsk, SampleAsking,
     SampleRequest, SampleSettings, TemperingSettings,
@@ -188,7 +188,7 @@ fn a_sampling_is_the_same_on_any_number_of_threads() {
 
 /// The models of a plan loaded as the executor loads them.
 fn models(plan: &Plan) -> Vec<Arc<LoadedModel>> {
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
     (0..plan.models.len())
         .map(|k| {
             Arc::new(

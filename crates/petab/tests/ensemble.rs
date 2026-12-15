@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sbmlsim_abi::SimulationResult;
-use sbmlsim_host::{LoadedModel, ModuleCache, NativeCRuntime};
+use sbmlsim_host::{LoadedModel, ModuleCache, NativeRuntime};
 use sbmlsim_petab::analyses::{PredictedCurve, ProfileRequest};
 use sbmlsim_petab::ensemble::{
     BandSettings, EnsembleAsk, EnsembleAsking, EnsemblePrediction, profile_members, run_members,
@@ -290,7 +290,7 @@ fn asked(
     settings: &BandSettings,
     fail: Option<usize>,
 ) -> EnsemblePrediction {
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
     let models: Vec<Arc<LoadedModel>> = (0..plan.models.len())
         .map(|k| {
             Arc::new(

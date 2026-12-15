@@ -110,7 +110,7 @@ pub fn generate_document_with_options(
     jacobian: JacobianChoice,
     parameter_jacobian: bool,
 ) -> Result<CSource, CError> {
-    generate_model_options(
+    generate_model_with_options(
         &document_model(document, driven)?,
         optimize,
         jacobian,
@@ -124,20 +124,20 @@ pub(crate) fn model_of(sbml: &str, driven: &[String]) -> Result<Model, CError> {
     document_model(&doc, driven)
 }
 
-pub(crate) fn document_model(
-    doc: &sbmlsim_sbml::Document,
-    driven: &[String],
-) -> Result<Model, CError> {
+/// The model representation of a parsed document with the species `driven` driven, which
+/// [`generate_model_with_options`] and the JIT (`crate::jit_model_with_options`) take.
+pub fn document_model(doc: &sbmlsim_sbml::Document, driven: &[String]) -> Result<Model, CError> {
     let model = sbmlsim_ir::build(doc).map_err(|e| CError::Model(e.to_string()))?;
     sbmlsim_ir::driven::apply(model, driven).map_err(|e| CError::Model(e.to_string()))
 }
 
 /// The C of a model representation and its description (see [`generate`]).
 pub fn generate_model(model: &Model) -> Result<CSource, CError> {
-    generate_model_options(model, true, JacobianChoice::Auto, false)
+    generate_model_with_options(model, true, JacobianChoice::Auto, false)
 }
 
-fn generate_model_options(
+/// The C of a model representation with the options of [`generate_document_with_options`].
+pub fn generate_model_with_options(
     model: &Model,
     optimize: bool,
     jacobian: JacobianChoice,

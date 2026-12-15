@@ -12,8 +12,9 @@
 //! `Numeric::write_solve` of `sbmlsim-sparse-lu` (`kernel.rs`), as the C target writes them.
 //!
 //! A model which reads its history (delay) is refused ([`CError::Unsupported`]): the C target
-//! compiles it. A JIT takes milliseconds where the C compiler takes seconds to minutes for a
-//! large model, at about the speed of the C target's code (`docs/compiling.md`).
+//! compiles it. The JIT takes milliseconds for a small model and half a second for one of
+//! hundreds of states, where the C compiler takes seconds to minutes, and its code runs at
+//! about the speed of the C (`docs/rust.md`, The JIT target).
 
 mod expr;
 mod kernel;
@@ -37,9 +38,10 @@ use crate::CError;
 use crate::model::{Callback, Code as ModelCode, Functions};
 use expr::{Access, Body, EventBody, F64, MATH, math_address};
 
-/// The machine code of a model, which lives as long as a clone of its [`CModel`].
+/// The machine code of a model, which lives as long as a clone of its [`CModel`]: the module of
+/// its functions and the module of the kernels of its sparse solver.
 pub(crate) struct Code {
-    module: Option<JITModule>,
+    modules: Vec<JITModule>,
 }
 
 // SAFETY: the module is only touched again to free its memory when the last clone of the
@@ -50,7 +52,7 @@ unsafe impl Sync for Code {}
 
 impl Drop for Code {
     fn drop(&mut self) {
-        if let Some(module) = self.module.take() {
+        for module in self.modules.drain(..) {
             // SAFETY: no function of the module is called again: the model which held their
             // addresses is gone with its last clone, which held this code.
             unsafe { module.free_memory() };
@@ -106,7 +108,9 @@ pub fn jit_model(model: &Model) -> Result<JitModel, CError> {
     jit_model_with_options(model, true, JacobianChoice::Auto, false)
 }
 
-fn jit_model_with_options(
+/// The JIT of a model representation with the options of
+/// [`crate::generate_document_with_options`].
+pub fn jit_model_with_options(
     model: &Model,
     optimize: bool,
     jacobian: JacobianChoice,
@@ -193,6 +197,49 @@ struct Unit {
 }
 
 impl Unit {
+    /// An empty module for the machine, of the optimization level `opt_level` of Cranelift, for
+    /// a model of `n_params` parameters.
+    fn new(opt_level: &str, n_params: u32) -> Result<Unit, CError> {
+        let mut flags = settings::builder();
+        flags.set("opt_level", opt_level).map_err(jit_error)?;
+        let verifier = if cfg!(debug_assertions) {
+            "true"
+        } else {
+            "false"
+        };
+        flags.set("enable_verifier", verifier).map_err(jit_error)?;
+        flags
+            .set("use_colocated_libcalls", "false")
+            .map_err(jit_error)?;
+        flags.set("is_pic", "false").map_err(jit_error)?;
+        let isa = cranelift_native::builder()
+            .map_err(jit_error)?
+            .finish(settings::Flags::new(flags))
+            .map_err(jit_error)?;
+        let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        for (name, _) in MATH {
+            builder.symbol(name, math_address(name));
+        }
+        let mut module = JITModule::new(builder);
+        let mut math = HashMap::new();
+        for (name, arity) in MATH {
+            let mut sig = module.make_signature();
+            sig.params.extend((0..arity).map(|_| AbiParam::new(F64)));
+            sig.returns.push(AbiParam::new(F64));
+            let id = module
+                .declare_function(name, Linkage::Import, &sig)
+                .map_err(jit_error)?;
+            math.insert(name, id);
+        }
+        Ok(Unit {
+            module,
+            math,
+            builder: FunctionBuilderContext::new(),
+            n_params,
+            count: 0,
+        })
+    }
+
     /// Defines a function of `params` (see [`signature`]) whose body `body` writes from the
     /// values of its parameters.
     fn define(
@@ -329,48 +376,7 @@ fn compile(
     description: &ModelDescription,
     numeric: Option<&Numeric>,
 ) -> Result<Compiled, CError> {
-    let mut flags = settings::builder();
-    flags.set("opt_level", "speed").map_err(jit_error)?;
-    flags
-        .set(
-            "enable_verifier",
-            if cfg!(debug_assertions) {
-                "true"
-            } else {
-                "false"
-            },
-        )
-        .map_err(jit_error)?;
-    flags
-        .set("use_colocated_libcalls", "false")
-        .map_err(jit_error)?;
-    flags.set("is_pic", "false").map_err(jit_error)?;
-    let isa = cranelift_native::builder()
-        .map_err(jit_error)?
-        .finish(settings::Flags::new(flags))
-        .map_err(jit_error)?;
-    let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
-    for (name, _) in MATH {
-        builder.symbol(name, math_address(name));
-    }
-    let mut module = JITModule::new(builder);
-    let mut math = HashMap::new();
-    for (name, arity) in MATH {
-        let mut sig = module.make_signature();
-        sig.params.extend((0..arity).map(|_| AbiParam::new(F64)));
-        sig.returns.push(AbiParam::new(F64));
-        let id = module
-            .declare_function(name, Linkage::Import, &sig)
-            .map_err(jit_error)?;
-        math.insert(name, id);
-    }
-    let mut unit = Unit {
-        module,
-        math,
-        builder: FunctionBuilderContext::new(),
-        n_params: model.parameters.len() as u32,
-        count: 0,
-    };
+    let mut unit = Unit::new("speed", model.parameters.len() as u32)?;
 
     // defaults(p, y)
     let defaults = unit.function(
@@ -642,14 +648,18 @@ fn compile(
         },
     )?;
 
-    // the kernels of the sparse solver
+    // the kernels of the sparse solver, in a module of their own without the optimizations of
+    // Cranelift: the operations are straight-line code already, which its optimizer only
+    // reorders into longer lives of values (twice the time of a refactorization of a model of
+    // 500 states, and twice the time of its compilation)
+    let mut kernels = Unit::new("none", 0)?;
     let kernel_ids = match numeric {
         Some(numeric) => {
-            let refactor = unit.define("ppppppfi", Some(types::I32), |b, _, _, args| {
+            let refactor = kernels.define("ppppppfi", Some(types::I32), |b, _, _, args| {
                 kernel::refactor(b, args, numeric);
                 Ok(())
             })?;
-            let solve = unit.define("pppppp", None, |b, _, _, args| {
+            let solve = kernels.define("pppppp", None, |b, _, _, args| {
                 kernel::solve(b, args, numeric);
                 Ok(())
             })?;
@@ -660,7 +670,10 @@ fn compile(
 
     let mut module = unit.module;
     module.finalize_definitions().map_err(jit_error)?;
+    let mut kernel_module = kernels.module;
+    kernel_module.finalize_definitions().map_err(jit_error)?;
     let address = |id: FuncId| module.get_finalized_function(id);
+    let kernel_address = |id: FuncId| kernel_module.get_finalized_function(id);
     // SAFETY: every function has the signature of the field it is transmuted to (the
     // parameters of its `define` above), the one of the function of the C target of the name.
     let functions = unsafe {
@@ -683,14 +696,14 @@ fn compile(
     let kernel = kernel_ids.map(|(fingerprint, refactor, solve)| Kernel {
         fingerprint,
         // SAFETY: the signatures of `RefactorFn` and `SolveFn` (`define` above)
-        refactor: unsafe { cast::<RefactorFn>(address(refactor)) },
-        solve: unsafe { cast::<SolveFn>(address(solve)) },
+        refactor: unsafe { cast::<RefactorFn>(kernel_address(refactor)) },
+        solve: unsafe { cast::<SolveFn>(kernel_address(solve)) },
     });
     Ok((
         functions,
         kernel,
         Code {
-            module: Some(module),
+            modules: vec![module, kernel_module],
         },
     ))
 }

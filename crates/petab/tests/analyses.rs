@@ -11,7 +11,7 @@ use std::sync::Arc;
 use sbmlsim_abi::{EngineError, SimulationResult};
 use sbmlsim_fit::profiling::ScanSettings;
 use sbmlsim_fit::{Settings, Simulation};
-use sbmlsim_host::{LoadedModel, ModuleCache, NativeCRuntime};
+use sbmlsim_host::{LoadedModel, ModuleCache, NativeRuntime};
 use sbmlsim_petab::analyses::{
     AnalysisAnswer, AnalysisAsk, AnalysisAsking, AnalysisRequest, FisherRequest, JacobianOf,
     Method, ProfileRequest, SensitivityDesign, SensitivityRequest,
@@ -439,7 +439,7 @@ fn a_point_outside_of_the_bounds_and_an_unknown_parameter_are_refused() {
 
 /// The models of a plan loaded as the executor loads them.
 fn models(plan: &Plan) -> Vec<Arc<LoadedModel>> {
-    let runtime = NativeCRuntime::new(None, ModuleCache::Default).unwrap();
+    let runtime = NativeRuntime::new(None, ModuleCache::Default).unwrap();
     (0..plan.models.len())
         .map(|k| {
             Arc::new(

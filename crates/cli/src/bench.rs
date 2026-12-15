@@ -57,9 +57,13 @@ pub struct BenchArgs {
     /// Write the models and the requests for the JavaScript hosts into this directory.
     #[arg(long)]
     pub export: Option<PathBuf>,
-    /// Native Rust integration with native C model functions.
+    /// Native Rust integration with native model functions.
     #[arg(long, default_value = "native")]
     pub host: String,
+    /// The code of the model functions: the JIT (`native-jit` in the results) or the library
+    /// of the C target (`native-c`).
+    #[arg(long, value_enum, default_value_t = crate::NativeBackendArg::Jit)]
+    pub native_backend: crate::NativeBackendArg,
 }
 
 /// A model of the benchmark file.
@@ -417,7 +421,12 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
         args.export.is_none() || cfg!(feature = "browser"),
         "--export requires the browser feature"
     );
-    let host = "native-c";
+    anyhow::ensure!(
+        args.native_backend != crate::NativeBackendArg::Tiered,
+        "bench measures --native-backend jit or c"
+    );
+    let jit = args.native_backend == crate::NativeBackendArg::Jit;
+    let host = if jit { "native-jit" } else { "native-c" };
     let mut results = Vec::new();
     let mut manifest = Manifest {
         rounds: args.rounds,
@@ -437,6 +446,10 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
             )
         })?;
         let compile = || -> anyhow::Result<_> {
+            if jit {
+                let jitted = sbmlsim_c::jit(&sbml)?;
+                return Ok((None, jitted.model, jitted.description, 0));
+            }
             let source = sbmlsim_c::generate(&sbml)?;
             let tmp = tempfile::tempdir()?;
             let mut opts = sbmlsim_c::BuildOptions::from_env()?;
@@ -444,7 +457,7 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
             let library = sbmlsim_c::Library::build_with(&source.code, &opts)?;
             let bytes = fs::metadata(library.path())?.len();
             let model = sbmlsim_c::CModel::new(library, &source.description)?;
-            Ok((tmp, model, source.description, bytes))
+            Ok((Some(tmp), model, source.description, bytes))
         };
         let (_directory, native, desc, library_bytes) =
             compile().with_context(|| format!("cannot compile {name}"))?;

@@ -21,15 +21,17 @@
 //! case with another status and, in a run of all cases, a listed case which was not run are
 //! differences as well. The command exits with 0 only without differences.
 //!
-//! `--model-code c` simulates every case on the native engine with the model code of the C target
-//! (`sbmlsim_c`, a build with the feature `native`) instead of `engine.wasm` with `model.wasm`:
-//! the same comparison, repeat checks and baseline, the steady state of a fresh instance being
-//! a fresh engine. A model the C target refuses (a delay, no analytic Jacobian) is
-//! [`Status::Refused`] with the feature. The cases it refuses are pinned with their features
+//! `--model-code jit`, the default, simulates every case on the native engine with the model code
+//! of the JIT (`sbmlsim_c::jit_document_with_options`), and the C target for a model the JIT
+//! does not compile (a delay), as the native runtime does; `--model-code c` with the model code
+//! of the C target (`sbmlsim_c`, a build with the feature `native`); `--model-code wasm` with
+//! `engine.wasm` and `model.wasm`. Each makes the same comparison, repeat checks and baseline,
+//! the steady state of a fresh instance being a fresh engine. A model the C target refuses (a
+//! delay, no analytic Jacobian) is [`Status::Refused`] with the feature. The cases it refuses are pinned with their features
 //! in `testdata/testsuite_refused_c.json` ([`Refusals`], `--refused`): a pinned refusal is no
 //! difference, a case refused which is not pinned (or for another feature) and a pinned case
 //! which is no longer refused are, so the set changes only deliberately (`--write-baseline
-//! --model-code c` writes it from a run of every case).
+//! --model-code c` writes it from a run of every case); the JIT refuses the same cases.
 //!
 //! `--comp` runs the cases of the package `comp` from their composed models instead
 //! (`comp/model.xml`, with the documents of its external model definitions beside it, which
@@ -102,7 +104,8 @@ pub enum Status {
     MissingVariable,
     /// A repeated simulation does not equal the first (see [`repeat_check`]).
     Repeat,
-    /// The C target refuses the model (`--model-code c`), the message names the feature.
+    /// The C target refuses the model (`--model-code c` and `jit`), the message names the
+    /// feature.
     Refused,
 }
 
@@ -473,7 +476,7 @@ pub fn repeat_check(
 }
 
 /// What simulates the requests of a case: an [`Instance`] of the wasmtime host, or the native
-/// engine with the model of the C target (`--model-code c`).
+/// engine with the model of the JIT or of the C target (`--model-code jit`, `c`).
 pub trait Simulator {
     /// The result of a request, or the message of its failure.
     fn simulate_case(&mut self, req: &SimulationRequest) -> Result<SimulationResult, String>;
@@ -646,7 +649,7 @@ pub fn run_case_c(dir: &Path) -> CaseResult {
 /// [`run_case_c`] of a model of the case.
 pub fn run_case_c_of(dir: &Path, model: CaseModel) -> CaseResult {
     guarded(dir, |cid| {
-        run_c(dir, cid, model, &CompileOptions::default())
+        run_native(dir, cid, model, &CompileOptions::default(), false)
     })
 }
 
@@ -735,61 +738,87 @@ fn run_compiled(
     )
 }
 
-/// The case of the C target: its model compiled to C, loaded, and simulated on the native
-/// engine.
-fn run_c(dir: &Path, cid: &str, model: CaseModel, options: &CompileOptions) -> CaseResult {
-    use sbmlsim_c::CError;
+/// The case of the native engine: its model compiled by the JIT (`jit`, the C target for a model
+/// the JIT does not compile) or to C, loaded, and simulated.
+fn run_native(
+    dir: &Path,
+    cid: &str,
+    model: CaseModel,
+    options: &CompileOptions,
+    jit: bool,
+) -> CaseResult {
+    use sbmlsim_c::{CError, CModel, Library};
     let (settings, sbml) = match read_case(dir, cid, model) {
         Ok(case) => case,
         Err(result) => return result,
     };
-    let source = match sbmlsim_sbml::read(&sbml)
-        .map_err(|e| CError::Model(e.to_string()))
-        .and_then(|doc| {
-            sbmlsim_c::generate_document_with_options(
+    let doc = match sbmlsim_sbml::read(&sbml) {
+        Ok(doc) => doc,
+        Err(error) => return CaseResult::new(cid, Status::NotCompiled, error.to_string()),
+    };
+    let jitted = if jit {
+        match sbmlsim_c::jit_document_with_options(
+            &doc,
+            &options.driven,
+            options.optimize,
+            options.jacobian,
+            options.parameter_jacobian,
+        ) {
+            Ok(jitted) => Some(jitted),
+            Err(CError::JitUnsupported { .. }) => None,
+            Err(error) => return CaseResult::new(cid, Status::NotCompiled, error.to_string()),
+        }
+    } else {
+        None
+    };
+    let loaded = match jitted {
+        Some(jitted) => Ok((jitted.model, jitted.description)),
+        None => {
+            let source = match sbmlsim_c::generate_document_with_options(
                 &doc,
                 &options.driven,
                 options.optimize,
                 options.jacobian,
                 options.parameter_jacobian,
-            )
-        }) {
-        Ok(source) => source,
-        Err(error @ CError::Unsupported { .. }) => {
-            return CaseResult::new(cid, Status::Refused, error.to_string());
+            ) {
+                Ok(source) => source,
+                Err(error @ CError::Unsupported { .. }) => {
+                    return CaseResult::new(cid, Status::Refused, error.to_string());
+                }
+                Err(error) => {
+                    return CaseResult::new(cid, Status::NotCompiled, error.to_string());
+                }
+            };
+            Library::build(&source.code)
+                .and_then(|library| CModel::new(library, &source.description))
+                .map(|model| (model, source.description))
         }
-        Err(error) => return CaseResult::new(cid, Status::NotCompiled, error.to_string()),
     };
-    // every model the C target compiles has the analytic Jacobian
-    let result = simulate_c(dir, cid, &settings, &source);
+    let (model, description) = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => return CaseResult::new(cid, Status::SimulationError, error.to_string()),
+    };
+    let jacobian = match description.jacobian {
+        JacobianKind::Analytic(_) => "analytic",
+        JacobianKind::ColoredDifference { .. } => "colored_difference",
+    };
+    let result = simulate_native(dir, cid, &settings, model, description);
     CaseResult {
-        jacobian: Some(
-            match source.description.jacobian {
-                JacobianKind::Analytic(_) => "analytic",
-                JacobianKind::ColoredDifference { .. } => "colored_difference",
-            }
-            .to_owned(),
-        ),
+        jacobian: Some(jacobian.to_owned()),
         ..result
     }
 }
 
-/// [`run_c`] of the C of a case.
-fn simulate_c(
+/// [`run_native`] of the loaded model of a case.
+fn simulate_native(
     dir: &Path,
     cid: &str,
     settings: &CaseSettings,
-    source: &sbmlsim_c::CSource,
+    model: sbmlsim_c::CModel,
+    description: sbmlsim_abi::ModelDescription,
 ) -> CaseResult {
-    use sbmlsim_c::{CModel, Library};
-    let model = match Library::build(&source.code)
-        .and_then(|library| CModel::new(library, &source.description))
-    {
-        Ok(model) => model,
-        Err(error) => return CaseResult::new(cid, Status::SimulationError, error.to_string()),
-    };
     let engine = || {
-        sbmlsim_engine::Engine::new(Box::new(model.clone()), source.description.clone())
+        sbmlsim_engine::Engine::new(Box::new(model.clone()), description.clone())
             .map_err(|e| e.to_string())
     };
     let mut first = match engine() {
@@ -1195,9 +1224,9 @@ pub struct TestsuiteArgs {
     /// Write every case which passes into this directory (see the module).
     #[arg(long)]
     pub export: Option<PathBuf>,
-    /// The model code: `model.wasm` on `engine.wasm`, or the C target on the native engine
-    /// (a build with the feature `native`).
-    #[arg(long, value_enum, default_value_t = ModelCode::C)]
+    /// The model code: the JIT or the C target on the native engine (a build with the feature
+    /// `native`), or `model.wasm` on `engine.wasm`.
+    #[arg(long, value_enum, default_value_t = ModelCode::Jit)]
     pub model_code: ModelCode,
     /// The cases the C target refuses (`--model-code c`), which `--write-baseline` writes
     /// with it instead of the baseline.
@@ -1217,6 +1246,9 @@ pub enum ModelCode {
     /// The C of the C target, compiled with the C compiler of the machine, on the native
     /// engine.
     C,
+    /// The JIT of the process on the native engine; the C target for a model which the JIT
+    /// does not compile.
+    Jit,
 }
 
 /// The values of `--jacobian`.
@@ -1289,10 +1321,10 @@ pub fn run(args: &TestsuiteArgs) -> anyhow::Result<bool> {
         args.model_code != ModelCode::Wasm || cfg!(feature = "browser"),
         "Wasm parity requires the browser feature"
     );
-    if args.model_code == ModelCode::C {
+    if args.model_code != ModelCode::Wasm {
         anyhow::ensure!(
             args.export.is_none(),
-            "--export is of model.wasm, not of --model-code c"
+            "--export is of model.wasm, not of --model-code c or jit"
         );
     }
     let dirs = case_dirs(&args.cases_dir, selection.as_deref(), args.comp)?;
@@ -1326,7 +1358,7 @@ pub fn run(args: &TestsuiteArgs) -> anyhow::Result<bool> {
     #[cfg(feature = "browser")]
     let runtime = match args.model_code {
         ModelCode::Wasm => Some(Runtime::embedded()?),
-        ModelCode::C => None,
+        ModelCode::C | ModelCode::Jit => None,
     };
     let mut builder = rayon::ThreadPoolBuilder::new();
     if let Some(jobs) = args.jobs {
@@ -1357,7 +1389,8 @@ pub fn run(args: &TestsuiteArgs) -> anyhow::Result<bool> {
                         model,
                     );
                 }
-                guarded(dir, |cid| run_c(dir, cid, model, &options))
+                let jit = args.model_code == ModelCode::Jit;
+                guarded(dir, |cid| run_native(dir, cid, model, &options, jit))
             })
             .collect()
     });
@@ -1404,7 +1437,7 @@ pub fn run(args: &TestsuiteArgs) -> anyhow::Result<bool> {
             .map(|s| s.suite_commit)
             .unwrap_or_default();
         check_commits(&dirs, &first)?;
-        if args.model_code == ModelCode::C {
+        if args.model_code != ModelCode::Wasm {
             let refusals = refusals_of(&results, &first);
             fs::write(
                 &args.refused,
