@@ -13,8 +13,12 @@
 //! bits of the generic code of the solver, which runs for a factorization of another
 //! fingerprint (another pivot sequence).
 //!
-//! A refactorization above the limits of a function is split at the boundaries of its
-//! columns into helper functions, which share nothing but the arrays; the solve keeps its
+//! A refactorization above `Limits::lu_refactor_bytes` ([`LU_REFACTOR_BYTES`](crate::LU_REFACTOR_BYTES),
+//! well below the limits of a function) is split at the boundaries of its columns into helper
+//! functions, which share nothing but the arrays, so the split costs a call per helper and
+//! gives the bits of the function as one; engines compile the small helpers sooner (V8 tiers
+//! them up in parallel). A column alone above it is a helper of its own, and a column alone
+//! above the limits of a function leaves the model without kernels. The solve keeps its
 //! solution in locals and is one function, so a model whose solve is above the limits, or
 //! whose kernels are above `Limits::lu_kernel` statements, has no kernel. So has a model of
 //! at most [`SPARSE_THRESHOLD`] states, a DAE and a model with delays, which the engine does
@@ -188,8 +192,8 @@ struct Chunk {
     floats: u32,
 }
 
-/// The functions of the refactorization within `limits`, split at the columns, or `None` where
-/// a column alone is above them.
+/// The functions of the refactorization within `limits`, split at the columns above
+/// `limits.lu_refactor_bytes`, or `None` where a column alone is above the limits.
 fn refactor_chunks(numeric: &Numeric, n: usize, limits: Limits) -> Option<Vec<Chunk>> {
     let mut sink = RefactorSink {
         chunks: Vec::new(),
@@ -351,18 +355,25 @@ impl KernelSink for RefactorSink {
             .f64_store(at(l));
     }
     fn end_column(&mut self, _k: usize) {
-        let within = |floats: u32, code: usize| {
-            (REFACTOR_PARAMS.len() as u32 + floats) as usize <= self.limits.locals
-                && body_size(floats, code + 3) <= self.limits.bytes
+        let limits = self.limits;
+        let within = |floats: u32, code: usize, bytes: usize| {
+            (REFACTOR_PARAMS.len() as u32 + floats) as usize <= limits.locals
+                && body_size(floats, code + 3) <= bytes
+        };
+        // a function of columns within `lu_refactor_bytes`, a column alone within the limits
+        let bytes = if self.column_start == 0 {
+            limits.bytes
+        } else {
+            limits.bytes.min(limits.lu_refactor_bytes)
         };
         let floats = self.floats.max(self.column_floats);
-        if within(floats, self.code.len()) {
+        if within(floats, self.code.len(), bytes) {
             self.floats = floats;
             return;
         }
         // the column in a function of its own, the one before closed without it
         let column = self.code.split_off(self.column_start);
-        if self.column_start == 0 || !within(self.column_floats, column.len()) {
+        if self.column_start == 0 || !within(self.column_floats, column.len(), limits.bytes) {
             self.failed = true;
             return;
         }
@@ -481,6 +492,7 @@ impl KernelSink for SolveSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LU_REFACTOR_BYTES;
 
     /// A tridiagonal pattern of `n` columns with a coupling of the last state into the first.
     fn pattern(n: usize) -> SparsityPattern {
@@ -513,7 +525,11 @@ mod tests {
         let p = pattern(n);
         let mut amd = sbmlsim_sparse_lu::Amd::new();
         let numeric = Numeric::for_kernel(n, &p.col_ptr, &p.row_idx, &mut amd).unwrap();
-        let one = refactor_chunks(&numeric, n, Limits::default()).unwrap();
+        let whole = Limits {
+            lu_refactor_bytes: usize::MAX,
+            ..Limits::default()
+        };
+        let one = refactor_chunks(&numeric, n, whole).unwrap();
         assert_eq!(one.len(), 1);
         let tight = Limits {
             bytes: 2_000,
@@ -544,5 +560,69 @@ mod tests {
         assert!(LuKernel::build(n, 1, false, &p, Limits::default()).is_none());
         assert!(LuKernel::build(n, 0, true, &p, Limits::default()).is_none());
         assert!(LuKernel::build(n, 0, false, &p, Limits::default()).is_some());
+    }
+
+    /// The code of the columns of the refactorization in `chunks`, without the `i32.const 0`
+    /// which ends each function.
+    fn columns(chunks: &[Chunk]) -> Vec<u8> {
+        chunks
+            .iter()
+            .flat_map(|c| c.code[..c.code.len() - 2].iter().copied())
+            .collect()
+    }
+
+    #[test]
+    fn the_refactorization_is_cut_at_lu_refactor_bytes() {
+        assert_eq!(Limits::default().lu_refactor_bytes, LU_REFACTOR_BYTES);
+        const { assert!(LU_REFACTOR_BYTES < crate::MAX_FUNCTION_BYTES / 10) };
+        let n = 3_000;
+        let p = pattern(n);
+        let mut amd = sbmlsim_sparse_lu::Amd::new();
+        let numeric = Numeric::for_kernel(n, &p.col_ptr, &p.row_idx, &mut amd).unwrap();
+        let whole = Limits {
+            lu_refactor_bytes: usize::MAX,
+            ..Limits::default()
+        };
+        let one = refactor_chunks(&numeric, n, whole).unwrap();
+        assert_eq!(one.len(), 1);
+        assert!(body_size(one[0].floats, one[0].code.len() + 1) > 4 * LU_REFACTOR_BYTES);
+        // the default limits: helpers of at most LU_REFACTOR_BYTES (no column alone is above
+        // them), each but the last more than half full
+        let chunks = refactor_chunks(&numeric, n, Limits::default()).unwrap();
+        assert!(chunks.len() > 4, "{}", chunks.len());
+        let sizes: Vec<usize> = chunks
+            .iter()
+            .map(|c| body_size(c.floats, c.code.len() + 1))
+            .collect();
+        assert!(sizes.iter().all(|&s| s <= LU_REFACTOR_BYTES), "{sizes:?}");
+        assert!(
+            sizes[..sizes.len() - 1]
+                .iter()
+                .all(|&s| s > LU_REFACTOR_BYTES / 2),
+            "{sizes:?}"
+        );
+        // the same operations in the same order: the columns only move between the functions
+        assert_eq!(columns(&chunks), columns(&one));
+        // a column alone above lu_refactor_bytes is a function of its own within the limits
+        let tiny = Limits {
+            lu_refactor_bytes: 1,
+            ..Limits::default()
+        };
+        let each = refactor_chunks(&numeric, n, tiny).unwrap();
+        assert_eq!(each.len(), n);
+        assert_eq!(columns(&each), columns(&one));
+        assert!(LuKernel::build(n, 0, false, &p, tiny).is_some());
+        // below the limits of a function lu_refactor_bytes is the cut, above them the limits
+        let tight = Limits {
+            bytes: 2_000,
+            lu_refactor_bytes: 50_000,
+            ..Limits::default()
+        };
+        let chunks = refactor_chunks(&numeric, n, tight).unwrap();
+        assert!(
+            chunks
+                .iter()
+                .all(|c| body_size(c.floats, c.code.len() + 1) <= tight.bytes)
+        );
     }
 }

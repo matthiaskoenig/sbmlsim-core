@@ -9,7 +9,8 @@
 //! [`MAX_LOCALS`] (with the parameters), which are well below the limits of V8 (7,654,321
 //! bytes and 50,000 locals); a function of the code generation above them is split into helper
 //! functions (`split.rs`), and a statement which alone is above them is an error and not a
-//! module an engine refuses.
+//! module an engine refuses. The refactorization of the sparse LU is cut into helpers already
+//! above [`LU_REFACTOR_BYTES`], for speed (`lu_kernel.rs`).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -32,6 +33,18 @@ pub const MAX_FUNCTION_BYTES: usize = 1_000_000;
 /// The most locals (with the parameters) of a function of `model.wasm`; a function with more is
 /// split into helper functions. Below V8's limit of 50,000, and a frame of at most 160 kB.
 pub const MAX_LOCALS: usize = 20_000;
+
+/// The size of a function of the refactorization of the sparse LU (`model_lu_refactor`) in
+/// bytes above which it is cut into helper functions at the boundaries of its columns, for
+/// speed and well below [`MAX_FUNCTION_BYTES`]: a column alone above it is a function of its own.
+/// The helpers share nothing but the arrays, so a cut costs one call and gives the bits of the
+/// function as one. An engine compiles small functions sooner: V8 tiers them up with TurboFan
+/// in parallel on its background threads, and Cranelift is faster on them in total. The first
+/// ten simulations of Chen 2009 (500 states) in a fresh Node take 6 to 14 % less time and its
+/// compilation by wasmtime 28 % less, those of mp_flat (919 states) 2 to 5 % and 7 % less, at the
+/// same time per simulation once compiled; 16 KiB is the best of 16, 32, 64 and 128 KiB for the
+/// first simulation in Node on one core and ties them otherwise (`docs/benchmarks.md`).
+pub const LU_REFACTOR_BYTES: usize = 16_384;
 
 /// The largest kernels of the sparse LU a module carries, in statements
 /// (`Numeric::kernel_statements` of `sbmlsim-sparse-lu`): the bound of the C target of a native
@@ -116,16 +129,21 @@ pub struct Limits {
     /// The largest kernels of the sparse LU written (`Numeric::kernel_statements` of
     /// `sbmlsim-sparse-lu`, see `lu_kernel.rs`), 0 for none.
     pub lu_kernel: usize,
+    /// The size of a function of the refactorization of the sparse LU above which it is cut at
+    /// its next column (a column alone above it is one function, within `bytes`).
+    pub lu_refactor_bytes: usize,
 }
 
 impl Default for Limits {
     /// The limits of WebAssembly engines, [`MAX_FUNCTION_BYTES`] and [`MAX_LOCALS`], and
-    /// kernels of the sparse LU up to [`MAX_LU_KERNEL_STATEMENTS`].
+    /// kernels of the sparse LU up to [`MAX_LU_KERNEL_STATEMENTS`], the refactorization cut at
+    /// [`LU_REFACTOR_BYTES`].
     fn default() -> Self {
         Limits {
             bytes: MAX_FUNCTION_BYTES,
             locals: MAX_LOCALS,
             lu_kernel: MAX_LU_KERNEL_STATEMENTS,
+            lu_refactor_bytes: LU_REFACTOR_BYTES,
         }
     }
 }

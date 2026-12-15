@@ -127,7 +127,7 @@ fn has_lu_exports(wasm: &[u8]) -> bool {
 /// The kernels of the sparse LU in `model.wasm` (`lu_kernel.rs` of `sbmlsim-codegen`): the
 /// engine in wasm gives with them the bits and the counters of its generic code, of a module
 /// without them and of the native model, also where the refactorization is split into helper
-/// functions above the limits of a function.
+/// functions above the limits of a function or above `Limits::lu_refactor_bytes`.
 #[test]
 fn the_kernels_of_model_wasm_give_the_bits_and_counters_of_the_generic_solver() {
     use sbmlsim_compiler::{CompileOptions, Limits, compile_with_limits};
@@ -149,8 +149,16 @@ fn the_kernels_of_model_wasm_give_the_bits_and_counters_of_the_generic_solver() 
             bytes: 12_000,
             ..Limits::default()
         });
+        // the refactorization cut into helpers of a few columns, within the limits
+        let cut = compile(Limits {
+            lu_refactor_bytes: 300,
+            ..Limits::default()
+        });
         assert!(has_lu_exports(&kernel.wasm), "n {n}: no kernel");
         assert!(has_lu_exports(&split.wasm), "n {n}: no split kernel");
+        assert!(has_lu_exports(&cut.wasm), "n {n}: no cut kernel");
+        // the helpers and their calls
+        assert!(cut.wasm.len() > kernel.wasm.len(), "n {n}: not cut");
         assert!(!has_lu_exports(&plain.wasm), "n {n}: a kernel");
         let desc = &kernel.description;
         let selections: Vec<String> = std::iter::once("time".to_string())
@@ -162,7 +170,7 @@ fn the_kernels_of_model_wasm_give_the_bits_and_counters_of_the_generic_solver() 
             CModel::new(Library::build(&source.code).unwrap(), &source.description).unwrap();
         let mut reference = Engine::new(Box::new(native), source.description.clone()).unwrap();
         let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-        let mut instances: Vec<_> = [&kernel, &split, &plain]
+        let mut instances: Vec<_> = [&kernel, &split, &cut, &plain]
             .iter()
             .map(|m| runtime.instantiate(&m.wasm, &m.description).unwrap())
             .collect();
