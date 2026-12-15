@@ -46,7 +46,9 @@ def test_a_model_the_jit_does_not_compile_takes_the_c_target():
     model = core.Runtime(cache=False).load_sbml(DELAYED)
     assert model.backend == "native-jit" and model.native_code == "c"
     assert model.native_fallback is not None and "history" in model.native_fallback
-    assert np.isfinite(model.instance().simulate(request(end=2.0, steps=4)).values).all()
+    assert np.isfinite(
+        model.instance().simulate(request(end=2.0, steps=4)).values
+    ).all()
 
 
 def test_a_tiered_model_without_a_c_compiler_keeps_the_jit(tmp_path: Path, monkeypatch):
