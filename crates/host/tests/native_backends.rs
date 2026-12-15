@@ -157,3 +157,72 @@ fn the_names_of_the_backends() {
     assert_eq!(NativeBackend::from_name("auto"), None);
     assert_eq!(NativeBackend::default(), NativeBackend::Jit);
 }
+
+/// A model compiled ahead (the `compile_sbml` and `load_compiled` of python) loads with the
+/// backend of the runtime and the options it was compiled with, and its C is the library of
+/// the C target.
+#[test]
+fn a_compiled_model_loads_with_the_backend_of_the_runtime() {
+    use sbmlsim_abi::JacobianChoice;
+    use sbmlsim_compiler::CompileOptions;
+
+    let sbml = chain(30);
+    let document = sbmlsim_sbml::read(&sbml).unwrap();
+    for (optimize, jacobian, parameter_jacobian) in [
+        (true, JacobianChoice::Auto, true),
+        (false, JacobianChoice::Analytic, false),
+        (true, JacobianChoice::DifferenceQuotient, false),
+    ] {
+        let options = CompileOptions {
+            optimize,
+            jacobian,
+            parameter_jacobian,
+            driven: Vec::new(),
+        };
+        let source = sbmlsim_c::generate_document_with_options(
+            &document,
+            &options.driven,
+            optimize,
+            jacobian,
+            parameter_jacobian,
+        )
+        .unwrap();
+        let load = |backend| {
+            runtime(backend)
+                .load_compiled(&document, &options, &source)
+                .unwrap()
+        };
+        let c = load(NativeBackend::C);
+        assert_eq!(c.native_code(), Some("c"));
+        let expected = simulate(&c, 50.0);
+        let jit = load(NativeBackend::Jit);
+        assert_eq!(
+            (jit.backend(), jit.native_code()),
+            ("native-jit", Some("jit"))
+        );
+        assert_eq!(
+            format!("{:?}", jit.description()),
+            format!("{:?}", source.description)
+        );
+        assert_eq!(simulate(&jit, 50.0), expected, "the JIT, {options:?}");
+        let tiered = load(NativeBackend::Tiered);
+        tiered.wait_for_native_c().unwrap();
+        assert_eq!(tiered.native_code(), Some("c"));
+        assert_eq!(simulate(&tiered, 50.0), expected, "tiered, {options:?}");
+    }
+    let delayed = sbmlsim_sbml::read(&delayed()).unwrap();
+    let options = CompileOptions::default();
+    let source = sbmlsim_c::generate_document_with_options(
+        &delayed,
+        &[],
+        options.optimize,
+        options.jacobian,
+        options.parameter_jacobian,
+    )
+    .unwrap();
+    let model = runtime(NativeBackend::Jit)
+        .load_compiled(&delayed, &options, &source)
+        .unwrap();
+    assert_eq!(model.native_code(), Some("c"));
+    assert!(model.native_fallback().is_some());
+}

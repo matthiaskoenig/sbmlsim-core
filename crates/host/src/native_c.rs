@@ -341,21 +341,55 @@ impl NativeRuntime {
                 parameter_jacobian,
             )
         };
+        self.load_model(model, true, JacobianChoice::Auto, parameter_jacobian, c)
+    }
+
+    /// Load a model compiled with `options` from `document`, whose C target `source` is
+    /// generated already, with the backend of the runtime: the JIT compiles the document
+    /// with the same options, and `source` is the library of the C target, for
+    /// [`NativeBackend::C`], [`NativeBackend::Tiered`] and a model the JIT does not compile.
+    /// `source` must be the C of `document` and `options`.
+    pub fn load_compiled(
+        &self,
+        document: &sbmlsim_sbml::Document,
+        options: &sbmlsim_compiler::CompileOptions,
+        source: &CSource,
+    ) -> anyhow::Result<LoadedModel> {
+        if self.backend == NativeBackend::C {
+            return self.load_generated(source);
+        }
+        let model = sbmlsim_c::document_model(document, &options.driven)?;
+        let source = source.clone();
+        self.load_model(
+            model,
+            options.optimize,
+            options.jacobian,
+            options.parameter_jacobian,
+            move |_: &sbmlsim_ir::Model| Ok(source),
+        )
+    }
+
+    /// Load `model` with the backend of the runtime, whose C target `c` gives.
+    fn load_model(
+        &self,
+        model: sbmlsim_ir::Model,
+        optimize: bool,
+        jacobian: JacobianChoice,
+        parameter_jacobian: bool,
+        c: impl FnOnce(&sbmlsim_ir::Model) -> Result<CSource, CError> + Send + 'static,
+    ) -> anyhow::Result<LoadedModel> {
         if self.backend == NativeBackend::C {
             return self.load_generated(&c(&model)?);
         }
-        let jitted = match sbmlsim_c::jit_model_with_options(
-            &model,
-            true,
-            JacobianChoice::Auto,
-            parameter_jacobian,
-        ) {
-            Ok(jitted) => jitted,
-            Err(error @ (CError::JitUnsupported { .. } | CError::Jit(_))) => {
-                return self.load_c(&c(&model)?, self.backend, Some(error.to_string()));
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let jitted =
+            match sbmlsim_c::jit_model_with_options(&model, optimize, jacobian, parameter_jacobian)
+            {
+                Ok(jitted) => jitted,
+                Err(error @ (CError::JitUnsupported { .. } | CError::Jit(_))) => {
+                    return self.load_c(&c(&model)?, self.backend, Some(error.to_string()));
+                }
+                Err(error) => return Err(error.into()),
+            };
         let code = match self.backend {
             NativeBackend::Tiered => {
                 let tier = Arc::new(Tier {

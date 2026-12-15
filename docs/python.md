@@ -219,7 +219,7 @@ A chain of 6 min steps agrees with roadrunner `oneStep` on a liver tissue model 
 
 ## Compilation cache
 
-`Runtime(cache_dir=directory)` keeps the libraries of the C target (`backend="native-c"` and `"native-tiered"`, and `load_compiled`) across processes; a library is reused when source, C compiler and options match. `cache=False` uses a private temporary directory. The JIT compiles a model again in every process.
+`Runtime(cache_dir=directory)` keeps the libraries of the C target (`backend="native-c"` and `"native-tiered"`, and a model the JIT does not compile) across processes; a library is reused when source, C compiler and options match. `cache=False` uses a private temporary directory. The JIT compiles a model again in every process.
 
 ```python
 runtime = sbmlsim_core.Runtime(cache_dir=".cache/sbml-native")

@@ -1120,7 +1120,12 @@ class Runtime:
         """Raises LoadError for portable bytecode. Use load_compiled or load_sbml."""
 
     def load_compiled(self, compiled: CompiledModel) -> LoadedModel:
-        """Loads compiler output directly from its Rust representation."""
+        """Loads a model of compile_sbml with the backend of the runtime.
+
+        The JIT compiles it with the options of compile_sbml; its C is the library
+        of the C target (backend "native-c", "native-tiered" and a model the JIT
+        does not compile).
+        """
 
 def compile_sbml(
     sbml: str,
