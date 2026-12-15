@@ -58,3 +58,37 @@ def test_a_tiered_model_without_a_c_compiler_keeps_the_jit(tmp_path: Path, monke
         tiered.wait_for_native_c()
     assert tiered.native_code == "jit"
     assert np.isfinite(values(tiered)).all()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"optimize": False},
+        {"jacobian": "difference_quotient"},
+        {"parameter_jacobian": False},
+    ],
+)
+def test_a_compiled_model_loads_with_the_backend_of_the_runtime(
+    tmp_path: Path, options: dict
+):
+    compiled = core.compile_sbml(SBML, **options)
+    c = core.Runtime(backend="native-c", cache_dir=tmp_path).load_compiled(compiled)
+    assert c.backend == "native-c" and c.native_code == "c"
+    jit = core.Runtime().load_compiled(compiled)
+    assert jit.backend == "native-jit" and jit.native_code == "jit"
+    assert jit.native_fallback is None and jit.native_c_provenance is None
+    assert jit.description == c.description == compiled.description
+    np.testing.assert_array_equal(values(jit), values(c))
+    tiered = core.Runtime(backend="native-tiered", cache_dir=tmp_path).load_compiled(
+        compiled
+    )
+    tiered.wait_for_native_c()
+    assert tiered.native_code == "c"
+    np.testing.assert_array_equal(values(tiered), values(c))
+
+
+def test_a_compiled_model_the_jit_does_not_compile_takes_its_c():
+    model = core.Runtime(cache=False).load_compiled(core.compile_sbml(DELAYED))
+    assert model.backend == "native-jit" and model.native_code == "c"
+    assert model.native_fallback is not None and "history" in model.native_fallback

@@ -10,12 +10,13 @@ use sbmlsim_compiler::{CompileOptions, CompiledModel as Compiled};
 
 use crate::errors::CompileError;
 
-/// Native C model source; browser bytecode is generated only on explicit export.
+/// A compiled model: its C, and the document and options the JIT compiles it from; browser
+/// bytecode is generated only on explicit export.
 #[pyclass(frozen, module = "sbmlsim_core")]
 pub(crate) struct CompiledModel {
     pub(crate) source: sbmlsim_c::CSource,
-    document: sbmlsim_sbml::Document,
-    options: CompileOptions,
+    pub(crate) document: sbmlsim_sbml::Document,
+    pub(crate) options: CompileOptions,
     browser: std::sync::OnceLock<Compiled>,
     browser_cache: Option<(String, PathBuf)>,
 }

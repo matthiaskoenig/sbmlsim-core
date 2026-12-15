@@ -129,7 +129,7 @@ import sys
 from pathlib import Path
 import sbmlsim_core
 
-runtime = sbmlsim_core.Runtime(cache_dir=Path(sys.argv[1]))
+runtime = sbmlsim_core.Runtime(backend="native-c", cache_dir=Path(sys.argv[1]))
 compiled = sbmlsim_core.compile_sbml(Path(sys.argv[2]).read_text(encoding="utf-8"))
 model = runtime.load_compiled(compiled)
 print(json.dumps([str(runtime.cache_dir), model.initial_values(), model.native_c_provenance["library_path"]]))
