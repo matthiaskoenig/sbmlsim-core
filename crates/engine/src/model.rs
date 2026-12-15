@@ -160,8 +160,8 @@ impl Drop for ParameterScope<'_> {
 
 #[cfg(any(test, feature = "test-models"))]
 pub use test_models::{
-    Compartmental, Decay, Derived, DerivedCompartment, EventModel, Fun, NanRhs, Robertson, Target,
-    TestEvent,
+    Compartmental, Decay, Derived, DerivedCompartment, EventModel, Fun, NanRhs, NegativePower,
+    Robertson, Target, TestEvent,
 };
 
 #[cfg(any(test, feature = "test-models"))]
@@ -415,6 +415,50 @@ mod test_models {
         }
         fn jac(&self, t: f64, _y: &[f64], p: &[f64], values: &mut [f64]) {
             values[0] = if t > 1.0 { f64::NAN } else { -p[0] };
+        }
+        fn selections(&self, _t: f64, y: &[f64], _p: &[f64], _mask: &[u8], out: &mut [f64]) {
+            out[0] = y[0];
+        }
+        fn assign(&self, _t: f64, _y: &mut [f64], _p: &mut [f64]) {}
+        no_events!();
+    }
+
+    /// `y' = -k y - y^n`, `y(0) = 1`, `k = 1`, `n = 3.98`: a decay towards 0 whose power of `y`,
+    /// and with it the right hand side and the Jacobian, is NaN for a negative `y`, a state the
+    /// corrector of CVODE reaches at the tolerances of the corpora (an exponent which is no
+    /// integer, as the Hill coefficient of BIOMD0000000994 of BioModels).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct NegativePower;
+
+    impl NegativePower {
+        /// The description of the model.
+        pub fn description(&self) -> ModelDescription {
+            description(
+                "negativepower",
+                vec![entity("y", 1.0, true)],
+                vec![entity("k", 1.0, true), entity("n", 3.98, true)],
+                selections(&["y"]),
+                SparsityPattern {
+                    n: 1,
+                    col_ptr: vec![0, 1],
+                    row_idx: vec![0],
+                },
+            )
+        }
+    }
+
+    impl ModelFns for NegativePower {
+        fn defaults(&self, p: &mut [f64], y: &mut [f64]) {
+            p[0] = 1.0;
+            p[1] = 3.98;
+            y[0] = 1.0;
+        }
+        fn init(&self, _t: f64, _p: &mut [f64], _y: &mut [f64], _fixed: &[u8]) {}
+        fn rhs(&self, _t: f64, y: &[f64], p: &[f64], ydot: &mut [f64]) {
+            ydot[0] = -p[0] * y[0] - y[0].powf(p[1]);
+        }
+        fn jac(&self, _t: f64, y: &[f64], p: &[f64], values: &mut [f64]) {
+            values[0] = -p[0] - p[1] * y[0].powf(p[1] - 1.0);
         }
         fn selections(&self, _t: f64, y: &[f64], _p: &[f64], _mask: &[u8], out: &mut [f64]) {
             out[0] = y[0];
