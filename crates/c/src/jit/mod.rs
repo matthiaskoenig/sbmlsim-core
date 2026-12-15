@@ -11,7 +11,7 @@
 //! kernels of the sparse solver are the operations of `Numeric::write_refactor` and
 //! `Numeric::write_solve` of `sbmlsim-sparse-lu` (`kernel.rs`), as the C target writes them.
 //!
-//! A model which reads its history (delay) is refused ([`CError::Unsupported`]): the C target
+//! A model which reads its history (delay) is refused ([`CError::JitUnsupported`]): the C target
 //! compiles it. The JIT takes milliseconds for a small model and half a second for one of
 //! hundreds of states, where the C compiler takes seconds to minutes, and its code runs at
 //! about the speed of the C (`docs/rust.md`, The JIT target).
