@@ -155,6 +155,9 @@ test("a pool computes the global sensitivity of a problem with the bits of the l
     assert.equal(a.outputs[1].S1Conf, undefined);
     for (const output of a.outputs) {
       assert.ok(output.S1 instanceof Float64Array);
+      assert.ok(output.S1Sd instanceof Float64Array);
+      assert.ok(output.STSd instanceof Float64Array);
+      assert.ok(output.S1Sd.every((sd) => sd >= 0));
       assert.ok(output.ST.every((value) => value > -0.2 && value < 1.5), `${output.name} ${output.ST}`);
     }
     assert.equal(a.observables.length, 2);
@@ -162,7 +165,9 @@ test("a pool computes the global sensitivity of a problem with the bits of the l
     assert.equal(progress.at(-1).done, progress.at(-1).total);
     assert.equal(progress.at(-1).total, 64 * 4);
     const { plot, plots } = await fitPlots();
-    assert.ok(plot.render(plots.sensitivity(a)).includes("obs_b"));
+    const svg = plot.render(plots.sensitivity(a));
+    assert.ok(svg.includes("obs_b"));
+    assert.ok(svg.includes("bootstrap SD"));
 
     const morris = await here.sensitivity({ method: "morris", samples: 16, objective: false, observables: ["obs_a"] });
     assert.equal(morris.evaluations, 16 * 3);
@@ -188,18 +193,24 @@ test("a prediction is every observable on a grid of times through the measured o
     );
     for (const curve of curves) {
       assert.ok(curve.time.length >= 60);
-      assert.ok(curve.time.every((t, k) => k === 0 || t > curve.time[k - 1]));
+      assert.equal(curve.sigma.length, curve.time.length);
+      assert.equal(curve.distribution, "normal");
+      // The dose at t=5 has a row immediately before and after the jump.
+      assert.ok(curve.time.every((t, k) => k === 0 || t >= curve.time[k - 1]));
+      assert.deepEqual([...curve.time.filter((t, k) => k > 0 && t === curve.time[k - 1])], [5]);
       // the curve at a measured time is the simulated value of the measurement
       for (const [k, row] of rows.entries()) {
         if (row.observableId !== curve.observable || row.experimentId !== curve.experiment) continue;
-        const at = curve.time.indexOf(Number(row.time));
+        const at = curve.time.lastIndexOf(Number(row.time));
         assert.ok(at >= 0, `${row.time}`);
+        assert.ok(Math.abs(curve.sigma[at] - evaluation.sigma[k]) < 1e-9);
         assert.ok(Math.abs(curve.values[at] - evaluation.simulated[k]) < 1e-9, `${curve.observable} ${row.time}`);
       }
     }
     const { plot, plots } = await fitPlots();
     const measurements = rows.map((row) => ({ ...row, time: Number(row.time), measurement: Number(row.measurement) }));
     const spec = plots.observables({ measurements, simulated: evaluation.simulated, sigma: evaluation.sigma, curves });
+    assert.ok(spec.plots.every((panel) => panel.elements.some(({ kind }) => kind === "area")));
     assert.ok(plot.render(spec).startsWith("<svg"));
   } finally {
     problem.close();

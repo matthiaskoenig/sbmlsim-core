@@ -25,7 +25,8 @@
         "fm_hctz_iv1_5_feces",
         "fm_hctz_iv35_4_feces",
         "fm_hctz_iv1_5_urine",
-        "fm_hctz_iv35_4_urine"
+        "fm_hctz_iv35_4_urine",
+        "noise:interval"
       ],
       "position": "right",
       "title": "observable"
@@ -36,6 +37,58 @@
       "column": 0,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "interval_0",
+          "kind": "curve",
+          "label": "95% prediction interval",
+          "legend": "noise:interval",
+          "style": {
+            "color": "#008880",
+            "line": {
+              "type": "solid",
+              "width": 4.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.32
+          },
+          "x": [
+            0.0,
+            0.0,
+            null,
+            10080.0,
+            10080.0,
+            null,
+            0.0,
+            0.0,
+            null,
+            720.0,
+            720.0,
+            null,
+            5760.0,
+            5760.0
+          ],
+          "y": [
+            -1.959963984540054,
+            1.959963984540054,
+            null,
+            -1.959963984540054,
+            1.959963984540054,
+            null,
+            -1.959963984540054,
+            1.959963984540054,
+            null,
+            -1.9580081445400541,
+            1.961919824540054,
+            null,
+            -1.956622944540054,
+            1.963305024540054
+          ]
+        },
         {
           "axis": "y",
           "id": "fit_0_0",
@@ -187,6 +240,64 @@
       "column": 1,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "interval_1",
+          "kind": "curve",
+          "label": "95% prediction interval",
+          "legend": "noise:interval",
+          "style": {
+            "color": "#008880",
+            "line": {
+              "type": "solid",
+              "width": 4.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.32
+          },
+          "x": [
+            0.0,
+            0.0,
+            null,
+            10080.0,
+            10080.0,
+            null,
+            0.0,
+            0.0,
+            null,
+            720.0,
+            720.0,
+            null,
+            5760.0,
+            5760.0,
+            null,
+            10080.0,
+            10080.0
+          ],
+          "y": [
+            -1.959963984540054,
+            1.959963984540054,
+            null,
+            -1.959963984540054,
+            1.959963984540054,
+            null,
+            -1.959963984540054,
+            1.959963984540054,
+            null,
+            -1.8915093845400541,
+            2.028418584540054,
+            null,
+            -1.843034984540054,
+            2.076892984540054,
+            null,
+            -1.842411984540054,
+            2.077515984540054
+          ]
+        },
         {
           "axis": "y",
           "id": "fit_1_1",

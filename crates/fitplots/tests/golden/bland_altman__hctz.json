@@ -26,7 +26,8 @@
         "Beermann1976_training__sim1",
         "line:identity",
         "line:bias",
-        "line:limits"
+        "line:limits",
+        "noise:interval"
       ],
       "position": "right",
       "title": "experiment"
@@ -37,6 +38,40 @@
       "column": 0,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "interval_0",
+          "kind": "curve",
+          "label": "95% prediction interval",
+          "legend": "noise:interval",
+          "style": {
+            "color": "#008880",
+            "line": {
+              "type": "solid",
+              "width": 4.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.32
+          },
+          "x": [
+            -0.979981992270027,
+            0.979981992270027,
+            null,
+            -0.979981992270027,
+            0.979981992270027
+          ],
+          "y": [
+            1.959963984540054,
+            -1.959963984540054,
+            null,
+            1.959963984540054,
+            -1.959963984540054
+          ]
+        },
         {
           "axis": "y",
           "from": [
@@ -63,8 +98,8 @@
             0.00012796425770373606
           ],
           "x": [
-            -5.777628485052066e-6,
-            0.00007799798454820289
+            -1.1367791110332313,
+            1.1367791110332313
           ]
         },
         {
@@ -217,8 +252,8 @@
         "grid": true,
         "label": "Mean (f(x) + y) / 2",
         "label_visible": true,
-        "max": 0.00007799798454820289,
-        "min": -5.777628485052066e-6,
+        "max": 1.1367791110332313,
+        "min": -1.1367791110332313,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -228,8 +263,8 @@
         "grid": true,
         "label": "Difference f(x) - y",
         "label_visible": true,
-        "max": 0.0002993222870881912,
-        "min": -0.0003044345080327396,
+        "max": 3.63769315530634,
+        "min": -2.2735582220664625,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -240,6 +275,40 @@
       "column": 1,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "interval_1",
+          "kind": "curve",
+          "label": "95% prediction interval",
+          "legend": "noise:interval",
+          "style": {
+            "color": "#008880",
+            "line": {
+              "type": "solid",
+              "width": 4.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.32
+          },
+          "x": [
+            -0.979981992270027,
+            0.979981992270027,
+            null,
+            -0.979981992270027,
+            0.979981992270027
+          ],
+          "y": [
+            1.959963984540054,
+            -1.959963984540054,
+            null,
+            1.959963984540054,
+            -1.959963984540054
+          ]
+        },
         {
           "axis": "y",
           "from": [
@@ -266,8 +335,8 @@
             0.0010415695394490145
           ],
           "x": [
-            -0.00004702720859926101,
-            0.0006348673160900235
+            -1.1367791110332313,
+            1.1367791110332313
           ]
         },
         {
@@ -420,8 +489,8 @@
         "grid": true,
         "label": "Mean (f(x) + y) / 2",
         "label_visible": true,
-        "max": 0.0006348673160900235,
-        "min": -0.00004702720859926101,
+        "max": 1.1367791110332313,
+        "min": -1.1367791110332313,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -430,9 +499,9 @@
       "y": {
         "grid": true,
         "label": "Difference f(x) - y",
-        "label_visible": true,
-        "max": 0.0024363441972294637,
-        "min": -0.0024779552979409037,
+        "label_visible": false,
+        "max": 3.63769315530634,
+        "min": -2.2735582220664625,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -443,6 +512,46 @@
       "column": 2,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "interval_2",
+          "kind": "curve",
+          "label": "95% prediction interval",
+          "legend": "noise:interval",
+          "style": {
+            "color": "#008880",
+            "line": {
+              "type": "solid",
+              "width": 4.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.32
+          },
+          "x": [
+            -0.979981992270027,
+            0.979981992270027,
+            null,
+            -0.9780261522700271,
+            0.981937832270027,
+            null,
+            -0.976640952270027,
+            0.983323032270027
+          ],
+          "y": [
+            1.959963984540054,
+            -1.959963984540054,
+            null,
+            1.959963984540054,
+            -1.959963984540054,
+            null,
+            1.959963984540054,
+            -1.959963984540054
+          ]
+        },
         {
           "axis": "y",
           "from": [
@@ -469,8 +578,8 @@
             0.0007670460155988326
           ],
           "x": [
-            -0.0002547030712798119,
-            0.0034384914622774604
+            -1.1370463942332314,
+            1.1403874342332314
           ]
         },
         {
@@ -625,8 +734,8 @@
         "grid": true,
         "label": "Mean (f(x) + y) / 2",
         "label_visible": true,
-        "max": 0.0034384914622774604,
-        "min": -0.0002547030712798119,
+        "max": 1.1403874342332314,
+        "min": -1.1370463942332314,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -635,9 +744,9 @@
       "y": {
         "grid": true,
         "label": "Difference f(x) - y",
-        "label_visible": true,
-        "max": 0.0014860511473587788,
-        "min": -0.0010472659991225264,
+        "label_visible": false,
+        "max": 3.63769315530634,
+        "min": -2.2735582220664625,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -648,6 +757,52 @@
       "column": 0,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "interval_3",
+          "kind": "curve",
+          "label": "95% prediction interval",
+          "legend": "noise:interval",
+          "style": {
+            "color": "#008880",
+            "line": {
+              "type": "solid",
+              "width": 4.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.32
+          },
+          "x": [
+            -0.979981992270027,
+            0.979981992270027,
+            null,
+            -0.9115273922700271,
+            1.048436592270027,
+            null,
+            -0.863052992270027,
+            1.0969109922700269,
+            null,
+            -0.8624299922700269,
+            1.097533992270027
+          ],
+          "y": [
+            1.959963984540054,
+            -1.959963984540054,
+            null,
+            1.959963984540054,
+            -1.959963984540054,
+            null,
+            1.959963984540054,
+            -1.9599639845400538,
+            null,
+            1.959963984540054,
+            -1.9599639845400538
+          ]
+        },
         {
           "axis": "y",
           "from": [
@@ -674,8 +829,8 @@
             0.021747150763305665
           ],
           "x": [
-            -0.009094421283170978,
-            0.1227746873228082
+            -1.1461832710332314,
+            1.2637352710332312
           ]
         },
         {
@@ -832,8 +987,8 @@
         "grid": true,
         "label": "Mean (f(x) + y) / 2",
         "label_visible": true,
-        "max": 0.1227746873228082,
-        "min": -0.009094421283170978,
+        "max": 1.2637352710332312,
+        "min": -1.1461832710332314,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -843,8 +998,8 @@
         "grid": true,
         "label": "Difference f(x) - y",
         "label_visible": true,
-        "max": 0.04072290456886193,
-        "min": -0.02613559248435967,
+        "max": 3.63769315530634,
+        "min": -2.2735582220664625,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,

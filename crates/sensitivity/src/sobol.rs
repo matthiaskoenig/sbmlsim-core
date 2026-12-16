@@ -303,8 +303,43 @@ pub fn sobol_indices(
     threads: usize,
 ) -> Result<SobolIndices> {
     by_columns(y, threads, |part| {
-        sobol_part(part, d, second_order, bootstrap)
+        sobol_part(part, d, second_order, bootstrap, None)
     })
+}
+
+/// Bootstrap standard deviations of Sobol indices across measurements.
+#[derive(Debug)]
+pub struct SobolSd {
+    /// First order, a row per parameter and a column per measurement.
+    pub s1: Matrix,
+    /// Total order, a row per parameter and a column per measurement.
+    pub st: Matrix,
+    /// First order, aggregated by variance across measurements.
+    pub aggregate_s1: Vec<f64>,
+    /// Total order, aggregated by variance across measurements.
+    pub aggregate_st: Vec<f64>,
+}
+
+/// Estimate first and total order indices and the uncertainty of their variance-weighted
+/// means. All columns share the same draws so each replicate preserves their covariance.
+///
+/// # Errors
+///
+/// As for [`sobol_indices`] with the first order design.
+pub fn sobol_indices_with_sd(
+    y: MatrixRef<'_>,
+    d: usize,
+    bootstrap: &Bootstrap<'_>,
+) -> Result<(SobolIndices, SobolSd)> {
+    check_parameters(d)?;
+    let mut sd = SobolSd {
+        s1: Matrix::zeros(d, y.columns()),
+        st: Matrix::zeros(d, y.columns()),
+        aggregate_s1: Vec::with_capacity(d),
+        aggregate_st: Vec::with_capacity(d),
+    };
+    let indices = sobol_part(y, d, false, bootstrap, Some(&mut sd))?;
+    Ok((indices, sd))
 }
 
 /// The Sobol indices of the elements of `y` on one thread, see [`sobol_indices`].
@@ -313,6 +348,7 @@ fn sobol_part(
     d: usize,
     second_order: bool,
     bootstrap: &Bootstrap<'_>,
+    mut sd: Option<&mut SobolSd>,
 ) -> Result<SobolIndices> {
     check_parameters(d)?;
     let step = if second_order { 2 * d + 2 } else { d + 2 };
@@ -460,9 +496,39 @@ fn sobol_part(
         let range = j * elements..(j + 1) * elements;
         found.s1.data[range.clone()].copy_from_slice(&s1);
         found.st.data[range.clone()].copy_from_slice(&st);
-        found.s1_conf.data[range.clone()]
-            .copy_from_slice(&interval(&s1_boot, resamples, elements, z));
-        found.st_conf.data[range].copy_from_slice(&interval(&st_boot, resamples, elements, z));
+        let first_sd = interval(&s1_boot, resamples, elements, 1.0);
+        let total_sd = interval(&st_boot, resamples, elements, 1.0);
+        for e in 0..elements {
+            found.s1_conf.data[range.start + e] = z * first_sd[e];
+            found.st_conf.data[range.start + e] = z * total_sd[e];
+        }
+        if let Some(sd) = sd.as_deref_mut() {
+            sd.s1.data[range.clone()].copy_from_slice(&first_sd);
+            sd.st.data[range].copy_from_slice(&total_sd);
+            // Undo the per-column scaling for the pooled variance of each draw.
+            let aggregate_sd = |estimates: &[f64]| {
+                let mut draws = Vec::with_capacity(resamples);
+                for r in 0..resamples {
+                    let mut sum = 0.0;
+                    let mut weight = 0.0;
+                    for (e, scale) in scale.iter().enumerate() {
+                        let k = r * elements + e;
+                        let w = variance_boot[k].max(0.0) * scale * scale;
+                        sum += estimates[k] * w;
+                        weight += w;
+                    }
+                    draws.push(if weight > 0.0 { sum / weight } else { 0.0 });
+                }
+                interval(&draws, resamples, 1, 1.0)[0]
+            };
+            if elements == 1 {
+                sd.aggregate_s1.push(first_sd[0]);
+                sd.aggregate_st.push(total_sd[0]);
+            } else {
+                sd.aggregate_s1.push(aggregate_sd(&s1_boot));
+                sd.aggregate_st.push(aggregate_sd(&st_boot));
+            }
+        }
         if second_order {
             first_boot.push(s1_boot);
         }
@@ -649,6 +715,27 @@ mod tests {
         assert!(sobol_sequence(2, 2, None, (1 << BITS) - 1).is_err());
         assert!(saltelli(MAX_DIMENSIONS / 2 + 1, 4, false, None, 0).is_err());
         assert!(sobol_sequence(MAX_DIMENSIONS, 2, Some(1), 0).is_ok());
+    }
+
+    #[test]
+    fn aggregate_sd_uses_the_variance_weights_of_each_joint_draw() {
+        let y = [-1., -4., 1., -4., 1., 4., -2., -1., -2., 1., 2., 1.];
+        let bootstrap = Bootstrap {
+            conf_level: 0.9,
+            resamples: Resamples::Given(&[0, 0, 1, 1]),
+        };
+        let (indices, sd) =
+            sobol_indices_with_sd(MatrixRef::new(&y, 6, 2).unwrap(), 1, &bootstrap).unwrap();
+        // ST is (2, 0) with weights (1, 16), then (0, 2) with weights (4, 1).
+        // S1 uses the full column means of -1/6 and -1/2 for centring.
+        let root = std::f64::consts::SQRT_2;
+        assert!((sd.aggregate_st[0] - (2. / 5. - 2. / 17.) / root).abs() < 1e-12);
+        assert!((sd.aggregate_s1[0] - (3. / 5. - 7. / 51.) / root).abs() < 1e-12);
+        assert!((sd.st.get(0, 0) - root).abs() < 1e-12);
+        assert_eq!(
+            indices.st_conf.get(0, 0),
+            bootstrap.z().unwrap() * sd.st.get(0, 0)
+        );
     }
 
     #[test]

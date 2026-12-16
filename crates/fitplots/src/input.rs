@@ -223,7 +223,7 @@ pub struct Measurement {
     /// The distribution of its noise (`normal`, `laplace`, `log-normal` or `log-laplace`),
     /// before the one of its observable in [`Evaluation::observables`]; absent or empty for
     /// that one.
-    #[serde(rename = "noiseDistribution", default)]
+    #[serde(rename = "noiseDistribution", alias = "noise_distribution", default)]
     pub noise_distribution: Option<String>,
 }
 
@@ -235,7 +235,7 @@ pub struct Observable {
     #[serde(rename = "observableId")]
     pub observable: String,
     /// The distribution of its noise, `normal` when absent or empty.
-    #[serde(rename = "noiseDistribution", default)]
+    #[serde(rename = "noiseDistribution", alias = "noise_distribution", default)]
     pub noise_distribution: Option<String>,
 }
 
@@ -290,17 +290,36 @@ pub enum Group {
     Experiment,
 }
 
+/// Axes of the goodness-of-fit and Bland-Altman plots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgreementScale {
+    /// Logarithmic when all finite pairs in the panel are positive.
+    #[default]
+    Auto,
+    /// Use the original measurement scale.
+    Linear,
+    /// Only show positive pairs, counting omissions in the panel.
+    Log,
+}
+
 /// The evaluation of a problem at a point (the best fit): the measurements and what the model
 /// gives for them.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Evaluation {
+    /// Scale of the agreement plots.
+    #[serde(default)]
+    pub agreement_scale: AgreementScale,
+    /// Show central 95% observation intervals under the fitted noise model (default true).
+    #[serde(default)]
+    pub prediction_intervals: Option<bool>,
     /// The rows of the measurement table, in the order of `simulated`.
     pub measurements: Vec<Measurement>,
     /// The simulated value of every measurement (`evaluate(x).simulated`), NaN where a
     /// simulation failed.
     #[serde(deserialize_with = "numbers")]
     pub simulated: Vec<f64>,
-    /// The standard deviation of the noise of every measurement (`evaluate(x).sigma`); the
+    /// The normal standard deviation or Laplace scale of each measurement (`evaluate(x).sigma`); the
     /// residuals are weighted by it.
     #[serde(default, deserialize_with = "optional_numbers")]
     pub sigma: Option<Vec<f64>>,
@@ -421,6 +440,12 @@ pub struct Curve {
     /// The simulated values.
     #[serde(deserialize_with = "numbers")]
     pub values: Vec<f64>,
+    /// Optional noise scale evaluated on the same grid as the prediction.
+    #[serde(default, deserialize_with = "optional_numbers")]
+    pub sigma: Option<Vec<f64>>,
+    /// Noise distribution of this prediction, otherwise inferred from the rows.
+    #[serde(default)]
+    pub distribution: Option<String>,
 }
 
 /// The scale a parameter is estimated on.
@@ -605,6 +630,22 @@ pub struct SensitivityOutput {
     /// The total order indices, one per parameter.
     #[serde(rename = "ST", default, deserialize_with = "numbers")]
     pub total: Vec<f64>,
+    /// The bootstrap standard deviations of the first order indices.
+    #[serde(
+        rename = "S1_sd",
+        alias = "S1Sd",
+        default,
+        deserialize_with = "optional_numbers"
+    )]
+    pub first_sd: Option<Vec<f64>>,
+    /// The bootstrap standard deviations of the total order indices.
+    #[serde(
+        rename = "ST_sd",
+        alias = "STSd",
+        default,
+        deserialize_with = "optional_numbers"
+    )]
+    pub total_sd: Option<Vec<f64>>,
     /// The half widths of the confidence intervals of the first order indices.
     #[serde(
         rename = "S1_conf",

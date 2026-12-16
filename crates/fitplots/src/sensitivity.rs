@@ -28,8 +28,8 @@ const BAR: f64 = 0.4;
 /// whose values are the same at every sample.
 const NO_VARIANCE: &str = "The output does not vary\nover the samples";
 
-/// One of the two bars of a parameter: its key, its label, its colour, its values and the half
-/// widths of their confidence intervals.
+/// One of the two bars of a parameter: its key, its label, its colour, its values and the
+/// half widths of their error bars.
 type Series<'a> = (
     &'static str,
     &'static str,
@@ -39,8 +39,8 @@ type Series<'a> = (
 );
 
 /// The global sensitivity of every output to the parameters as a pair of horizontal bars per
-/// parameter with their confidence intervals, a row per parameter (whose names, long ids of
-/// PEtab, read without a rotation) and a panel per output: the first order (S1) and the total
+/// parameter with their bootstrap standard deviations or confidence intervals. Each parameter
+/// has a row with a horizontal label, and each output has a panel with the first order (S1) and total
 /// order (ST) index of Sobol and FAST, or the mean of the absolute elementary effects (`mu*`)
 /// and their standard deviation (`sigma`) of Morris. A parameter without indices is `n/a`, and
 /// an output whose indices are all zero does not vary over the samples, which its panel says.
@@ -87,7 +87,12 @@ pub fn sensitivity(s: &Sensitivity) -> Built {
         y.reverse = true;
         // the names of the parameters left of the first panel of a row
         y.ticks_visible = k % columns as usize == 0;
-        let mut x = crate::build::axis(Some(label));
+        let axis_label = if !morris && o.first_sd.is_some() && o.total_sd.is_some() {
+            "Sobol index (±1 bootstrap SD)"
+        } else {
+            label
+        };
+        let mut x = crate::build::axis(Some(axis_label));
         x.grid = true;
         // the ends of the bars and of their error bars, each series with its own intervals
         let mut ends: Vec<f64> = Vec::new();
@@ -376,10 +381,21 @@ fn capitalized(text: &str) -> String {
 fn check(s: &Sensitivity, morris: bool) -> Result<(), String> {
     let n = s.parameters.len();
     for o in &s.outputs {
+        if !morris && o.first_sd.is_some() != o.total_sd.is_some() {
+            return Err(format!(
+                "S1_sd and ST_sd must be supplied together for '{}'",
+                o.name
+            ));
+        }
+        let suffix = if !morris && o.first_sd.is_some() {
+            "sd"
+        } else {
+            "conf"
+        };
         for (key, _, _, values, conf) in series(o, morris) {
             for (name, len) in [
                 (key.to_owned(), values.len()),
-                (format!("{key}_conf"), conf.as_ref().map_or(n, Vec::len)),
+                (format!("{key}_{suffix}"), conf.as_ref().map_or(n, Vec::len)),
             ] {
                 if len != n {
                     return Err(format!(
@@ -407,9 +423,14 @@ fn series(o: &SensitivityOutput, morris: bool) -> [Series<'_>; 2] {
             ("sigma", "std. deviation \u{3c3}", ST_COLOR, &o.sigma, &None),
         ]
     } else {
+        let (first, total) = if o.first_sd.is_some() {
+            (&o.first_sd, &o.total_sd)
+        } else {
+            (&o.first_conf, &o.total_conf)
+        };
         [
-            ("S1", "first order S1", S1_COLOR, &o.first, &o.first_conf),
-            ("ST", "total order ST", ST_COLOR, &o.total, &o.total_conf),
+            ("S1", "first order S1", S1_COLOR, &o.first, first),
+            ("ST", "total order ST", ST_COLOR, &o.total, total),
         ]
     }
 }

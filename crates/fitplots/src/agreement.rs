@@ -20,8 +20,8 @@ use crate::build::{
     edged_marker_style, extent, figure, format_g, grid_of, label_axes_not_shared, labelled,
     line_style, mean, padded, plot, right_legend, rule, sample_sd, title_of, used_groups,
 };
-use crate::input::Evaluation;
-use crate::points::Points;
+use crate::input::{AgreementScale, Evaluation};
+use crate::points::{INTERVAL, Intervals, Points};
 use crate::runs::empty;
 
 /// The width and the height of a panel (`PANEL_SIZE` of the fit report is 396 for one row).
@@ -50,18 +50,74 @@ const ALTMAN_LOG_Y: &str = "log10(f(x) / y)";
 const ALTMAN_X: &str = "Mean (f(x) + y) / 2";
 const ALTMAN_Y: &str = "Difference f(x) - y";
 
-/// The measured and simulated values of a panel which are both finite, with their colour.
-fn pairs(points: &Points, group: usize) -> Vec<(f64, f64, usize)> {
-    points
-        .of_group(group)
-        .filter(|p| p.measured.is_finite() && p.simulated.is_finite())
-        .map(|p| (p.measured, p.simulated, p.color))
-        .collect()
+struct Panel {
+    pairs: Vec<(f64, f64, usize)>,
+    log: bool,
+    intervals: Intervals,
+    // Predictions whose additive lower bound crosses zero. Draw to the
+    // panel boundary once its logarithmic limits have been set.
+    open: Vec<(usize, f64)>,
 }
 
-/// Whether a panel is logarithmic: every value positive.
-fn is_log(pairs: &[(f64, f64, usize)]) -> bool {
-    !pairs.is_empty() && pairs.iter().all(|(m, s, _)| *m > 0.0 && *s > 0.0)
+/// Transform an observation into agreement coordinates, keeping the model
+/// prediction fixed. On the log x axis the Bland-Altman segment is straight.
+fn altman(m: f64, s: f64, log: bool) -> (f64, f64) {
+    if log {
+        (m.sqrt() * s.sqrt(), libm::log10(s) - libm::log10(m))
+    } else {
+        ((m + s) / 2.0, s - m)
+    }
+}
+
+fn panel_data(e: &Evaluation, points: &Points, k: usize, p: &mut Plot, ba: bool) -> Panel {
+    let mut rows: Vec<_> = points
+        .of_group(k)
+        .filter(|q| q.measured.is_finite() && q.simulated.is_finite())
+        .collect();
+    let n = rows.len();
+    let positive = |q: &&crate::points::Point| q.measured > 0.0 && q.simulated > 0.0;
+    let log = match e.agreement_scale {
+        AgreementScale::Auto => n > 0 && rows.iter().all(positive),
+        AgreementScale::Linear => false,
+        AgreementScale::Log => true,
+    };
+    if log {
+        rows.retain(positive);
+        if rows.len() < n {
+            p.title = Some(format!(
+                "{} ({} nonpositive omitted)",
+                points.groups[k],
+                n - rows.len()
+            ));
+        }
+    }
+    let mut intervals = Intervals::default();
+    let mut open = Vec::new();
+    if e.prediction_intervals.unwrap_or(true) {
+        for q in &rows {
+            let Some((lo, hi)) = q.interval() else {
+                continue;
+            };
+            let f = q.simulated;
+            let project = |m| if ba { altman(m, f, log) } else { (m, f) };
+            if log && lo <= 0.0 {
+                intervals.push(project(f), project(hi));
+                open.push((intervals.x.len() - 2, f));
+            } else {
+                intervals.push(project(lo), project(hi));
+            }
+        }
+    }
+    let pairs = rows
+        .iter()
+        .map(|q| (q.measured, q.simulated, q.color))
+        .collect();
+    Panel {
+        pairs,
+        log,
+        intervals,
+        open,
+    }
 }
 
 /// The fold factor of a difference of decimal logarithms, in two decimals (`bias 1.02x`), in
@@ -184,23 +240,31 @@ fn beyond(lo: f64, hi: f64, log: bool) -> (f64, f64) {
 /// The axes of a panel have the same limits and an equal aspect, so the identity is its
 /// diagonal at 45 degrees; a panel of positive values is logarithmic, any other one linear,
 /// its labels saying which. Every panel has the dark red dotted lines of twofold (`f = 2y`,
-/// `f = y/2`), clipped to the panel. The box of a panel states its points and the squared correlation of prediction
-/// and measurement (of their logarithms on logarithmic axes).
+/// `f = y/2`), clipped to the panel. The box of a panel states its points and prediction statistics on the original scale.
 pub fn goodness_of_fit(e: &Evaluation) -> Built {
     let points = Points::of(e)?;
     let title = title_of(&e.title, "Goodness of fit");
     let f = panels(
         &points,
         title,
-        &[IDENTITY, TWOFOLD_GROUP],
+        &[IDENTITY, TWOFOLD_GROUP, INTERVAL],
         |k, mut p| {
-            let xy = pairs(&points, k);
-            let log = is_log(&xy);
-            let values: Vec<f64> = xy.iter().flat_map(|(m, s, _)| [*m, *s]).collect();
+            let Panel {
+                pairs: xy,
+                log,
+                mut intervals,
+                open,
+            } = panel_data(e, &points, k, &mut p, false);
+            let values: Vec<f64> = xy
+                .iter()
+                .flat_map(|(m, s, _)| [*m, *s])
+                .chain(intervals.x.iter().copied())
+                .collect();
             let (lo, hi) = match (extent(&values), log) {
                 (Some((lo, hi)), true) => (lo / 2.0, hi * 2.0),
                 (Some((lo, hi)), false) => padded(lo, hi, 0.08),
-                (None, _) => (0.0, 1.0),
+                (None, true) => (0.1, 1.0),
+                (None, false) => (0.0, 1.0),
             };
             for a in [&mut p.x, &mut p.y] {
                 a.min = Some(lo);
@@ -213,6 +277,10 @@ pub fn goodness_of_fit(e: &Evaluation) -> Built {
                 p.x.label = Some(GOF_LOG_X.to_owned());
                 p.y.label = Some(GOF_LOG_Y.to_owned());
             }
+            for (i, _) in open {
+                intervals.x[i] = lo;
+            }
+            intervals.draw(&mut p, k);
             // one unit of y as long as one of x, so the identity is the diagonal at 45 degrees
             // in a panel of any shape, which widens the limits of one axis about their middle
             p.aspect = Some(Aspect::Equal);
@@ -243,7 +311,15 @@ pub fn goodness_of_fit(e: &Evaluation) -> Built {
             ));
             draw_points(&mut p, &points, &xy, k);
             if xy.is_empty() {
-                empty(&mut p, &format!("note_{k}"), "no finite values");
+                empty(
+                    &mut p,
+                    &format!("note_{k}"),
+                    if log {
+                        "no positive pairs"
+                    } else {
+                        "no finite values"
+                    },
+                );
             } else {
                 // on the values, not their logarithms, as the report of sbmlsim
                 let measured: Vec<f64> = xy.iter().map(|(m, _, _)| *m).collect();
@@ -253,6 +329,16 @@ pub fn goodness_of_fit(e: &Evaluation) -> Built {
                 if r2.is_finite() {
                     text.push_str(&format!("\nR² = {r2:.2}"));
                 }
+                let errors: Vec<_> = xy.iter().map(|(m, s, _)| s - m).collect();
+                let n = errors.len() as f64;
+                let rmse = (errors.iter().map(|r| r * r).sum::<f64>() / n).sqrt();
+                let mae = errors.iter().map(|r| r.abs()).sum::<f64>() / n;
+                text.push_str(&format!(
+                    "\nRMSE {}\nMAE {}\nBias {}",
+                    format_g(rmse, 3),
+                    format_g(mae, 3),
+                    format_g(mean(&errors), 3)
+                ));
                 p.elements.push(corner_text(
                     format!("metrics_{k}"),
                     &text,
@@ -279,31 +365,38 @@ pub fn bland_altman(e: &Evaluation) -> Built {
     let f = panels(
         &points,
         title,
-        &[IDENTITY, BIAS, LIMITS, TWOFOLD_GROUP],
+        &[IDENTITY, BIAS, LIMITS, TWOFOLD_GROUP, INTERVAL],
         |k, mut p| {
-            let xy = pairs(&points, k);
-            let log = is_log(&xy);
+            let Panel {
+                pairs: xy,
+                log,
+                mut intervals,
+                open,
+            } = panel_data(e, &points, k, &mut p, true);
             let shown: Vec<(f64, f64, usize)> = xy
                 .iter()
                 .map(|(m, s, c)| {
-                    if log {
-                        (m.sqrt() * s.sqrt(), libm::log10(*s) - libm::log10(*m), *c)
-                    } else {
-                        ((m + s) / 2.0, s - m, *c)
-                    }
+                    let (x, y) = altman(*m, *s, log);
+                    (x, y, *c)
                 })
                 .collect();
             let ys: Vec<f64> = shown.iter().map(|(_, y, _)| *y).collect();
-            let xs: Vec<f64> = shown.iter().map(|(x, _, _)| *x).collect();
+            let xs: Vec<f64> = shown
+                .iter()
+                .map(|(x, _, _)| *x)
+                .chain(intervals.x.iter().copied())
+                .collect();
             let bias = mean(&ys);
             let half = 1.96 * sample_sd(&ys);
             let (x_lo, x_hi) = match (extent(&xs), log) {
                 (Some((lo, hi)), true) => (lo / 1.5, hi * 1.5),
                 (Some((lo, hi)), false) => padded(lo, hi, 0.08),
-                (None, _) => (0.0, 1.0),
+                (None, true) => (0.1, 1.0),
+                (None, false) => (0.0, 1.0),
             };
             let mut shown_y = ys.clone();
             shown_y.push(0.0);
+            shown_y.extend(&intervals.y);
             if log {
                 shown_y.extend([libm::log10(2.0), -(libm::log10(2.0))]);
             }
@@ -327,7 +420,7 @@ pub fn bland_altman(e: &Evaluation) -> Built {
                 p.x.label = Some(ALTMAN_X.to_owned());
                 p.y.label = Some(ALTMAN_Y.to_owned());
             }
-            if bias.is_finite() {
+            if ys.len() >= 2 && bias.is_finite() {
                 p.elements.push(area(
                     format!("band_{k}"),
                     vec![x_lo, x_hi],
@@ -337,6 +430,12 @@ pub fn bland_altman(e: &Evaluation) -> Built {
                     BAND_OPACITY,
                 ));
             }
+            for (i, f) in open {
+                // x = sqrt(f*m), so log10(f/m) = 2 log10(f/x).
+                intervals.x[i] = x_lo;
+                intervals.y[i] = 2.0 * (libm::log10(f) - libm::log10(x_lo));
+            }
+            intervals.draw(&mut p, k);
             p.elements.push(labelled(
                 rule(
                     format!("identity_{k}"),
@@ -372,6 +471,8 @@ pub fn bland_altman(e: &Evaluation) -> Built {
                     "bias",
                     BIAS,
                 ));
+            }
+            if ys.len() >= 2 && bias.is_finite() {
                 for (j, limit) in [bias - half, bias + half].into_iter().enumerate() {
                     p.elements.push(labelled(
                         rule(
@@ -387,9 +488,24 @@ pub fn bland_altman(e: &Evaluation) -> Built {
             }
             draw_points(&mut p, &points, &shown, k);
             if shown.is_empty() {
-                empty(&mut p, &format!("note_{k}"), "no finite values");
+                empty(
+                    &mut p,
+                    &format!("note_{k}"),
+                    if log {
+                        "no positive pairs"
+                    } else {
+                        "no finite values"
+                    },
+                );
             } else {
-                let text = if log {
+                let text = if shown.len() == 1 {
+                    let b = if log {
+                        format!("{}x", fold(bias))
+                    } else {
+                        format_g(bias, 3)
+                    };
+                    format!("bias {b}\nLoA n/a\nn = 1")
+                } else if log {
                     format!(
                         "bias {}x\nLoA {}-{}x\nn = {}",
                         fold(bias),

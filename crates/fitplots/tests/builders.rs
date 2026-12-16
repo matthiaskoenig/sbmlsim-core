@@ -196,7 +196,13 @@ fn goodness_of_fit_has_a_square_log_panel_per_observable_with_the_identity() {
     let groups = &s["legends"][0]["groups"];
     assert_eq!(
         groups,
-        &json!(["e1", "e2", "line:identity", "line:twofold"])
+        &json!([
+            "e1",
+            "e2",
+            "line:identity",
+            "line:twofold",
+            "noise:interval"
+        ])
     );
 }
 
@@ -287,7 +293,13 @@ fn goodness_of_fit_of_a_prediction_of_zero_has_the_lines_of_twofold() {
     let groups = &s["legends"][0]["groups"];
     assert_eq!(
         groups,
-        &json!(["e1", "e2", "line:identity", "line:twofold"])
+        &json!([
+            "e1",
+            "e2",
+            "line:identity",
+            "line:twofold",
+            "noise:interval"
+        ])
     );
 }
 
@@ -532,6 +544,21 @@ fn the_panel_of_the_correlations_is_the_square_of_the_matrix() {
 }
 
 #[test]
+fn sobol_bars_prefer_bootstrap_sd_over_confidence_intervals() {
+    let s = spec(
+        "sensitivity",
+        json!({
+            "parameters": ["k"], "method": "sobol",
+            "outputs": [{"name": "objective", "S1": [0.6], "ST": [0.7],
+                         "S1Conf": [0.1], "STConf": [0.2], "S1Sd": [0.05], "ST_sd": [0.09]}]
+        }),
+    );
+    assert_eq!(numbers(&of_group(&s, 0, "S1")[0]["err"]), vec![0.05]);
+    assert_eq!(numbers(&of_group(&s, 0, "ST")[0]["err"]), vec![0.09]);
+    assert_eq!(s["plots"][0]["x"]["label"], "Sobol index (±1 bootstrap SD)");
+}
+
+#[test]
 fn sensitivity_draws_first_and_total_order_bars_per_output() {
     let s = spec(
         "sensitivity",
@@ -683,7 +710,7 @@ fn an_evaluation_without_experiments_draws_no_legend_of_them() {
     let s = spec("goodness_of_fit", e.clone());
     assert_eq!(
         s["legends"][0]["groups"],
-        json!(["line:identity", "line:twofold"])
+        json!(["line:identity", "line:twofold", "noise:interval"])
     );
     assert!(s["legends"][0].get("title").is_none());
     // the observables of a single experiment: black data and the best fit
@@ -691,7 +718,10 @@ fn an_evaluation_without_experiments_draws_no_legend_of_them() {
     let data = &of_group(&o, 0, "data_0_0")[0];
     assert_eq!(data["style"]["color"], "#000000");
     assert_eq!(data["label"], "data");
-    assert_eq!(o["legends"][0]["groups"], json!(["data", "fit"]));
+    assert_eq!(
+        o["legends"][0]["groups"],
+        json!(["data", "fit", "noise:interval"])
+    );
 }
 
 #[test]
@@ -875,7 +905,7 @@ fn r_squared_is_the_coefficient_of_determination_of_the_prediction() {
         .find(|t| t.starts_with("n = "))
         .unwrap();
     // 1 - SSE / SST = 1 - (81 + 324 + 1296) / (14 / 3 * 2) = -363.5
-    assert_eq!(text, "n = 3\nR² = -363.50");
+    assert_eq!(text, "n = 3\nR² = -363.50\nRMSE 23.8\nMAE 21\nBias 21");
 }
 
 #[test]
@@ -1109,7 +1139,7 @@ fn residuals_of_a_log_normal_noise_are_the_ones_of_the_logarithms() {
     }
     assert_eq!(
         s["plots"][0]["y"]["label"],
-        "Weighted residual (ln y - ln f(x)) / σ"
+        "Standardized residual (ln y - ln f(x)) / SD"
     );
     let cost = spec("cost_bar", input);
     let height = numbers(&of_group(&cost, 0, "cost")[0]["height"])[0];
@@ -1143,7 +1173,7 @@ fn residuals_of_a_log_normal_noise_are_the_ones_of_the_logarithms() {
     );
     assert_eq!(
         plain["plots"][0]["y"]["label"],
-        "Weighted residual (y - f(x)) / σ"
+        "Standardized residual (y - f(x)) / SD"
     );
 }
 
@@ -1613,4 +1643,137 @@ fn error_bars_down_to_zero_leave_the_logarithmic_axis_of_the_observables() {
         "{min} {max}"
     );
     assert!(min < 10.0 / 1.5, "{min}");
+}
+
+#[test]
+fn agreement_scale_overrides_auto_and_counts_log_omissions() {
+    for plot in ["goodness_of_fit", "bland_altman"] {
+        let mut e = evaluation();
+        e["simulated"][0] = json!(0);
+        e["measurements"][1]["measurement"] = json!(-1);
+        e["agreement_scale"] = json!("linear");
+        let s = spec(plot, e.clone());
+        assert_eq!(s["plots"][1]["x"]["scale"], "linear");
+        e["agreement_scale"] = json!("log");
+        let s = spec(plot, e.clone());
+        assert_eq!(s["plots"][0]["x"]["scale"], "log");
+        assert_eq!(s["plots"][0]["title"], "A (2 nonpositive omitted)");
+        assert!(texts(&s, 0).iter().any(|t| t.contains("n = 1")));
+        assert!(of_group(&s, 0, "line:limits").is_empty());
+        e["simulated"][2] = json!(0);
+        let s = spec(plot, e);
+        assert_eq!(s["plots"][0]["title"], "A (3 nonpositive omitted)");
+        assert!(texts(&s, 0).contains(&"no positive pairs".to_owned()));
+    }
+}
+
+#[test]
+fn noise_intervals_transform_observations_at_a_fixed_prediction() {
+    let normal = 1.959_963_984_540_054;
+    let laplace = 20_f64.ln();
+    for (name, q, log, sd) in [
+        ("normal", normal, false, 1.0),
+        ("log-normal", normal, true, 1.0),
+        ("laplace", laplace, false, 2_f64.sqrt()),
+        ("log-laplace", laplace, true, 2_f64.sqrt()),
+    ] {
+        let mut e = json!({"measurements":[{"observableId":"y","measurement":5,"time":7,"noiseDistribution":name}],
+            "simulated":[4],"sigma":[0.2],"curves":[{"observable":"y","time":[1,7,10],"values":[2,4,8]}]});
+        let bounds = [-0.2 * q, 0.2 * q].map(|d| if log { 4.0 * d.exp() } else { 4.0 + d });
+        let s = spec("observables", e.clone());
+        let bar = of_group(&s, 0, "interval_0")[0];
+        assert_eq!(numbers(&bar["x"]), vec![7., 7.]);
+        let g = spec("goodness_of_fit", e.clone());
+        let gof = of_group(&g, 0, "interval_0")[0];
+        assert_eq!(numbers(&gof["y"]), vec![4., 4.]);
+        let b = spec("bland_altman", e.clone());
+        let ba = of_group(&b, 0, "interval_0")[0];
+        e["agreement_scale"] = json!("linear");
+        let l = spec("bland_altman", e.clone());
+        let linear = of_group(&l, 0, "interval_0")[0];
+        for (i, m) in bounds.into_iter().enumerate() {
+            assert!((numbers(&bar["y"])[i] - m).abs() < 1e-12);
+            assert!((numbers(&gof["x"])[i] - m).abs() < 1e-12);
+            assert!((numbers(&ba["x"])[i] - (4.0 * m).sqrt()).abs() < 1e-12);
+            assert!((numbers(&ba["y"])[i] - (4.0 / m).log10()).abs() < 1e-12);
+            assert!((numbers(&linear["x"])[i] - (4.0 + m) / 2.0).abs() < 1e-12);
+            assert!((numbers(&linear["y"])[i] - (4.0 - m)).abs() < 1e-12);
+        }
+        let s = spec("residual_boxplot", e);
+        let expected = if log { 1.25_f64.ln() } else { 1.0 };
+        assert!(
+            (numbers(&of_group(&s, 0, "points_0")[0]["y"])[0] - expected / (0.2 * sd)).abs()
+                < 1e-12
+        );
+        assert!((numbers(&of_group(&s, 0, "interval_0")[0]["to"])[0] - q / sd).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn intervals_require_valid_scales_and_finite_predictions() {
+    for plot in [
+        "observables",
+        "goodness_of_fit",
+        "bland_altman",
+        "residual_boxplot",
+    ] {
+        let mut e = evaluation();
+        e["prediction_intervals"] = json!(false);
+        assert!(of_group(&spec(plot, e.clone()), 0, "interval_0").is_empty());
+        e["prediction_intervals"] = json!(true);
+        e["sigma"] = json!([null, -1, 0, 1, 1, 1]);
+        e["simulated"] = json!([1, 2, 4, null, "inf", "-inf"]);
+        let s = spec(plot, e.clone());
+        assert!(of_group(&s, 0, "interval_0").is_empty());
+        assert!(of_group(&s, usize::from(plot != "residual_boxplot"), "interval_1").is_empty());
+        e["sigma"] = json!([1]);
+        assert!(sbmlsim_fitplots::build(plot, &e.to_string()).is_err());
+        e["sigma"] = Value::Null;
+        e["simulated"] = json!([1]);
+        assert!(sbmlsim_fitplots::build(plot, &e.to_string()).is_err());
+    }
+}
+
+#[test]
+fn log_interval_extends_to_the_panel_edge_when_noise_crosses_zero() {
+    let mut e = evaluation();
+    e["sigma"][0] = json!(1.0);
+    e["log"] = json!(true);
+    for plot in ["observables", "goodness_of_fit", "bland_altman"] {
+        let s = spec(plot, e.clone());
+        let axis = if plot == "observables" { "y" } else { "x" };
+        let line = of_group(&s, 0, "interval_0")[0];
+        assert_eq!(line[axis][0], s["plots"][0][axis]["min"]);
+        assert_eq!(line[axis][2], Value::Null);
+    }
+}
+
+#[test]
+fn mixed_noise_reference_limits_follow_each_residual() {
+    let mut e = evaluation();
+    e["measurements"][1]["noiseDistribution"] = json!("laplace");
+    let s = spec("residual_boxplot", e);
+    let bounds = numbers(&of_group(&s, 0, "interval_0")[0]["y"]);
+    assert!((bounds[1] - 1.959_963_984_540_054).abs() < 1e-12);
+    assert!((bounds[4] - 20_f64.ln() / 2_f64.sqrt()).abs() < 1e-12);
+    assert_eq!(bounds[7], bounds[1]);
+}
+
+#[test]
+fn dense_observation_bands_use_the_grid_noise_with_pointwise_fallback() {
+    let mut e = evaluation();
+    e["curves"] = json!([{"observable":"A","experiment":"e1","time":[0,0.5,1],"values":[1.1,1.5,1.9],
+        "sigma":[0.1,0.3,0.1],"distribution":"log-laplace"}]);
+    let s = spec("observables", e.clone());
+    let band = of_group(&s, 0, "band_0_0")[0];
+    assert_eq!(numbers(&band["x"]), [0., 0.5, 1.]);
+    assert!((numbers(&band["from"])[1] - 1.5 * 20_f64.powf(-0.3)).abs() < 1e-12);
+    assert!((numbers(&band["to"])[1] - 1.5 * 20_f64.powf(0.3)).abs() < 1e-12);
+    assert_eq!(numbers(&of_group(&s, 0, "interval_0")[0]["x"]), [2., 2.]);
+    e["curves"][0]["sigma"][1] = json!(null);
+    let s = spec("observables", e.clone());
+    assert!(of_group(&s, 0, "band_0_0").is_empty());
+    assert_eq!(numbers(&of_group(&s, 0, "interval_0")[0]["x"]).len(), 8);
+    e["curves"][0]["sigma"] = json!([1.0]);
+    assert!(sbmlsim_fitplots::build("observables", &e.to_string()).is_err());
 }

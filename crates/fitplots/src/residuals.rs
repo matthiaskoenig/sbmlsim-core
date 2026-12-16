@@ -7,9 +7,9 @@ use sbmlsim_plot::{
 
 use crate::Built;
 use crate::build::{
-    BLACK, BLUE, GREY, NOTE_COLOR, WHITE, axis, below, category_axis, curve, edged_marker_style,
-    element, extent, figure, format_g, label_rotation, line_style, padded, plot, quantile, rule,
-    text, title_of, width_of,
+    BLACK, BLUE, GREY, NOTE_COLOR, WHITE, area, axis, below, category_axis, curve,
+    edged_marker_style, element, extent, figure, format_g, label_rotation, line_style, padded,
+    plot, quantile, rule, text, title_of, width_of,
 };
 use crate::input::{Evaluation, Group};
 use crate::points::Points;
@@ -78,15 +78,33 @@ fn group_label(e: &Evaluation, by: Group) -> &str {
 
 /// The residuals per observable (or experiment) as box plots with their points.
 ///
-/// The residual of PEtab, `(y - f(x)) / sigma` (`y - f(x)` without the sigmas), signed, so a
+/// The standardized residual `(y - f(x)) / SD` (`y - f(x)` without the sigmas), signed, so a
 /// box off zero is a bias of the fit; of the natural logarithms `ln y - ln f(x)` for a
-/// log-normal or log-laplace noise, as PEtab takes it. The dotted lines at ±2 are two standard
-/// deviations of the noise. A group without a finite residual (its simulations failed) is marked `n/a`.
+/// log-normal or log-laplace noise, as PEtab takes it. The shading gives the central 95% noise interval.
+/// A Laplace noise has SD equal to √2 times its PEtab scale. A group without a finite residual (its simulations failed) is marked `n/a`.
 pub fn residual_boxplot(e: &Evaluation) -> Built {
     let points = Points::of(e)?;
     let groups = &points.groups;
     let n = groups.len();
-    let by_group = residuals(&points);
+    let mut by_group = vec![Vec::new(); n];
+    let mut bounds = vec![Vec::new(); n];
+    let mut covered = 0;
+    for q in &points.points {
+        let factor = if points.weighted {
+            q.noise.sd_factor()
+        } else {
+            1.0
+        };
+        let r = q.residual(points.weighted) / factor;
+        if r.is_finite() {
+            by_group[q.group].push(r);
+            if points.weighted && e.prediction_intervals.unwrap_or(true) {
+                let bound = q.noise.critical() / factor;
+                bounds[q.group].push(bound);
+                covered += usize::from(r.abs() <= bound);
+            }
+        }
+    }
     let width = width_of(e.width, (120.0 + 70.0 * n as f64).max(420.0))?;
     let room = (width - 100.0) / n.max(1) as f64;
     let rotation = label_rotation(groups, room, 60.0 + room / 2.0);
@@ -103,8 +121,8 @@ pub fn residual_boxplot(e: &Evaluation) -> Built {
     let all: Vec<f64> = by_group.iter().flatten().copied().collect();
     let mut shown = all.clone();
     shown.push(0.0);
-    if points.weighted {
-        shown.extend([-2.0, 2.0]);
+    for &h in bounds.iter().flatten() {
+        shown.extend([-h, h]);
     }
     let (lo, hi) = extent(&shown).map_or((-1.0, 1.0), |(lo, hi)| padded(lo, hi, 0.06));
     y.min = Some(lo);
@@ -117,15 +135,32 @@ pub fn residual_boxplot(e: &Evaluation) -> Built {
         0.0,
         line_style(GREY, LineType::Solid, 1.0),
     ));
-    if points.weighted {
-        for (j, v) in [-2.0, 2.0].into_iter().enumerate() {
-            p.elements.push(rule(
-                format!("two_sd_{j}"),
-                Orientation::Horizontal,
-                v,
-                line_style(GREY, LineType::Dotted, 1.2),
+    for (k, limits) in bounds.iter().enumerate() {
+        let Some(&h) = limits.first() else { continue };
+        if limits.iter().all(|v| *v == h) {
+            p.elements.push(area(
+                format!("interval_{k}"),
+                vec![k as f64 - 0.45, k as f64 + 0.45],
+                vec![-h; 2],
+                vec![h; 2],
+                "#008880",
+                0.14,
             ));
+        } else {
+            // Different distributions in one box need row-specific limits.
+            let mut intervals = crate::points::Intervals::default();
+            for (i, &h) in limits.iter().enumerate() {
+                let x = k as f64 + 0.32 * jitter(i);
+                intervals.push((x, -h), (x, h));
+            }
+            intervals.draw(&mut p, k);
         }
+    }
+    if bounds.iter().any(|b| !b.is_empty()) {
+        p.title = Some(format!(
+            "95% prediction interval: {covered}/{} inside",
+            all.len()
+        ));
     }
     for (k, values) in by_group.iter().enumerate() {
         let color = crate::build::category_color(k, n);

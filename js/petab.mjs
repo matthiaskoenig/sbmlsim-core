@@ -776,7 +776,7 @@ class PetabProblem {
    * @returns {Promise<{parameters: string[], method: string, lower: Float64Array,
    *   upper: Float64Array, scales: string[], evaluations: number, failed: number,
    *   outputs: object[], observables: object[]}>} the indices of every output (`S1`, `ST`,
-   *   `S1Conf`, `STConf` of Sobol, `mu`, `muStar`, `sigma`, `muStarConf` of Morris), an
+   *   `S1Sd`, `STSd` and optional `S1Conf`, `STConf` of Sobol, `mu`, `muStar`, `sigma`, `muStarConf` of Morris), an
    *   observable over all its measurements, and of every observable at each of its
    *   measurements, one row per parameter; a point whose simulations failed is `failed`
    */
@@ -851,7 +851,7 @@ class PetabProblem {
    * @param {number} [options.points] the times of the grid (200)
    * @param {AbortSignal} [options.signal] aborts the simulations not yet done
    * @returns {Promise<{observable: string, experiment: string|null, simulation: number,
-   *   time: Float64Array, values: Float64Array}[]>} a curve per observable of the
+   *   time: Float64Array, values: Float64Array, sigma: Float64Array|null, distribution: string|null}[]>} a curve per observable of the
    *   measurements of every simulation
    * @throws {PetabError} for a simulation which failed
    */
@@ -1651,7 +1651,7 @@ const NUMERIC = new Set([
   "threshold", "minimum", "level", "x", "values", "objectives", "paths", "value", "objective",
   "lower", "upper", "interval", "information", "spectrum", "condition", "covariance",
   "standard_errors", "correlation", "intervals", "step", "times", "time", "S1", "ST", "S1_conf",
-  "ST_conf", "mu", "mu_star", "sigma", "mu_star_conf",
+  "ST_conf", "S1_sd", "ST_sd", "mu", "mu_star", "sigma", "mu_star_conf",
 ]);
 
 /** The numbers of a numeric field of an answer. */

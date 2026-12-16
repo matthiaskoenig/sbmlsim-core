@@ -6,11 +6,31 @@ use sbmlsim_plot::{AxisScale, ElementKind, Errors, LineType, MarkerType};
 use crate::Built;
 use crate::agreement::panels;
 use crate::build::{
-    BLACK, curve, edged_marker_style, extent, labelled, line_style, padded, title_of,
+    BLACK, area, curve, edged_marker_style, extent, labelled, line_style, padded, title_of,
 };
-use crate::input::{Evaluation, Group};
-use crate::points::{NO_EXPERIMENT, Points};
+use crate::input::{Curve, Evaluation, Group, Noise};
+use crate::points::{INTERVAL, Intervals, NO_EXPERIMENT, Points};
 use crate::runs::empty;
+
+/// A complete grid needs a single noise model. Fall back to the measured
+/// rows for ambiguous curves or gaps, never bridge a failed evaluation.
+fn bounds(c: &Curve, noise: Noise, log: bool) -> Option<(Vec<f64>, Vec<f64>)> {
+    let sigma = c.sigma.as_ref()?;
+    if c.time.len() < 2 || c.time.first() == c.time.last() {
+        return None;
+    }
+    let mut lower = Vec::with_capacity(c.time.len());
+    let mut upper = Vec::with_capacity(c.time.len());
+    for ((&t, &f), &s) in c.time.iter().zip(&c.values).zip(sigma) {
+        if !t.is_finite() || (log && f <= 0.0) {
+            return None;
+        }
+        let (lo, hi) = noise.interval(f, s)?;
+        lower.push(lo);
+        upper.push(hi);
+    }
+    Some((lower, upper))
+}
 
 /// The observables over time: the measurements of every experiment as squares with the sigma of
 /// their noise as error bars, and the prediction of the best fit as a line in the same colour,
@@ -21,6 +41,19 @@ use crate::runs::empty;
 pub fn observables(e: &Evaluation) -> Built {
     let points = Points::of(e)?;
     for c in e.curves.iter().flatten() {
+        if let Some(name) = &c.distribution {
+            Noise::from_name(name)?;
+        }
+        if let Some(sigma) = &c.sigma
+            && sigma.len() != c.time.len()
+        {
+            return Err(format!(
+                "the curve of {} has {} times and {} sigmas",
+                c.observable,
+                c.time.len(),
+                sigma.len()
+            ));
+        }
         if c.time.len() != c.values.len() {
             return Err(format!(
                 "the curve of {} in {} has {} times and {} values",
@@ -42,7 +75,7 @@ pub fn observables(e: &Evaluation) -> Built {
     let f = panels(
         &points,
         title,
-        &["data", "fit"],
+        &["data", "fit", INTERVAL],
         |k, mut p| {
             p.y.label = Some("Value".to_owned());
             if e.log {
@@ -54,6 +87,8 @@ pub fn observables(e: &Evaluation) -> Built {
             // error bars of the data, which it holds as well when they are drawn
             let mut values: Vec<f64> = Vec::new();
             let mut ends: Vec<f64> = Vec::new();
+            let mut intervals = Intervals::default();
+            let mut bands = Vec::new();
             for color in 0..points.colors.len() {
                 let mut of: Vec<_> = points
                     .of_group(k)
@@ -78,11 +113,37 @@ pub fn observables(e: &Evaluation) -> Built {
                     Group::Observable => (&points.groups[k], name),
                     Group::Experiment => (name, &points.groups[k]),
                 };
-                let given = e
-                    .curves
-                    .iter()
-                    .flatten()
-                    .find(|c| &c.observable == observable && curve_experiment(c) == experiment);
+                let mut matching =
+                    e.curves.iter().flatten().filter(|c| {
+                        &c.observable == observable && curve_experiment(c) == experiment
+                    });
+                let given = matching.next();
+                if e.prediction_intervals.unwrap_or(true) {
+                    let noise = of[0].noise;
+                    if let Some(c) = given
+                        && matching.next().is_none()
+                        && of.iter().all(|q| q.noise == noise)
+                        && let Some((lower, upper)) = bounds(
+                            c,
+                            c.distribution
+                                .as_deref()
+                                .and_then(|d| Noise::from_name(d).ok())
+                                .unwrap_or(noise),
+                            e.log,
+                        )
+                    {
+                        ends.extend(lower.iter().chain(&upper).copied().map(shown));
+                        bands.push((color, c, lower, upper));
+                    } else {
+                        for q in &of {
+                            if shown(q.simulated).is_finite()
+                                && let Some((lo, hi)) = q.interval()
+                            {
+                                intervals.push((q.time, lo), (q.time, hi));
+                            }
+                        }
+                    }
+                }
                 values.extend(
                     of.iter()
                         .flat_map(|q| [shown(q.measured), shown(q.simulated)]),
@@ -189,10 +250,38 @@ pub fn observables(e: &Evaluation) -> Built {
                     }
                 }
             }
+            ends.extend(intervals.y.iter().copied().map(shown));
             if let Some((lo, hi)) = limits(&values, if bars { &ends } else { &[] }, e.log) {
                 p.y.min = Some(lo);
                 p.y.max = Some(hi);
+                if e.log {
+                    for v in &mut intervals.y {
+                        if *v <= 0.0 {
+                            *v = lo;
+                        }
+                    }
+                }
             }
+            for (color, c, mut lower, upper) in bands {
+                if e.log
+                    && let Some(min) = p.y.min
+                {
+                    for v in &mut lower {
+                        *v = v.max(min);
+                    }
+                }
+                let band = area(
+                    format!("band_{k}_{color}"),
+                    c.time.clone(),
+                    lower,
+                    upper,
+                    "#008880",
+                    0.18,
+                );
+                p.elements
+                    .insert(0, labelled(band, "95% prediction interval", INTERVAL));
+            }
+            intervals.draw(&mut p, k);
             if !drawn {
                 let message = if steady > 0 {
                     "only steady-state measurements"
@@ -238,7 +327,7 @@ fn limits(values: &[f64], ends: &[f64], log: bool) -> Option<(f64, f64)> {
 
 /// The experiment of a curve as the points name it: none (absent or empty) is
 /// [`NO_EXPERIMENT`], as for a measurement.
-fn curve_experiment(c: &crate::input::Curve) -> &str {
+fn curve_experiment(c: &Curve) -> &str {
     c.experiment
         .as_deref()
         .filter(|x| !x.is_empty())
