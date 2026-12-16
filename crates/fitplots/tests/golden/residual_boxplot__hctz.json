@@ -45,14 +45,17 @@
         },
         {
           "axis": "y",
-          "id": "two_sd_0",
-          "kind": "rule",
-          "orientation": "horizontal",
+          "from": [
+            -1.959963984540054,
+            -1.959963984540054
+          ],
+          "id": "interval_0",
+          "kind": "area",
           "style": {
-            "color": "#808080",
-            "line": {
-              "type": "dotted",
-              "width": 1.2
+            "color": "#008880",
+            "fill": {
+              "color": "#008880",
+              "opacity": 0.14
             },
             "marker": {
               "edge_width": 1.0,
@@ -61,18 +64,28 @@
             },
             "opacity": 1.0
           },
-          "value": -2.0
+          "to": [
+            1.959963984540054,
+            1.959963984540054
+          ],
+          "x": [
+            -0.45,
+            0.45
+          ]
         },
         {
           "axis": "y",
-          "id": "two_sd_1",
-          "kind": "rule",
-          "orientation": "horizontal",
+          "from": [
+            -1.959963984540054,
+            -1.959963984540054
+          ],
+          "id": "interval_1",
+          "kind": "area",
           "style": {
-            "color": "#808080",
-            "line": {
-              "type": "dotted",
-              "width": 1.2
+            "color": "#008880",
+            "fill": {
+              "color": "#008880",
+              "opacity": 0.14
             },
             "marker": {
               "edge_width": 1.0,
@@ -81,7 +94,74 @@
             },
             "opacity": 1.0
           },
-          "value": 2.0
+          "to": [
+            1.959963984540054,
+            1.959963984540054
+          ],
+          "x": [
+            0.55,
+            1.45
+          ]
+        },
+        {
+          "axis": "y",
+          "from": [
+            -1.959963984540054,
+            -1.959963984540054
+          ],
+          "id": "interval_2",
+          "kind": "area",
+          "style": {
+            "color": "#008880",
+            "fill": {
+              "color": "#008880",
+              "opacity": 0.14
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            1.959963984540054,
+            1.959963984540054
+          ],
+          "x": [
+            1.55,
+            2.45
+          ]
+        },
+        {
+          "axis": "y",
+          "from": [
+            -1.959963984540054,
+            -1.959963984540054
+          ],
+          "id": "interval_3",
+          "kind": "area",
+          "style": {
+            "color": "#008880",
+            "fill": {
+              "color": "#008880",
+              "opacity": 0.14
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            1.959963984540054,
+            1.959963984540054
+          ],
+          "x": [
+            2.55,
+            3.45
+          ]
         },
         {
           "axis": "y",
@@ -350,6 +430,7 @@
       "legend": false,
       "row": 0,
       "row_span": 1,
+      "title": "95% prediction interval: 11/11 inside",
       "x": {
         "categories": [
           "fm_hctz_iv1_5_feces",
@@ -367,10 +448,10 @@
       },
       "y": {
         "grid": true,
-        "label": "Weighted residual (y - f(x)) / σ",
+        "label": "Standardized residual (y - f(x)) / SD",
         "label_visible": true,
-        "max": 2.24,
-        "min": -2.24,
+        "max": 2.1951596626848606,
+        "min": -2.1951596626848606,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,

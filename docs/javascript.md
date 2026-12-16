@@ -10,7 +10,7 @@ The npm package [`sbmlsim-core`](https://www.npmjs.com/package/sbmlsim-core) car
 npm install sbmlsim-core
 ```
 
-- A page imports the modules from its own files or a CDN (`https://cdn.jsdelivr.net/npm/sbmlsim-core@0.92.1/panels.mjs`).
+- A page imports the modules from its own files or a CDN (`https://cdn.jsdelivr.net/npm/sbmlsim-core@0.93.0/panels.mjs`).
 - Browsers require worker scripts of the page's origin, so a pool loaded from another origin starts its workers through a module of the page's origin.
 - A checkout serves `js/` with the runtime of a build (`sbmlsim-core runtime -o js/runtime`, see [Installation](installation.md#building)).
 
@@ -759,7 +759,7 @@ const { profiles: profilesPlot, correlation, sensitivity } = createFitPlots({ pl
 plot.render(profilesPlot(profiles));
 ```
 
-`profile` takes the settings of the walk in camelCase (`alpha`, `degreesOfFreedom`, `initialStep`, `minStep`, `maxStep`, `stepFactor`, `maxCostFraction`, `maxPoints`, `flatness`, `reoptimize`) and `optimizer`, the settings of `fit`; `onPoint` gets every walked point with `scansDone` of `scans`. `sensitivity` takes `method` (`"sobol"`, `"morris"`), `samples`, `levels`, `seed`, `objective`, `observables`, `confLevel` and `resamples`; `onProgress` gets `done` of `total` points. An aborted `signal` rejects with its reason. The keys of the answers are in camelCase (`standardErrors`, `S1Conf`, `muStar`) and their numbers `Float64Array`s.
+`profile` takes the settings of the walk in camelCase (`alpha`, `degreesOfFreedom`, `initialStep`, `minStep`, `maxStep`, `stepFactor`, `maxCostFraction`, `maxPoints`, `flatness`, `reoptimize`) and `optimizer`, the settings of `fit`; `onPoint` gets every walked point with `scansDone` of `scans`. `sensitivity` takes `method` (`"sobol"`, `"morris"`), `samples`, `levels`, `seed`, `objective`, `observables`, `confLevel` and `resamples`; `onProgress` gets `done` of `total` points. An aborted `signal` rejects with its reason. Sobol outputs include bootstrap standard deviations `S1Sd` and `STSd`. For an observable the variance-weighted index is recomputed for each joint bootstrap draw before taking the sample standard deviation. The keys of the answers are in camelCase (`standardErrors`, `S1Conf`, `muStar`) and their numbers `Float64Array`s.
 
 ### The sampling of the posterior
 

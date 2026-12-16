@@ -24,7 +24,46 @@ pub struct Point {
     pub noise: Noise,
 }
 
+impl Noise {
+    /// Central 95% half-width in units of the PEtab noise scale.
+    pub(crate) fn critical(&self) -> f64 {
+        match self {
+            Noise::Normal | Noise::LogNormal => 1.959_963_984_540_054,
+            Noise::Laplace | Noise::LogLaplace => libm::log(20.0),
+        }
+    }
+
+    /// Standard deviation in units of the PEtab noise scale.
+    pub(crate) fn sd_factor(&self) -> f64 {
+        match self {
+            Noise::Normal | Noise::LogNormal => 1.0,
+            Noise::Laplace | Noise::LogLaplace => std::f64::consts::SQRT_2,
+        }
+    }
+
+    /// Bounds for a new observation, conditional on the fitted parameters.
+    pub(crate) fn interval(&self, f: f64, sigma: f64) -> Option<(f64, f64)> {
+        let h = self.critical() * sigma;
+        if !f.is_finite() || !(h.is_finite() && h > 0.0) {
+            return None;
+        }
+        let (lo, hi) = if self.logarithmic() {
+            if f <= 0.0 {
+                return None;
+            }
+            (f * libm::exp(-h), f * libm::exp(h))
+        } else {
+            (f - h, f + h)
+        };
+        (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+    }
+}
+
 impl Point {
+    pub fn interval(&self) -> Option<(f64, f64)> {
+        self.noise.interval(self.simulated, self.sigma)
+    }
+
     /// The residual `(y - f(x)) / sigma` of PEtab, `y - f(x)` without a sigma; of the natural
     /// logarithms of both for a logarithmic noise, NaN where one of them is not positive.
     pub fn residual(&self, weighted: bool) -> f64 {
@@ -144,7 +183,12 @@ impl Points {
                 time: m.time,
                 measured: m.measurement,
                 simulated: e.simulated[k],
-                sigma: e.sigma.as_ref().map_or(f64::NAN, |s| s[k]),
+                sigma: e
+                    .sigma
+                    .as_ref()
+                    .map(|s| s[k])
+                    .filter(|s| s.is_finite() && *s > 0.0)
+                    .unwrap_or(f64::NAN),
                 noise,
             });
         }
@@ -174,11 +218,11 @@ impl Points {
     /// PEtab, of the logarithms for a logarithmic noise.
     pub fn residual_label(&self, squared: bool) -> &'static str {
         match (self.residuals(), self.weighted, squared) {
-            (Residuals::Linear, true, false) => "Weighted residual (y - f(x)) / σ",
+            (Residuals::Linear, true, false) => "Standardized residual (y - f(x)) / SD",
             (Residuals::Linear, false, false) => "Residual y - f(x)",
-            (Residuals::Logarithmic, true, false) => "Weighted residual (ln y - ln f(x)) / σ",
+            (Residuals::Logarithmic, true, false) => "Standardized residual (ln y - ln f(x)) / SD",
             (Residuals::Logarithmic, false, false) => "Residual ln y - ln f(x)",
-            (Residuals::Mixed, true, false) => "Weighted residual, of ln y for a log noise",
+            (Residuals::Mixed, true, false) => "Standardized residual (log for log noise)",
             (Residuals::Mixed, false, false) => "Residual, of ln y for a log noise",
             (Residuals::Linear, true, true) => "Cost Σ ((y - f(x)) / σ)²",
             (Residuals::Linear, false, true) => "Cost Σ (y - f(x))²",
@@ -215,6 +259,43 @@ impl Points {
         match self.by {
             Group::Observable => "experiment",
             Group::Experiment => "observable",
+        }
+    }
+}
+
+pub const INTERVAL: &str = "noise:interval";
+
+/// Disjoint segments at evaluated rows only. Joining rows would interpolate an
+/// arbitrary noise formula, potentially even between different experiments.
+#[derive(Default)]
+pub struct Intervals {
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+}
+
+impl Intervals {
+    pub fn push(&mut self, a: (f64, f64), b: (f64, f64)) {
+        if !self.x.is_empty() {
+            self.x.push(f64::NAN);
+            self.y.push(f64::NAN);
+        }
+        self.x.extend([a.0, b.0]);
+        self.y.extend([a.1, b.1]);
+    }
+
+    pub fn draw(self, plot: &mut sbmlsim_plot::Plot, k: usize) {
+        use crate::build::{curve, labelled, line_style};
+        if !self.x.is_empty() {
+            let mut style = line_style("#008880", sbmlsim_plot::LineType::Solid, 4.0);
+            style.opacity = 0.32;
+            plot.elements.insert(
+                0,
+                labelled(
+                    curve(format!("interval_{k}"), self.x, self.y, style),
+                    "95% prediction interval",
+                    INTERVAL,
+                ),
+            );
         }
     }
 }

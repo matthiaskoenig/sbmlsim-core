@@ -51,9 +51,9 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 |---|---|---|---|---|
 | `waterfall` | `waterfall` | `waterfall` | fit | the final objectives of the starts, sorted, converged, stopped and failed starts marked |
 | `traces` | `traces` | `traces` | fit | the cost per iteration of every start, the objective `cost - offset` where every run gives its `offset` (as `PetabProblem.fit` does), on a log axis of every decade when every value is positive |
-| `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel of equal axes and aspect, logarithmic where every value of the panel is positive (its labels say so), the identity line and the two-fold lines, n and R² (the coefficient of determination, `1 - SSE/SST`) |
+| `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel of equal axes and aspect, logarithmic where every value of the panel is positive (its labels say so), the identity line and the two-fold lines, n, R² (the coefficient of determination, `1 - SSE/SST`), RMSE, MAE and mean prediction minus measurement on the original scale |
 | `bland_altman` | `bland_altman` | `blandAltman` | evaluation | log ratio against geometric mean (difference against mean for values which are not positive), bias and limits of agreement |
-| `residual_boxplot` | `residual_boxplot` | `residualBoxplot` | evaluation | the residuals of PEtab (weighted by sigma when given) as a box per group with every point |
+| `residual_boxplot` | `residual_boxplot` | `residualBoxplot` | evaluation | the residuals (standardized by the noise SD when sigma is given) as a box per group with every point |
 | `cost_bar` | `cost_bar` | `costBar` | evaluation | the cost per group with its share of the total, inside a bar long enough for it, and the number of measurements |
 | `parameters` | `parameters` | `parameters` | parameters | the best fit within the bounds on the scale of every parameter, the nominal values, the converged starts, values at a bound |
 | `observables` | `observables` | `observables` | evaluation | data with error bars and the best fit over time per panel |
@@ -114,14 +114,20 @@ The input of `goodness_of_fit`, `bland_altman`, `residual_boxplot`, `cost_bar` a
 |---|---|---|
 | `measurements` | list of rows | the measurement table, rows with `observableId`, `experimentId`, `time`, `measurement` and optional `noiseDistribution` |
 | `simulated` | list of numbers | the simulated value of every measurement (`evaluate(x).simulated`), `null` where a simulation failed |
-| `sigma` | list of numbers | the noise of every measurement (`evaluate(x).sigma`); the residuals and the cost are weighted by it |
+| `sigma` | list of numbers | the normal SD or Laplace scale of each measurement (`evaluate(x).sigma`) |
+| `agreement_scale` | `auto`, `linear` or `log` | axis selection for goodness of fit and Bland-Altman. By default each panel uses log coordinates if all finite pairs are positive. Forced log reports omitted nonpositive pairs in the panel title |
+| `prediction_intervals` | bool | show central 95% observation intervals where sigma is finite and positive (default true) |
 | `observables` | list of rows | the observable table, rows with `observableId` and `noiseDistribution`, for the noise of the measurements of every observable |
 | `by` | `observable` or `experiment` | a panel per observable coloured by experiment (default), or the reverse |
-| `curves` | list of curves | simulated curves for `observables`, each `observable`, `experiment`, `time` and `values` (the answer of `predict` of a PEtab problem as it is); the prediction at the measured times without |
+| `curves` | list of curves | simulated curves for `observables`, each with `observable`, `experiment`, `time`, `values` and optional `sigma` and `distribution`. Pass the result of `predict` directly or omit it to use predictions at the measured times |
 | `log` | bool | a log axis of the values in `observables` |
 | `title` | string | the title |
 | `group_label` | string | the label of the axis of the groups of `residual_boxplot` and of a `cost_bar` without measurements (whose rows name their groups), `Observable` or `Experiment` without: what the groups are where the observables of the measurements stand for groups of another kind, e.g. `Error group` |
 | `width` | number | the width in pixels `residual_boxplot` and `cost_bar` are drawn at, see [The width of a figure](#the-width-of-a-figure) |
+
+The intervals describe a new observation at fixed fitted parameters. The half-width is 1.959964 times `sigma` for normal noise and ln(20) times `sigma` for Laplace noise. For log noise the bounds are computed on the natural log scale and exponentiated. For observables, a shaded band uses the noise evaluated at every prediction time. If the grid lacks valid noise scales or the rows have conflicting noise overrides, vertical segments show the intervals at the evaluated measurement times. The agreement plots use one segment per measured row, horizontal at fixed prediction for goodness of fit and following both transformed coordinates in Bland-Altman. A lower endpoint at or below zero extends to the boundary of a log plot. Parameter uncertainty is excluded.
+
+The residual box plot divides by the noise SD, equal to `sigma` for normal noise and √2 times `sigma` for Laplace noise. The shaded reference interval uses the same units. For a group that mixes both noise families, each point has its own segment. The coverage count uses all finite standardized residuals. The cost plot retains PEtab weighting by `sigma`.
 
 The noise of a measurement is `normal`, `laplace`, `log-normal` or `log-laplace`: its `noiseDistribution`, else the one of its observable in `observables`, else `normal`; another name is an error. As PEtab, the residual of a measurement is `(y - f(x)) / sigma`, and of the natural logarithms `(ln y - ln f(x)) / sigma` for a log-normal or log-laplace noise, whose sigma is of the logarithm; a value which is not positive has no residual. `observables` draws the error bars of such a sigma from `y e^-sigma` to `y e^sigma`. The y axis of a panel of `observables` holds the data, the best fit and the ends of the error bars with a margin; error bars longer than the span of the values of their panel are left out. On a logarithmic axis an error bar down to zero or below, or more than a decade below the values, runs off the bottom of the panel. The cost of `cost_bar` is the sum of the squared (weighted) residuals. A steady state measurement (`time` `inf`) has no place on a time axis and is left out of `observables`, which notes it.
 
@@ -185,6 +191,8 @@ The bands of the prediction are nested areas, the narrower ones darker, beneath 
 | `title` | string | the title |
 
 ### Sensitivity
+
+The paired Sobol bars use `S1_sd` and `ST_sd` (`S1Sd` and `STSd` in JavaScript) for error bars of one bootstrap standard deviation. Supply both fields together. Without them the bars use the confidence interval half widths when available.
 
 | Field | Type | Meaning |
 |---|---|---|

@@ -328,6 +328,13 @@ fn the_sobol_indices_of_the_ishigami_function_are_its_known_ones() {
         element.s1.as_ref().unwrap()[0][0],
         y.s1.as_ref().unwrap()[0]
     );
+    let sd = y.s1_sd.as_ref().unwrap()[0];
+    assert!(sd > 0.0);
+    assert_eq!(element.s1_sd.as_ref().unwrap()[0][0], sd);
+    assert_eq!(
+        element.st_sd.as_ref().unwrap()[0][0],
+        y.st_sd.as_ref().unwrap()[0]
+    );
     // the indices of a design of the same seed are the same
     let again = executor.global_sensitivity(&request).unwrap();
     assert_eq!(again, answer);
@@ -397,6 +404,8 @@ fn a_prediction_is_every_observable_on_a_grid_of_times() {
     assert_eq!(curves.len(), 2);
     let a = &curves[0];
     assert_eq!(a.observable, "obs_a");
+    assert_eq!(a.distribution.as_deref(), Some("normal"));
+    assert_eq!(a.sigma.as_ref().unwrap(), &vec![0.02; a.time.len()]);
     assert_eq!(a.experiment, None);
     // 50 times from 0 to 12, the measured times among them
     assert!(a.time.len() >= 50 && a.time.len() <= 50 + TIMES.len());
@@ -412,6 +421,33 @@ fn a_prediction_is_every_observable_on_a_grid_of_times() {
     for (t, value) in b.time.iter().zip(&b.values) {
         assert!((value - (1.0 - a_of(0.5, 0.3, *t))).abs() < 1e-5);
     }
+}
+
+#[test]
+fn prediction_reads_grid_noise_and_refuses_to_guess_between_overrides() {
+    let observables = String::from(
+        "observableId\tobservableFormula\tnoiseFormula\tnoiseDistribution\tnoisePlaceholders\nobs_a\tA\t0.01 + 0.1 * A\tnormal\t\nobs_b\tB\tnoiseParameter1_obs_b\tnormal\tnoiseParameter1_obs_b\n",
+    );
+    let mut measurements = String::from("observableId\ttime\tmeasurement\tnoiseParameters\n");
+    measurements.push_str("obs_a\t0\t1\t\nobs_a\t2\t0.5\t\nobs_b\t0\t0\t0.2\nobs_b\t2\t0.5\t0.3\n");
+    let plan = plan_of(&[
+        ("problem.yaml", YAML.to_string()),
+        ("model.xml", MODEL.to_string()),
+        ("observables.tsv", observables),
+        ("measurements.tsv", measurements),
+        ("parameters.tsv", PARAMETERS.to_string()),
+    ]);
+    let curves = Executor::new(plan)
+        .unwrap()
+        .predict(&[0.5, 0.3, 1.0], 50)
+        .unwrap();
+    let a = &curves[0];
+    assert_eq!(a.time.len(), 50);
+    for (&f, &sigma) in a.values.iter().zip(a.sigma.as_ref().unwrap()) {
+        assert!((sigma - (0.01 + 0.1 * f)).abs() < 1e-12);
+    }
+    assert!(curves[1].sigma.is_none());
+    assert!(curves[1].distribution.is_none());
 }
 
 #[test]
@@ -747,6 +783,13 @@ fn an_observable_of_a_failed_point_has_no_aggregated_sobol_index() {
                 .collect()
         })
         .collect();
+    for row in &mut simulated {
+        row[0] = 3.0;
+    }
+    let valid = design.indices(&objectives, &simulated).unwrap();
+    let sd = valid.observables[0].s1_sd.as_ref().unwrap();
+    assert_eq!(sd[0][0], 0.0);
+    assert!(valid.outputs[1].s1_sd.as_ref().unwrap()[0] > 0.0);
     simulated[3][2] = f64::NAN;
     let answer = design.indices(&objectives, &simulated).unwrap();
     let obs_a = &answer.outputs[1];
@@ -756,6 +799,12 @@ fn an_observable_of_a_failed_point_has_no_aggregated_sobol_index() {
         obs_a.s1
     );
     assert!(obs_a.st.as_ref().unwrap().iter().all(|v| v.is_nan()));
+    assert!(obs_a.s1_sd.as_ref().unwrap().iter().all(|v| v.is_nan()));
+    assert!(obs_a.st_sd.as_ref().unwrap().iter().all(|v| v.is_nan()));
+    let sd = answer.observables[0].s1_sd.as_ref().unwrap();
+    assert_eq!(sd[0][0], 0.0);
+    assert!(sd[0][1].is_finite());
+    assert!(sd[0][2].is_nan());
 }
 
 #[test]

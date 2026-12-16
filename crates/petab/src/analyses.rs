@@ -41,7 +41,7 @@ use sbmlsim_sensitivity::{Bootstrap, MatrixRef, Resamples};
 #[cfg(feature = "native")]
 use crate::Executor;
 use crate::PetabError;
-use crate::plan::Plan;
+use crate::plan::{Noise, Plan};
 
 /// What a source misses: an evaluation the host has not told, which runs the analysis again
 /// once it is told, or an error which ends it.
@@ -871,6 +871,12 @@ pub struct SensitivityOutput {
     /// The half widths of the intervals of the total order indices.
     #[serde(rename = "ST_conf", skip_serializing_if = "Option::is_none")]
     pub st_conf: Option<Vec<f64>>,
+    /// Bootstrap standard deviations of the first order indices.
+    #[serde(rename = "S1_sd", skip_serializing_if = "Option::is_none")]
+    pub s1_sd: Option<Vec<f64>>,
+    /// Bootstrap standard deviations of the total order indices.
+    #[serde(rename = "ST_sd", skip_serializing_if = "Option::is_none")]
+    pub st_sd: Option<Vec<f64>>,
     /// The mean of the elementary effects (Morris).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mu: Option<Vec<f64>>,
@@ -909,6 +915,12 @@ pub struct ObservableIndices {
     /// The half widths of the intervals of the total order indices.
     #[serde(rename = "ST_conf", skip_serializing_if = "Option::is_none")]
     pub st_conf: Option<Vec<Vec<f64>>>,
+    /// Bootstrap standard deviations of the first order indices.
+    #[serde(rename = "S1_sd", skip_serializing_if = "Option::is_none")]
+    pub s1_sd: Option<Vec<Vec<f64>>>,
+    /// Bootstrap standard deviations of the total order indices.
+    #[serde(rename = "ST_sd", skip_serializing_if = "Option::is_none")]
+    pub st_sd: Option<Vec<Vec<f64>>>,
     /// The mean of the elementary effects (Morris).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mu: Option<Vec<Vec<f64>>>,
@@ -1182,9 +1194,9 @@ impl SensitivityDesign {
         // `NaN` as an element of no variance, of zero indices
         let mut estimated = match request.method {
             Method::Sobol => {
-                let indices = sbmlsim_sensitivity::sobol_indices(y, d, false, &bootstrap, 1)
+                let (indices, sd) = sbmlsim_sensitivity::sobol_indices_with_sd(y, d, &bootstrap)
                     .map_err(sensitivity)?;
-                Estimated::Sobol(indices)
+                Estimated::Sobol(Box::new((indices, sd)))
             }
             Method::Morris => {
                 let cube = MatrixRef::new(&self.cube.data, self.cube.rows, self.cube.columns)
@@ -1197,9 +1209,21 @@ impl SensitivityDesign {
         };
         if unknown.contains(&true) {
             let matrices = match &mut estimated {
-                Estimated::Sobol(i) => [&mut i.s1, &mut i.st, &mut i.s1_conf, &mut i.st_conf],
+                Estimated::Sobol(pair) => {
+                    let (i, sd) = pair.as_mut();
+                    sd.aggregate_s1.fill(f64::NAN);
+                    sd.aggregate_st.fill(f64::NAN);
+                    vec![
+                        &mut i.s1,
+                        &mut i.st,
+                        &mut i.s1_conf,
+                        &mut i.st_conf,
+                        &mut sd.s1,
+                        &mut sd.st,
+                    ]
+                }
                 Estimated::Morris(e) => {
-                    [&mut e.mu, &mut e.mu_star, &mut e.sigma, &mut e.mu_star_conf]
+                    vec![&mut e.mu, &mut e.mu_star, &mut e.sigma, &mut e.mu_star_conf]
                 }
             };
             for matrix in matrices {
@@ -1218,7 +1242,12 @@ impl SensitivityDesign {
 
 /// The estimates of an output.
 enum Estimated {
-    Sobol(sbmlsim_sensitivity::SobolIndices),
+    Sobol(
+        Box<(
+            sbmlsim_sensitivity::SobolIndices,
+            sbmlsim_sensitivity::SobolSd,
+        )>,
+    ),
     Morris(sbmlsim_sensitivity::MorrisEffects),
 }
 
@@ -1254,14 +1283,19 @@ impl Estimated {
     fn output(&self, name: &str, weights: Option<&[f64]>) -> SensitivityOutput {
         let single = weights.is_none();
         match self {
-            Estimated::Sobol(i) => SensitivityOutput {
-                name: name.to_string(),
-                s1: Some(aggregate(&i.s1, weights)),
-                st: Some(aggregate(&i.st, weights)),
-                s1_conf: single.then(|| aggregate(&i.s1_conf, None)),
-                st_conf: single.then(|| aggregate(&i.st_conf, None)),
-                ..SensitivityOutput::default()
-            },
+            Estimated::Sobol(pair) => {
+                let (i, sd) = pair.as_ref();
+                SensitivityOutput {
+                    name: name.to_string(),
+                    s1: Some(aggregate(&i.s1, weights)),
+                    st: Some(aggregate(&i.st, weights)),
+                    s1_conf: single.then(|| aggregate(&i.s1_conf, None)),
+                    st_conf: single.then(|| aggregate(&i.st_conf, None)),
+                    s1_sd: Some(sd.aggregate_s1.clone()),
+                    st_sd: Some(sd.aggregate_st.clone()),
+                    ..SensitivityOutput::default()
+                }
+            }
             Estimated::Morris(e) => SensitivityOutput {
                 name: name.to_string(),
                 mu: Some(aggregate(&e.mu, None)),
@@ -1286,13 +1320,18 @@ impl Estimated {
             ..ObservableIndices::default()
         };
         match self {
-            Estimated::Sobol(i) => ObservableIndices {
-                s1: Some(rows_of(&i.s1)),
-                st: Some(rows_of(&i.st)),
-                s1_conf: Some(rows_of(&i.s1_conf)),
-                st_conf: Some(rows_of(&i.st_conf)),
-                ..base
-            },
+            Estimated::Sobol(pair) => {
+                let (i, sd) = pair.as_ref();
+                ObservableIndices {
+                    s1: Some(rows_of(&i.s1)),
+                    st: Some(rows_of(&i.st)),
+                    s1_conf: Some(rows_of(&i.s1_conf)),
+                    st_conf: Some(rows_of(&i.st_conf)),
+                    s1_sd: Some(rows_of(&sd.s1)),
+                    st_sd: Some(rows_of(&sd.st)),
+                    ..base
+                }
+            }
             Estimated::Morris(e) => ObservableIndices {
                 mu: Some(rows_of(&e.mu)),
                 mu_star: Some(rows_of(&e.mu_star)),
@@ -1321,6 +1360,12 @@ pub struct PredictedCurve {
     pub time: Vec<f64>,
     /// The simulated values of the observable at every time.
     pub values: Vec<f64>,
+    /// Noise evaluated on the same grid, absent when rows use different noise overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sigma: Option<Vec<f64>>,
+    /// The PEtab noise distribution of the curve when unambiguous.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distribution: Option<String>,
 }
 
 /// The default number of the times of the grid of a prediction.
@@ -1420,7 +1465,30 @@ impl Plan {
             let values: Vec<f64> = (0..table.n_rows)
                 .map(|row| column.map_or(f64::NAN, |c| table.values[row * width + c]))
                 .collect();
+            // The simulation already includes all noise rules. Different overrides
+            // of the same observable can share its prediction but have no common
+            // distribution for an observation between the measurements.
+            let common = self.simulations[m.simulation]
+                .measurements
+                .iter()
+                .map(|&k| &self.measurements[k])
+                .filter(|other| other.column == m.column)
+                .all(|other| other.noise == m.noise && other.distribution == m.distribution);
+            let sigma = if common {
+                match &m.noise {
+                    Noise::Number(v) => Some(vec![*v; table.n_rows]),
+                    Noise::Column(name) => table.columns.iter().position(|c| c == name).map(|c| {
+                        (0..table.n_rows)
+                            .map(|row| table.values[row * width + c])
+                            .collect()
+                    }),
+                }
+            } else {
+                None
+            };
             curves.push(PredictedCurve {
+                distribution: sigma.as_ref().map(|_| m.distribution.name().to_owned()),
+                sigma,
                 observable: m.observable.clone(),
                 experiment: m.experiment.clone(),
                 simulation: m.simulation,

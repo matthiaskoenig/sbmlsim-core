@@ -114,7 +114,7 @@ fn fisher_json(fisher: &FisherAnswer) -> Value {
 }
 
 /// The fields of the indices of an output or of an observable which it has.
-fn indices_json(out: &mut Value, fields: [(&str, Option<Value>); 8]) {
+fn indices_json(out: &mut Value, fields: [(&str, Option<Value>); 10]) {
     for (name, value) in fields {
         if let Some(value) = value {
             out[name] = value;
@@ -132,6 +132,8 @@ fn output_json(output: &SensitivityOutput) -> Value {
             ("ST", field(&output.st)),
             ("S1_conf", field(&output.s1_conf)),
             ("ST_conf", field(&output.st_conf)),
+            ("S1_sd", field(&output.s1_sd)),
+            ("ST_sd", field(&output.st_sd)),
             ("mu", field(&output.mu)),
             ("mu_star", field(&output.mu_star)),
             ("sigma", field(&output.sigma)),
@@ -156,6 +158,8 @@ fn observable_json(indices: &ObservableIndices) -> Value {
             ("ST", field(&indices.st)),
             ("S1_conf", field(&indices.s1_conf)),
             ("ST_conf", field(&indices.st_conf)),
+            ("S1_sd", field(&indices.s1_sd)),
+            ("ST_sd", field(&indices.st_sd)),
             ("mu", field(&indices.mu)),
             ("mu_star", field(&indices.mu_star)),
             ("sigma", field(&indices.sigma)),
@@ -190,6 +194,8 @@ fn curves_json(curves: &[PredictedCurve]) -> Value {
                     "simulation": curve.simulation,
                     "time": numbers(&curve.time),
                     "values": numbers(&curve.values),
+                    "sigma": curve.sigma.as_deref().map(numbers),
+                    "distribution": curve.distribution,
                 })
             })
             .collect(),

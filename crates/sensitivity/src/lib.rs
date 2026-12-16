@@ -61,7 +61,10 @@ pub use classification::{Classification, classify, symbols};
 pub use fast::{FastIndices, fast_indices, fast_phases, fast_sample, fast_sample_with_phases};
 pub use morris::{MorrisEffects, morris_delta, morris_effects, morris_sample};
 pub use normal::normal_quantile;
-pub use sobol::{BITS, MAX_DIMENSIONS, SobolIndices, saltelli, sobol_indices, sobol_sequence};
+pub use sobol::{
+    BITS, MAX_DIMENSIONS, SobolIndices, SobolSd, saltelli, sobol_indices, sobol_indices_with_sd,
+    sobol_sequence,
+};
 
 /// The fewest elements a thread of an estimator estimates, below which a thread costs more than
 /// the elements it would take.

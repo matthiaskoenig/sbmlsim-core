@@ -671,7 +671,8 @@ impl PetabProblemPy {
     /// `points` times from its start to its last measured time, the measured times and the times
     /// of its changes among them, and every observable of its measurements read off it. Gives a list of curves, each
     /// with its `observable`, `experiment`, `simulation`, `time` and `values`, the `curves` of
-    /// `fitplots.observables`.
+    /// `fitplots.observables`. Curves with one common noise rule also carry
+    /// the `distribution` and the noise scale `sigma` at each time.
     #[pyo3(signature = (x=None, *, points=200))]
     fn predict<'py>(
         &self,
