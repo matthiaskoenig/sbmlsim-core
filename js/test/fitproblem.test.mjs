@@ -20,7 +20,7 @@ import {
   fitRequest as fit,
   plans,
 } from "../fitproblem.mjs";
-import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
+import { ROOT, compilerWasm, convergedDocument, integrationError, loaderRuntime } from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "fit");
 // what becomes of every gap of sbmlsim 0.57, which the tests of the crate and of python read
@@ -153,11 +153,43 @@ function withinUlps(a, b, n) {
 /**
  * Whether a residual of `engine.wasm` is the one python computed with the native engine: the
  * engine of a page is not the native one bitwise (`crates/host/src/native.rs`), so the
- * simulated value within `1e-9` of the measurement, relative.
+ * simulated value within `1e-9` of the measurement, relative, and `error`, the error of the
+ * integration of the residuals (`integrationError`) by which the engine's steps differ from the
+ * record's.
  */
-function close(residual, expected, measurement, noise) {
+function close(residual, expected, measurement, noise, error = 0) {
   if (!Number.isFinite(residual) || !Number.isFinite(expected)) return Object.is(residual, expected);
-  return Math.abs(residual - expected) * noise <= 1e-9 * Math.max(Math.abs(measurement), 1e-300);
+  return Math.abs(residual - expected) <= (1e-9 * Math.max(Math.abs(measurement), 1e-300)) / noise + error;
+}
+
+/**
+ * The residuals the compiled model of the fit of a document simulates, in the order of the rows
+ * of its cost, with the measurement and the noise of each.
+ */
+async function simulatedResiduals(document, given, options) {
+  const built = build(document, given, options);
+  const fitModel = compileFitModel(document, given, options);
+  const runtime = await loaderRuntime();
+  const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+  const conditions = new Map(built.cost.request.conditions.map((c) => [c.id, c.request]));
+  const residuals = [];
+  for (const curve of built.cost.request.curves) {
+    const { columns, nRows, values } = instance.simulate(conditions.get(curve.condition));
+    const width = columns.length;
+    const time = columns.indexOf("time");
+    const column = columns.indexOf(curve.column);
+    curve.times.forEach((t, k) => {
+      const rows = [...Array(nRows).keys()].filter((r) => values[r * width + time] === t);
+      const at = curve.after_change?.[k] ? rows[rows.length - 1] : rows[0];
+      residuals.push({
+        id: `${curve.id}[${k}]`,
+        residual: (values[at * width + column] - curve.values[k]) / curve.noise[k],
+        measurement: curve.values[k],
+        noise: curve.noise[k],
+      });
+    });
+  }
+  return { built, residuals };
 }
 
 for (const name of ["toy_decay", "observables_pointwise"]) {
@@ -166,31 +198,18 @@ for (const name of ["toy_decay", "observables_pointwise"]) {
     const problem = fixture.problem;
     const options = { compiler: await compiler() };
     const given = models(fixture);
-    const built = build(problem.problem, given, options);
-    const fitModel = compileFitModel(problem.problem, given, options);
-    const runtime = await loaderRuntime();
-    const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+    const { built, residuals } = await simulatedResiduals(problem.problem, given, options);
+    const converged = (await simulatedResiduals(convergedDocument(problem.problem), given, options)).residuals;
+    const error = integrationError(
+      residuals.map((r) => r.residual),
+      converged.map((r) => r.residual),
+    );
     const want = problem.points[0].residuals;
-    const conditions = new Map(built.cost.request.conditions.map((c) => [c.id, c.request]));
-    let row = 0;
-    for (const curve of built.cost.request.curves) {
-      const { columns, nRows, values } = instance.simulate(conditions.get(curve.condition));
-      const width = columns.length;
-      const time = columns.indexOf("time");
-      const column = columns.indexOf(curve.column);
-      curve.times.forEach((t, k) => {
-        const rows = [...Array(nRows).keys()].filter((r) => values[r * width + time] === t);
-        const at = curve.after_change?.[k] ? rows[rows.length - 1] : rows[0];
-        const residual = (values[at * width + column] - curve.values[k]) / curve.noise[k];
-        const expected = want[built.cost.rows[row]];
-        assert.ok(
-          close(residual, expected, curve.values[k], curve.noise[k]),
-          `${curve.id}[${k}]: ${residual} != ${expected}`,
-        );
-        row += 1;
-      });
-    }
-    assert.equal(row, built.cost.rows.length);
+    assert.equal(residuals.length, built.cost.rows.length);
+    residuals.forEach(({ id, residual, measurement, noise }, row) => {
+      const expected = want[built.cost.rows[row]];
+      assert.ok(close(residual, expected, measurement, noise, error), `${id}: ${residual} != ${expected}`);
+    });
   });
 }
 
@@ -496,22 +515,30 @@ test("a fit of a Custom observable asks the page for its values", async () => {
         return { error: error.message, kind: error.kind };
       }
     });
+  // the same fit at the tolerances of `convergedDocument`, against which the error of the
+  // integration is measured
+  const tight = build(convergedDocument(problem.problem), given, options);
   for (const point of problem.points) {
-    const request = structuredClone(built.cost.request);
-    request.parameters[0].start = point.x[0];
-    request.optimizer = { ...(request.optimizer ?? {}), max_iterations: 0 };
+    const at = (cost) => {
+      const request = structuredClone(cost.request);
+      request.parameters[0].start = point.x[0];
+      request.optimizer = { ...(request.optimizer ?? {}), max_iterations: 0 };
+      return request;
+    };
     let asked = 0;
     const observe = async (question) => {
       asked += 1;
       assert.deepEqual(question.observables, ["peak"]);
       return observeFixtures(question);
     };
-    const done = await fit(request, { ...options, simulate, observe });
+    const done = await fit(at(built.cost), { ...options, simulate, observe });
     assert.ok(asked > 0);
     assert.deepEqual(done.x, point.x);
+    const converged = await fit(at(tight.cost), { ...options, simulate, observe: observeFixtures });
+    const error = integrationError(done.residuals, converged.residuals);
     const want = point.residuals[built.cost.rows[0]];
     assert.ok(
-      close(done.residuals[0], want, problem.problem.mappings[0].data.y[0], 1),
+      close(done.residuals[0], want, problem.problem.mappings[0].data.y[0], 1, error),
       `${done.residuals[0]} != ${want}`,
     );
   }

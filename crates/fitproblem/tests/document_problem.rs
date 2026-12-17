@@ -2,15 +2,14 @@
 //! fixtures: the whole residual vector of the problem (the scale rows of a likelihood and the rows
 //! of the priors in their places) and its cost at both recorded points of every case the planner
 //! builds, within the rule of the residuals (4 units in the last place where the C library is
-//! glibc and the models take the dense solver, the relative `1e-7` with another C library, ten
-//! times the relative tolerance of the integration of the larger residual or of the largest of
-//! the point where a model takes the sparse solver, whose record was computed with KLU,
-//! `Case::rule`),
+//! glibc, the relative `1e-7` with another C library, and `SAFETY` times the error of the engine's
+//! integration of the field, its difference from the values at tolerances `1e4` times tighter,
+//! since the engine starts its integrations with other steps than the record, `Case::rule`),
 //! and the complete evaluation of every mapping at the first point (its predictions, its
 //! weighted residuals and its cost); the jacobian of the data of the cases python recorded as
 //! central differences is the one of the central differences of the engine at the recorded
-//! step, within `1e-6` of its field, and where the record does not hold to its bits also within
-//! the rule of the residuals at both ends of the step over the step.
+//! step, within `1e-6` of its field and the rule of the residuals at both ends of the step over
+//! the step.
 //!
 //! The derived values of the host (`gap_derived`, `k = theta ** 2 * k` of the toy model, a
 //! function of the host of an external parameter): the residuals and the jacobian of the
@@ -31,8 +30,8 @@ use sbmlsim_abi::{HostDeriveError, HostDerived};
 use sbmlsim_fitproblem::analyses::JacobianOf;
 use sbmlsim_fitproblem::derive::DeriveQuestion;
 use sbmlsim_fitproblem::{DocumentProblem, build};
-use support::engine::{Rule, TOY_RATE, close, loaded, observe};
-use support::{Case, Fate, cases, fate};
+use support::engine::{Rounding, TOY_RATE, close, loaded, observe};
+use support::{Case, Fate, SAFETY, cases, fate};
 
 /// The derived values of `gap_derived` in the words of the document: `theta ** 2 * k`.
 fn derive(question: &DeriveQuestion) -> Result<HostDerived, String> {
@@ -58,7 +57,20 @@ fn derive(question: &DeriveQuestion) -> Result<HostDerived, String> {
 
 /// The problem of a case with the functions of the host of the tests.
 fn problem_of(case: &Case, threads: usize) -> Result<DocumentProblem, String> {
-    let document = case.document();
+    problem_of_document(case, case.document(), threads)
+}
+
+/// The problem of a case at tolerances of the integration `TIGHTER` times tighter, the values
+/// the integrations converge to (`Case::converged_document`).
+fn converged_problem_of(case: &Case, threads: usize) -> Result<DocumentProblem, String> {
+    problem_of_document(case, case.converged_document(), threads)
+}
+
+fn problem_of_document(
+    case: &Case,
+    document: sbmlsim_fitproblem::FitProblem,
+    threads: usize,
+) -> Result<DocumentProblem, String> {
     let inputs = case.models();
     let built = build(&document, &inputs).map_err(|e| e.message)?;
     let evaluation = built.evaluation.as_ref().ok().map(loaded);
@@ -96,6 +108,7 @@ fn check(name: &str) -> Vec<String> {
         Ok(problem) => problem,
         Err(error) => return vec![format!("{name}: {error}")],
     };
+    let converged = converged_problem_of(&case, 2).unwrap();
     let rule = case.rule();
     let mut found = Vec::new();
     let points = case.problem()["points"].as_array().unwrap();
@@ -122,7 +135,11 @@ fn check(name: &str) -> Vec<String> {
             continue;
         }
         let want = numbers(&point["residuals"]);
-        let rule = rule.of_point(&want);
+        let converged_rows = converged
+            .residuals(std::slice::from_ref(&x))
+            .unwrap()
+            .remove(0);
+        let rule_of_rows = rule.with_error(&rows.values, &converged_rows.values);
         if rows.values.len() != want.len() {
             found.push(format!(
                 "{name} point {p}: {} residuals of {}",
@@ -136,13 +153,15 @@ fn check(name: &str) -> Vec<String> {
             if name == "gap_objective_prior_unit" && r == rows.values.len() - 1 {
                 continue;
             }
-            if !close(*got, *want, rule) {
+            if !close(*got, *want, rule_of_rows) {
                 found.push(format!("{name} point {p} row {r}: {got} != {want}"));
             }
         }
         let cost = problem.cost(std::slice::from_ref(&x)).unwrap()[0];
+        let converged_cost = converged.cost(std::slice::from_ref(&x)).unwrap()[0];
         let want_cost = numbers(&serde_json::json!([point["cost"]]))[0];
-        if name != "gap_objective_prior_unit" && !close(cost, want_cost, rule) {
+        let rule_of_cost = rule.with_error(&[cost], &[converged_cost]);
+        if name != "gap_objective_prior_unit" && !close(cost, want_cost, rule_of_cost) {
             found.push(format!("{name} point {p}: the cost {cost} != {want_cost}"));
         }
     }
@@ -152,6 +171,7 @@ fn check(name: &str) -> Vec<String> {
         match problem.evaluate(&x) {
             Err(error) => found.push(format!("{name}: the evaluation: {}", error.message)),
             Ok(mappings) => {
+                let converged = converged.evaluate(&x).unwrap();
                 let recorded = evaluation["mappings"].as_array().unwrap();
                 if mappings.len() != recorded.len() {
                     found.push(format!(
@@ -160,16 +180,24 @@ fn check(name: &str) -> Vec<String> {
                         recorded.len()
                     ));
                 }
-                for (m, (got, want)) in mappings.iter().zip(recorded).enumerate() {
-                    for (what, got, want) in [
-                        ("prediction", &got.predictions, numbers(&want["prediction"])),
+                for (m, ((got, want), tight)) in
+                    mappings.iter().zip(recorded).zip(&converged).enumerate()
+                {
+                    for (what, got, tight, want) in [
+                        (
+                            "prediction",
+                            &got.predictions,
+                            &tight.predictions,
+                            numbers(&want["prediction"]),
+                        ),
                         (
                             "residuals_weighted",
                             &got.weighted,
+                            &tight.weighted,
                             numbers(&want["residuals_weighted"]),
                         ),
                     ] {
-                        let rule = rule.of_point(&want);
+                        let rule = rule.with_error(got, tight);
                         for (i, (a, b)) in got.iter().zip(&want).enumerate() {
                             if !close(*a, *b, rule) {
                                 found.push(format!("{name} mapping {m} {what}[{i}]: {a} != {b}"));
@@ -177,15 +205,20 @@ fn check(name: &str) -> Vec<String> {
                         }
                     }
                     let squares = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>();
-                    let cost = 0.5
-                        * (squares(&got.weighted) + got.scale.as_deref().map_or(0.0, squares))
-                        - got.offset;
-                    let want_cost = want["cost"].as_f64().unwrap();
-                    let share = match rule {
-                        Rule::Bits => 1e-12,
-                        other => other.share(),
+                    let cost_of = |m: &sbmlsim_fitproblem::MappingEvaluation| {
+                        0.5 * (squares(&m.weighted) + m.scale.as_deref().map_or(0.0, squares))
+                            - m.offset
                     };
-                    if (cost - want_cost).abs() > share * want_cost.abs().max(1.0) {
+                    let cost = cost_of(got);
+                    let want_cost = want["cost"].as_f64().unwrap();
+                    // the sums of the squares in another order than python's
+                    let share = match rule.rounding {
+                        Rounding::Bits => 1e-12,
+                        Rounding::Relative(share) => share,
+                    };
+                    let allowed = share * want_cost.abs().max(1.0)
+                        + rule.with_error(&[cost], &[cost_of(tight)]).error;
+                    if (cost - want_cost).abs() > allowed {
                         found.push(format!(
                             "{name} mapping {m}: the cost {cost} != {want_cost}"
                         ));
@@ -257,19 +290,28 @@ fn the_central_differences_at_the_recorded_step_are_the_ones_of_sbmlsim() {
                     jacobian.jacobian_of, jacobian.step
                 ));
             }
-            // the rule of the residuals (`Case::rule`) of the largest residual at both ends of a
-            // step of at least `step` (`step * max(|x|, 1)`), over twice the step, for the
-            // residuals of the engine and of the record, which were integrated with another
-            // linear solver each
-            let rounding = match case.rule() {
-                Rule::Bits => 0.0,
-                other => {
-                    let largest = numbers(&point["residuals"]).iter().fold(0.0_f64, |m, v| {
-                        if v.is_finite() { m.max(v.abs()) } else { m }
-                    });
-                    2.0 * other.share() * largest / step
-                }
+            // the rule of the residuals (`Case::rule`) at both ends of a step of at least `step`
+            // (`step * max(|x|, 1)`), over twice the step: the rounding of another C library of
+            // the largest residual, and the error of the integration of the residuals of the
+            // point, whose steps differ from the record's
+            let residuals_at = |problem: &DocumentProblem| {
+                problem
+                    .residuals(std::slice::from_ref(&x))
+                    .unwrap()
+                    .remove(0)
+                    .values
             };
+            let converged = converged_problem_of(&case, 2).unwrap();
+            let rule = case
+                .rule()
+                .with_error(&residuals_at(&problem), &residuals_at(&converged));
+            let largest = numbers(&point["residuals"]).iter().fold(0.0_f64, |m, v| {
+                if v.is_finite() { m.max(v.abs()) } else { m }
+            });
+            let rounding = match rule.rounding {
+                Rounding::Bits => 0.0,
+                Rounding::Relative(share) => 2.0 * share * largest / step,
+            } + 2.0 * rule.error / step;
             if !within_differences(&jacobian.values, &want, rounding) {
                 let scale = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
                 let largest = jacobian
@@ -456,17 +498,20 @@ fn curve_difference(got: &[f64], want: &[f64]) -> f64 {
 fn the_curves_of_a_report_are_the_ones_of_sbmlsim() {
     // the own output of the groups of python and of the engine is the same request, so the
     // rows are the same; the values agree within the integration, the engine of 0.57 against
-    // the one of today
+    // the one of today: within `1e-6` of the field and `SAFETY` times the error of the engine's
+    // integration of the curve, whose steps differ from the record's (`Rule`)
     const RTOL: f64 = 1e-6;
     let mut found = Vec::new();
     for case in recorded_curves()["cases"].as_array().unwrap() {
         let name = case["case"].as_str().unwrap();
         let problem = problem_of(&Case::read(name), 2).unwrap();
+        let converged = converged_problem_of(&Case::read(name), 2).unwrap();
         let x = numbers(&case["x"]);
         let curves = problem.curves(&x).unwrap();
+        let converged = converged.curves(&x).unwrap();
         let recorded = case["mappings"].as_array().unwrap();
         assert_eq!(curves.len(), recorded.len(), "{name}");
-        for (curve, want) in curves.iter().zip(recorded) {
+        for ((curve, want), tight) in curves.iter().zip(recorded).zip(&converged) {
             let key = want["key"].as_str().unwrap();
             if let Some(reason) = &curve.refused {
                 found.push(format!("{name} {key}: refused, {reason}"));
@@ -483,8 +528,19 @@ fn the_curves_of_a_report_are_the_ones_of_sbmlsim() {
             }
             let dx = curve_difference(&curve.x, &wx);
             let dy = curve_difference(&curve.y, &wy);
+            // the error of the integration relative to the field of the converged curve, the
+            // field of the record's within the error; a curve of the integrator's own steps
+            // has the steps of the tighter integration, no grid in common, and needs none: its
+            // steps start toward the end of the segment, where the first step of stock CVODES
+            // was bounded as well, and are the record's
+            let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            let error = if bits(&tight.x) == bits(&curve.x) {
+                curve_difference(&curve.y, &tight.y)
+            } else {
+                0.0
+            };
             println!("{name} {key}: x {dx:e}, y {dy:e}");
-            if dx > RTOL || dy > RTOL {
+            if dx > RTOL || dy > RTOL + SAFETY * error {
                 found.push(format!("{name} {key}: x {dx:e}, y {dy:e} of the field"));
             }
         }
@@ -1343,11 +1399,6 @@ fn mappings_of_one_key_in_two_experiments_have_noise_columns_of_their_own() {
     // the twin has twice the `sd`, so other residuals than the experiment
     assert_ne!(own[0], own[1]);
     for (a, b) in own.iter().flatten().zip(shared.iter().flatten()) {
-        let rule = if cfg!(all(target_os = "linux", target_env = "gnu")) {
-            Rule::Bits
-        } else {
-            Rule::Relative(1e-7)
-        };
-        assert!(close(*a, *b, rule), "{own:?} != {shared:?}");
+        assert!(close(*a, *b, case.rule()), "{own:?} != {shared:?}");
     }
 }

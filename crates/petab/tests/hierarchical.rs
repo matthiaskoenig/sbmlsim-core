@@ -635,7 +635,11 @@ fn the_cost_tolerance_of_the_levenberg_marquardt_of_a_benchmark_problem_is_relat
 
 /// L-BFGS-B of basin tests the reduction of its cost relative to the misfit of the data: relative
 /// to the cost, with its offset 7200, it stopped at -53.085 after 4 iterations, 7 evaluations,
-/// relative to the misfit it goes on to -53.195 after 171 iterations.
+/// relative to the misfit it goes on, to -53.092 after 36 iterations. Where it stops beyond
+/// that depends on the steps of the integrator: a step whose reduction is within the tolerance
+/// ends the run on a path which the noise of the integration decides (with the start of the
+/// integration bounded by the first output time, as in stock CVODES, it went on to -53.195
+/// after 171 iterations).
 #[test]
 fn the_cost_tolerance_of_l_bfgs_b_of_a_benchmark_problem_is_relative_to_its_misfit() {
     let Some((objective, fit)) =
@@ -645,34 +649,19 @@ fn the_cost_tolerance_of_l_bfgs_b_of_a_benchmark_problem_is_relative_to_its_misf
         return;
     };
     assert_eq!(fit.status, "RelativeCostTolerance");
-    assert!(fit.iterations > 100, "{} iterations", fit.iterations);
-    assert!(objective < -53.19, "the fit stopped at {objective}");
+    assert!(fit.iterations > 4, "{} iterations", fit.iterations);
+    assert!(objective < -53.085, "the fit stopped at {objective}");
 }
 
-/// A start of the outer parameters of `Fujita_SciSignal2010` (the 31st of the starts of
-/// `docs/petab.md`, a draw up to two decades from the nominal values) from which the
-/// hierarchical fit reaches the lower optimum -66.58.
-const FUJITA_LOWER_START: [f64; 16] = [
-    -1.8103354772935143,
-    -2.860781018305643,
-    8.0,
-    1.4756907147762206,
-    -1.8902635852143113,
-    -3.213438830085545,
-    -4.1718394981648625,
-    3.487517105473866,
-    -2.0794851948503577,
-    -3.222883886362741,
-    -7.208678816429831,
-    -5.039846152080199,
-    -3.9264359883897226,
-    -1.8567666259931321,
-    -4.510341627315763,
-    -1.4450120240460824,
-];
+/// The draw of [`fujita_draws`] (counted from 1) from which the hierarchical fit of
+/// `Fujita_SciSignal2010` reaches the lower optimum -66.58, the first of them which does (of
+/// the first 99, 7 reach it); the lower optimum lies beyond the flat valley of -53.23 where most fits end, so which
+/// start reaches it depends on the steps of the integrator in the residuals and their
+/// sensitivities.
+const FUJITA_LOWER_DRAW: usize = 40;
 
 /// The lower optimum of `Fujita_SciSignal2010`, -66.58, where the hierarchical fit from
-/// [`FUJITA_LOWER_START`] ends, with its scalings at their optimum: every estimated parameter
+/// draw [`FUJITA_LOWER_DRAW`] ends, with its scalings at their optimum: every estimated parameter
 /// in the order of the plan, `reaction_2_k1` (the seventh) at its lower bound `1e-8`.
 const FUJITA_LOWER_OPTIMUM: [f64; 19] = [
     -2.830951074881393,
@@ -722,8 +711,11 @@ fn the_hierarchical_fit_reaches_the_lower_optimum_of_a_benchmark_problem() {
     let hierarchical = executor
         .hierarchical_problem(&plan.nominal(), JacobianChoice::Sensitivities, 8)
         .unwrap();
+    let start = fujita_draws(&hierarchical, FUJITA_LOWER_DRAW)
+        .pop()
+        .unwrap();
     let fit = hierarchical
-        .optimize_from(&fujita_settings(), &FUJITA_LOWER_START)
+        .optimize_from(&fujita_settings(), &start)
         .unwrap();
     let objective = fit.cost - offset;
     eprintln!(
@@ -848,6 +840,29 @@ fn the_bfgs_model_of_a_hierarchical_fit_beats_the_gauss_newton_one() {
     assert!(bfgs_evaluations < gauss_newton_evaluations);
 }
 
+/// The first `count` uniform draws up to two decades from the nominal values of a hierarchical
+/// problem of `Fujita_SciSignal2010`, in its bounds, of a generator of its own (a linear
+/// congruential one of Knuth, seeded with 1).
+fn fujita_draws(hierarchical: &sbmlsim_fit::Problem, count: usize) -> Vec<Vec<f64>> {
+    let x0 = hierarchical.start();
+    let (lower, upper) = hierarchical.bounds();
+    let mut state: u64 = 1;
+    let mut uniform = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    (0..count)
+        .map(|_| {
+            x0.iter()
+                .zip(lower.iter().zip(&upper))
+                .map(|(x, (l, u))| (x + 4.0 * uniform() - 2.0).clamp(*l, *u))
+                .collect()
+        })
+        .collect()
+}
+
 /// The starts of the hierarchical fit of `Fujita_SciSignal2010` with the trust region of a
 /// model which succeed, of 12, and the evaluations of all of them; `None` without the PEtab
 /// benchmark collection.
@@ -858,26 +873,9 @@ fn fujita_hierarchical_starts(hessian: Hessian) -> Option<(usize, u64)> {
     let hierarchical = executor
         .hierarchical_problem(&plan.nominal(), JacobianChoice::Sensitivities, 8)
         .unwrap();
-    // the starts: the nominal values and uniform draws up to two decades from them, in the
-    // bounds, of a generator of its own (a linear congruential one of Knuth)
-    let x0 = hierarchical.start();
-    let (lower, upper) = hierarchical.bounds();
-    let mut state: u64 = 1;
-    let mut uniform = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (state >> 11) as f64 / (1u64 << 53) as f64
-    };
-    let mut starts = vec![x0.clone()];
-    for _ in 0..11 {
-        starts.push(
-            x0.iter()
-                .zip(lower.iter().zip(&upper))
-                .map(|(x, (l, u))| (x + 4.0 * uniform() - 2.0).clamp(*l, *u))
-                .collect(),
-        );
-    }
+    // the starts: the nominal values and 11 draws
+    let mut starts = vec![hierarchical.start()];
+    starts.extend(fujita_draws(&hierarchical, 11));
     // a start succeeds where it ends within 0.1 of the end of the flat valley of the local
     // optimum (-53.23) or lower: at the global optimum -66.58 (`reaction_2_k1` at its lower
     // bound), or on the way to it

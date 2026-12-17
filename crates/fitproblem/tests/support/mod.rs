@@ -11,6 +11,22 @@ use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
 
+/// The factor by which [`Case::converged_document`] tightens the tolerances of the integration.
+pub const TIGHTER: f64 = 1e4;
+
+/// The finest relative tolerance [`Case::converged_document`] asks for, 64 units of rounding:
+/// below it CVODES answers that the tolerance is too fine for the precision of a double.
+pub const FINEST: f64 = 64.0 * f64::EPSILON;
+
+/// The factor of the error of the engine's integration of a field which bounds its difference
+/// from the record. The record's integration at the same tolerances carries an error of the
+/// same kind, which `Case::converged_document` measures as well: it is at most 3 times the
+/// engine's in every field of every case but `hctz_pk`, whose record was integrated with KLU,
+/// the sparse solver of the engine until it got its own, and is the less accurate of the two:
+/// 14.7 times the engine's in its residuals, 35 in the summary NRMSE of its metrics and 76 in
+/// the R2 of a mapping whose R2 is -1998.
+pub const SAFETY: f64 = 100.0;
+
 /// What becomes of a case: a problem sbmlsim 0.57 fitted in the engine, a gap of sbmlsim 0.57
 /// the planner closes (its residuals are the ones python computed), or one it refuses with an
 /// error naming the feature, by the codes of its gaps.
@@ -145,6 +161,34 @@ impl Case {
         record.problem.problem
     }
 
+    /// The document of the case with the tolerances of every integration divided by
+    /// [`TIGHTER`], or down to the relative tolerance [`FINEST`] where that is closer: the
+    /// solution the integrations of the record and of the engine converge to, against which the
+    /// error of the integration of the engine is measured.
+    pub fn converged_document(&self) -> FitProblem {
+        let mut document = self.document();
+        let tighten = |settings: &mut sbmlsim_abi::IntegratorSettings| {
+            let factor = (settings.relative_tolerance / FINEST).clamp(1.0, TIGHTER);
+            settings.relative_tolerance /= factor;
+            match &mut settings.absolute_tolerance {
+                sbmlsim_abi::Tolerance::Scalar(atol) => *atol /= factor,
+                sbmlsim_abi::Tolerance::PerState(atol) => {
+                    atol.iter_mut().for_each(|a| *a /= factor)
+                }
+            }
+        };
+        for group in &mut document.groups {
+            tighten(&mut group.scan.settings);
+            group
+                .scan
+                .model_settings
+                .0
+                .iter_mut()
+                .for_each(|(_, s)| tighten(s));
+        }
+        document
+    }
+
     /// The SBML of every model of the case, by its id.
     pub fn sbml(&self) -> Vec<(String, String)> {
         self.record["models"]
@@ -164,41 +208,22 @@ impl Case {
         compiled(self.sbml())
     }
 
-    /// Whether the record of the case holds to its bits: where the C library is glibc, the
-    /// library of the record, and where every model of the case takes the dense solver (at most
-    /// `SPARSE_THRESHOLD` states, the linear solver `auto` of the documents). The record of a
-    /// model which takes the sparse solver was computed with KLU of SuiteSparse, the sparse
-    /// solver of the engine until it got its own (`sbmlsim-sparse-lu`), whose rounding the
-    /// record carries as it carries the one of its C library: such a case holds to the rule
-    /// of another C library.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn bitwise(&self) -> bool {
-        cfg!(all(target_os = "linux", target_env = "gnu")) && !self.sparse()
-    }
-
-    /// Whether a model of the case takes the sparse solver (more than `SPARSE_THRESHOLD`
-    /// states, the linear solver `auto` of the documents).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn sparse(&self) -> bool {
-        self.models()
-            .iter()
-            .any(|model| model.description.states.len() > sbmlsim_engine::SPARSE_THRESHOLD)
+    /// Whether the C library is glibc, the one of the record, whose rounding the engine
+    /// reproduces to the bits of every value which no integration reaches.
+    pub fn glibc() -> bool {
+        cfg!(all(target_os = "linux", target_env = "gnu"))
     }
 
     /// The rule by which a residual of the engine agrees with the one of the record, see
-    /// [`engine::Rule`].
+    /// [`engine::Rule`]: the rounding of the C library, and the error of the integration of
+    /// the field once it is measured ([`engine::Rule::with_error`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn rule(&self) -> engine::Rule {
-        if self.sparse() {
-            engine::Rule::Solver {
-                share: 10.0 * self.document().settings.relative_tolerance,
-                field: 0.0,
-            }
-        } else if self.bitwise() {
-            engine::Rule::Bits
+        engine::Rule::of(if Self::glibc() {
+            engine::Rounding::Bits
         } else {
-            engine::Rule::Relative(1e-7)
-        }
+            engine::Rounding::Relative(1e-7)
+        })
     }
 
     /// The models of the case compiled, their SBML found by its file among `files` (the file
@@ -397,15 +422,15 @@ fn leaves(value: &Value) -> Option<Vec<f64>> {
     }
 }
 
-/// Whether two numbers agree within `tolerance` of the scale of their field.
-fn within(a: f64, b: f64, scale: f64, tolerance: f64) -> bool {
+/// Whether two numbers agree within `tolerance` of the scale of their field and `error`.
+fn within(a: f64, b: f64, scale: f64, tolerance: f64, error: f64) -> bool {
     if a.is_nan() || b.is_nan() {
         return a.is_nan() && b.is_nan();
     }
     if a.is_infinite() || b.is_infinite() {
         return a == b;
     }
-    (a - b).abs() <= tolerance * scale
+    (a - b).abs() <= tolerance * scale + error
 }
 
 /// Where two values of JSON differ by the rule of the analyses of the record (`README.md`, the
@@ -415,6 +440,22 @@ fn within(a: f64, b: f64, scale: f64, tolerance: f64) -> bool {
 /// `rows`) a field of its own.
 pub fn field_differences(
     got: &Value,
+    want: &Value,
+    path: &str,
+    tolerance: f64,
+    out: &mut Vec<String>,
+) {
+    converged_field_differences(got, None, want, path, tolerance, out);
+}
+
+/// [`field_differences`] of a value of the engine whose integrations take other steps than the
+/// record's, which agrees with the record within the error of the integrations as well: every
+/// number within [`SAFETY`] times the largest difference of its field from `converged`,
+/// the same value at tolerances of the integration [`TIGHTER`] times tighter
+/// (`Case::converged_document`, `engine::Rule`). Without `converged` the rule of the field alone.
+pub fn converged_field_differences(
+    got: &Value,
+    converged: Option<&Value>,
     want: &Value,
     path: &str,
     tolerance: f64,
@@ -431,13 +472,27 @@ pub fn field_differences(
             .iter()
             .filter(|v| v.is_finite())
             .fold(0.0_f64, |m, v| m.max(v.abs()));
+        let error = match converged.and_then(leaves) {
+            Some(c) if c.len() == g.len() => {
+                SAFETY
+                    * g.iter()
+                        .zip(&c)
+                        .map(|(a, b)| (a - b).abs())
+                        .filter(|d| d.is_finite())
+                        .fold(0.0_f64, f64::max)
+            }
+            _ => 0.0,
+        };
         for (k, (a, b)) in g.iter().zip(&w).enumerate() {
-            if !within(*a, *b, scale, tolerance) {
-                out.push(format!("{path}[{k}]: {a} != {b} (scale {scale})"));
+            if !within(*a, *b, scale, tolerance, error) {
+                out.push(format!(
+                    "{path}[{k}]: {a} != {b} (scale {scale}, error {error})"
+                ));
             }
         }
         return;
     }
+    let at = |key: &str| converged.and_then(|c| c.get(key));
     match (got, want) {
         (Value::Object(a), Value::Object(b)) => {
             if let (Some(Value::Array(rows_a)), Some(Value::Array(rows_b)), Some(columns)) =
@@ -458,14 +513,16 @@ pub fn field_differences(
                     ));
                     return;
                 }
+                let rows_c = at("rows").and_then(Value::as_array);
                 let n = columns.as_array().unwrap().len();
                 for c in 0..n {
                     let column = |rows: &[Value]| -> Value {
                         Value::Array(rows.iter().map(|r| r[c].clone()).collect())
                     };
                     let name = columns[c].as_str().unwrap_or_default();
-                    field_differences(
+                    converged_field_differences(
                         &column(rows_a),
+                        rows_c.map(|rows| column(rows)).as_ref(),
                         &column(rows_b),
                         &format!("{path}.{name}"),
                         tolerance,
@@ -476,9 +533,14 @@ pub fn field_differences(
             }
             for (key, value) in b {
                 match a.get(key) {
-                    Some(x) => {
-                        field_differences(x, value, &format!("{path}.{key}"), tolerance, out);
-                    }
+                    Some(x) => converged_field_differences(
+                        x,
+                        at(key),
+                        value,
+                        &format!("{path}.{key}"),
+                        tolerance,
+                        out,
+                    ),
                     None => out.push(format!("{path}.{key}: missing")),
                 }
             }
@@ -488,8 +550,16 @@ pub fn field_differences(
                 out.push(format!("{path}: lengths {} != {}", a.len(), b.len()));
                 return;
             }
+            let c = converged.and_then(Value::as_array);
             for (k, (x, y)) in a.iter().zip(b).enumerate() {
-                field_differences(x, y, &format!("{path}[{k}]"), tolerance, out);
+                converged_field_differences(
+                    x,
+                    c.and_then(|c| c.get(k)),
+                    y,
+                    &format!("{path}[{k}]"),
+                    tolerance,
+                    out,
+                );
             }
         }
         _ => {

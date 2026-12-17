@@ -5,12 +5,11 @@
 //! among them), and the rows of the data of the request of the evaluation in the places of the
 //! residuals of every evaluated mapping (the record of the evaluation, `residuals_weighted`,
 //! has the residuals of the data alone, so the scale rows of the evaluation, which are the ones
-//! of the cost for its training mappings, are compared through the cost), within
-//! 4 units in the last place where the C library is glibc and the models take the dense
-//! solver, the relative `1e-7` with another C library, the rule of the tests of the scans, and
-//! ten times the relative tolerance of the integration of the larger residual or of the largest
-//! of the point where a model takes the sparse solver, whose record was computed with KLU
-//! (`Case::rule`).
+//! of the cost for its training mappings, are compared through the cost), within 4 units in
+//! the last place where the C library is glibc, the relative `1e-7` with another C library,
+//! the rule of the tests of the scans, and `SAFETY` times the error of the engine's integration of
+//! the point, its largest difference from the residuals at tolerances `1e4` times tighter: the
+//! engine starts its integrations with other steps than the record (`Case::rule`, `Rule`).
 //!
 //! One row differs on purpose: the prior of `gap_objective_prior_unit` at its points (the
 //! value 10 of a normal prior of the mean 1.3 and the standard deviation 0.2, a score of 43.5)
@@ -51,6 +50,10 @@ fn check(name: &str) -> Result<(), String> {
     let case = Case::read(name);
     let document = case.document();
     let built = build(&document, &case.models()).map_err(|e| e.message)?;
+    // the residuals the integrations of the engine and of the record converge to, against
+    // which the error of the engine's integration is measured (`Rule::with_error`)
+    let converged_document = case.converged_document();
+    let converged = build(&converged_document, &case.models()).map_err(|e| e.message)?;
     let rule = case.rule();
     let mut found = Vec::new();
     for (p, point) in case.problem()["points"]
@@ -64,8 +67,11 @@ fn check(name: &str) -> Result<(), String> {
         }
         let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
         let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
-        let rule = rule.of_point(&want);
         let got = residuals(&built.cost, &point_of(&document, &x))?;
+        let rule = rule.with_error(
+            &got,
+            &residuals(&converged.cost, &point_of(&converged_document, &x))?,
+        );
         if got.len() != built.cost.rows.len() {
             found.push(format!(
                 "point {p}: {} rows of {}",
@@ -101,8 +107,14 @@ fn check(name: &str) -> Result<(), String> {
         let evaluated = built.evaluation.as_ref().map_err(|e| e.message.clone())?;
         let got = residuals(evaluated, &point_of(&document, &x))?;
         let mappings = evaluation["mappings"].as_array().unwrap();
-        let recorded: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
-        let rule = rule.of_point(&recorded);
+        let converged = converged
+            .evaluation
+            .as_ref()
+            .map_err(|e| e.message.clone())?;
+        let rule = rule.with_error(
+            &got,
+            &residuals(converged, &point_of(&converged_document, &x))?,
+        );
         for (r, &row) in evaluated.rows.iter().enumerate() {
             let Some((m, block)) = evaluated
                 .mappings

@@ -9,7 +9,7 @@
 //! The scan here is the one over the initial value of `y` of the decay model `y' = -k y`,
 //! every point a condition whose request sets `y` before the simulation.
 
-use sbmlsim_abi::SimulationRequest;
+use sbmlsim_abi::{SimulationRequest, Tolerance};
 use sbmlsim_fit::{
     Condition, Curve, Definition, Dimension, FIT_CONTRACT, FitRequest, JacobianChoice, Parameter,
     Pinned, Problem, Reduction, Scale, Settings, problem_of,
@@ -140,7 +140,20 @@ fn a_curve_over_a_dimension_is_the_interpolation_of_its_points() {
             .map(|(simulated, value)| simulated - value)
             .collect();
         assert_eq!(residuals, want, "at k = {k}");
-        assert!(x != K.log10() || residuals.iter().all(|r| r.abs() < 1e-15));
+        // the `k` of the point of `K` is an ulp off `K`: the integrator follows that within its
+        // tolerances, not bit for bit (its steps depend on the rates at the start)
+        let settings = request().settings;
+        let Tolerance::Scalar(atol) = settings.absolute_tolerance else {
+            unreachable!("the request of the decay has a scalar absolute tolerance")
+        };
+        assert!(
+            x != K.log10()
+                || residuals
+                    .iter()
+                    .zip(interpolated(K))
+                    .all(|(r, value)| r.abs() <= settings.relative_tolerance * value.abs() + atol),
+            "{residuals:?}"
+        );
     }
 }
 

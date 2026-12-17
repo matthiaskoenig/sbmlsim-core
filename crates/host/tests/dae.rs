@@ -200,6 +200,46 @@ fn the_dae_trajectory_agrees_with_the_analytic_solution() {
 }
 
 #[test]
+fn the_automatic_startup_of_ida_is_independent_of_the_output_grid() {
+    let loaded = decay(CompileOptions::default());
+    let mut wasm = loaded.instantiate().unwrap();
+    #[cfg(feature = "native")]
+    let mut native = loaded.instantiate_native().unwrap();
+    let mut req = request(2.0, Output::Uniform { steps: 8 }, &["time", "x", "z"]);
+    // IDA starts with the smaller of a thousandth of the distance to its horizon and half the
+    // reciprocal of the norm of the derivative; at this tolerance the first is the smaller one
+    // on these grids, so without the patch the distance to the first output set the first step
+    req.settings.relative_tolerance = 1e-4;
+    req.settings.absolute_tolerance = Tolerance::Scalar(1e-8);
+    let coarse = wasm.simulate(&req).unwrap();
+    let reference = wasm.stats().unwrap();
+    assert!(reference.actual_initial_time_step > 0.0);
+    for power in 4..=13 {
+        let steps = 1 << power;
+        req.output = Output::Uniform { steps };
+        let fine = wasm.simulate(&req).unwrap();
+        assert_eq!(fine.n_rows, steps as usize + 1);
+        let stats = wasm.stats().unwrap();
+        assert_eq!(
+            stats.actual_initial_time_step.to_bits(),
+            reference.actual_initial_time_step.to_bits(),
+            "{steps} output steps"
+        );
+        assert_eq!(stats.steps, reference.steps, "{steps} output steps");
+        let fine_rows = fine.values.as_chunks::<3>().0;
+        for (i, row) in coarse.values.as_chunks::<3>().0.iter().enumerate() {
+            assert_eq!(
+                row,
+                &fine_rows[i * steps as usize / 8],
+                "{steps} output steps"
+            );
+        }
+        #[cfg(feature = "native")]
+        same_bits(&native.simulate(&req).unwrap(), &fine);
+    }
+}
+
+#[test]
 fn prepared_and_ordinary_dae_runs_repeat_their_bits() {
     let loaded = decay(CompileOptions::default());
     let template = request(2.0, Output::Uniform { steps: 8 }, &["time", "x", "z"]);

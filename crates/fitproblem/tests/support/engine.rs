@@ -8,52 +8,77 @@ use sbmlsim_fit::Scale;
 use sbmlsim_fitproblem::{FitProblem, Planned};
 use sbmlsim_host::{LoadedModel, Runtime};
 
+use super::SAFETY;
+
 fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| Runtime::embedded().unwrap())
 }
 
-/// How a residual of the engine agrees with the one of a record (`Case::rule`).
+/// How a residual of the engine agrees with the one of a record (`Case::rule`): within the
+/// rounding of the C library and within the error of the integration.
+///
+/// The record integrated with the steps of stock CVODES, whose first step is bounded by the
+/// distance to the first output; the engine bounds it by the distance to the stop time of the
+/// segment, so its steps are others and a value which depends on an integration agrees with
+/// the record within the error of the two integrations, not to its bits. `error` is
+/// [`super::SAFETY`] times the error of the engine's integration of the field, the largest
+/// difference of its values at the tolerances of the record from the ones at tolerances
+/// [`super::TIGHTER`] times tighter ([`Rule::with_error`]); a value which no integration
+/// reaches has no such difference and holds to the rounding alone.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Rule {
+pub struct Rule {
+    /// The rounding of the C library.
+    pub rounding: Rounding,
+    /// The allowance for the error of the integrations, [`SAFETY`] times the measured error of
+    /// the engine's integration of the field.
+    pub error: f64,
+}
+
+/// The rounding by which a value agrees with the record apart from its integration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rounding {
     /// Within 4 units in the last place of the larger of the two: where the C library is
-    /// glibc, the one of the record, and the models of the case take the dense solver.
+    /// glibc, the one of the record.
     Bits,
     /// Within this share of the larger of the two: `1e-7` with another C library, the rule of
     /// the tests of the scans.
     Relative(f64),
-    /// Where a model takes the sparse solver, whose record was computed with KLU, the sparse
-    /// solver of the engine until it got its own: another linear solver takes other steps,
-    /// whose solutions agree within the tolerances of the integration. Within `share` (ten
-    /// times the relative tolerance of the integration) of the larger of the two or of `field`,
-    /// the largest magnitude of the residuals of the point ([`Rule::of_point`]): a residual is
-    /// the difference of a prediction and its data, so one near zero carries the error of its
-    /// prediction, not a share of itself.
-    Solver { share: f64, field: f64 },
 }
 
 impl Rule {
-    /// The rule for the recorded residuals of one point: the field of [`Rule::Solver`] is
-    /// their largest finite magnitude.
-    pub fn of_point(self, residuals: &[f64]) -> Rule {
-        match self {
-            Rule::Solver { share, .. } => Rule::Solver {
-                share,
-                field: residuals
-                    .iter()
-                    .filter(|r| r.is_finite())
-                    .fold(0.0_f64, |m, r| m.max(r.abs())),
-            },
-            other => other,
+    /// The rule of the rounding alone, of a value which no integration reaches.
+    pub fn of(rounding: Rounding) -> Rule {
+        Rule {
+            rounding,
+            error: 0.0,
         }
     }
 
-    /// The share of the magnitude by which two values agree, 0 for [`Rule::Bits`].
-    pub fn share(self) -> f64 {
-        match self {
-            Rule::Bits => 0.0,
-            Rule::Relative(share) | Rule::Solver { share, .. } => share,
+    /// The rule of a field whose values the engine gives as `got` at the tolerances of the
+    /// record and as `converged` at tolerances [`super::TIGHTER`] times tighter.
+    pub fn with_error(self, got: &[f64], converged: &[f64]) -> Rule {
+        assert_eq!(got.len(), converged.len());
+        let error = got
+            .iter()
+            .zip(converged)
+            .map(|(a, b)| (a - b).abs())
+            .filter(|d| d.is_finite())
+            .fold(0.0_f64, f64::max);
+        Rule {
+            rounding: self.rounding,
+            error: self.error.max(SAFETY * error),
         }
+    }
+
+    /// How far a value of magnitude `magnitude` may be from the record.
+    pub fn allowance(self, magnitude: f64) -> f64 {
+        let rounding = match self.rounding {
+            Rounding::Bits if magnitude == 0.0 => 0.0,
+            Rounding::Bits => 4.0 * (f64::from_bits(magnitude.to_bits() + 1) - magnitude),
+            Rounding::Relative(share) => share * magnitude,
+        };
+        rounding + self.error
     }
 }
 
@@ -62,18 +87,7 @@ pub fn close(a: f64, b: f64, rule: Rule) -> bool {
     if a.is_nan() || b.is_nan() || a.is_infinite() || b.is_infinite() {
         return (a.is_nan() && b.is_nan()) || a == b;
     }
-    let larger = a.abs().max(b.abs());
-    match rule {
-        Rule::Bits => {
-            if larger == 0.0 {
-                return true;
-            }
-            let ulp = f64::from_bits(larger.to_bits() + 1) - larger;
-            (a - b).abs() <= 4.0 * ulp
-        }
-        Rule::Relative(share) => (a - b).abs() <= share * larger,
-        Rule::Solver { share, field } => (a - b).abs() <= share * larger.max(field),
-    }
+    (a - b).abs() <= rule.allowance(a.abs().max(b.abs()))
 }
 
 /// The models of the fit of a request, loaded in the runtime.

@@ -102,16 +102,18 @@ fn every_gap_of_sbmlsim_is_closed_or_refused() {
 /// jacobian there) and the integration over its step.
 fn jacobian_of(name: &str) -> Result<String, String> {
     use sbmlsim_fit::JacobianChoice;
-    use support::engine::{Rule, column_factors, point_of, problem, residuals};
+    use support::engine::{Rounding, column_factors, point_of, problem, residuals};
     let case = Case::read(name);
     let document = case.document();
     let built = build(&document, &case.models()).map_err(|e| e.message)?;
     let columns = column_factors(&document);
     let k = document.parameters.len();
     let rtol = document.settings.relative_tolerance;
-    // the rule of the residuals (`Case::rule`): of the record's bits, of another C library, or
-    // of another linear solver
+    // the rule of the residuals (`Case::rule`): of the record's bits or of another C library,
+    // and of the error of the integration, measured against tighter tolerances at every point
     let case_rule = case.rule();
+    let converged_document = case.converged_document();
+    let converged = build(&converged_document, &case.models()).map_err(|e| e.message)?;
     let mut found = Vec::new();
     let mut of = "sensitivities";
     for (p, point) in case.problem()["points"]
@@ -125,10 +127,12 @@ fn jacobian_of(name: &str) -> Result<String, String> {
         }
         let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
         let want: Vec<Vec<f64>> = serde_json::from_value(point["jacobian"].clone()).unwrap();
-        let recorded: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
-        let point_rule = case_rule.of_point(&recorded);
         let h = point["step"].as_f64().unwrap();
         let at = point_of(&document, &x);
+        let point_rule = case_rule.with_error(
+            &residuals(&built.cost, &at)?,
+            &residuals(&converged.cost, &point_of(&converged_document, &x))?,
+        );
         let dense = dense(&built.cost);
         if dense.is_some() {
             of = "sensitivities on a uniform grid";
@@ -260,14 +264,12 @@ fn jacobian_of(name: &str) -> Result<String, String> {
                     continue;
                 }
                 let recorded = want[row][c];
-                // the rule of the residuals at both ends of the step, over the step; with another
-                // linear solver the residuals of the engine and of the record each within the
-                // rule of the point
-                let rounding = match point_rule {
-                    Rule::Bits => 8.0 * f64::EPSILON * largest[r] / d,
-                    Rule::Relative(share) => 2.0 * share * largest[r] / d,
-                    Rule::Solver { share, field } => 2.0 * share * largest[r].max(field) / d,
-                };
+                // the rule of the residuals at both ends of the step, over the step: the
+                // rounding of the larger residual and the error of the integration of the point
+                let rounding = match point_rule.rounding {
+                    Rounding::Bits => 8.0 * f64::EPSILON * largest[r] / d,
+                    Rounding::Relative(share) => 2.0 * share * largest[r] / d,
+                } + 2.0 * point_rule.error / d;
                 if (full[r] - recorded).abs() > rounding {
                     found.push(format!(
                         "point {p} row {row} column {c}: the difference {} of the engine and \
@@ -275,8 +277,14 @@ fn jacobian_of(name: &str) -> Result<String, String> {
                         full[r]
                     ));
                 }
+                // the truncation, the noise of the steps of the engine's own differences, and
+                // the error of the integrations of the record's at both ends of its step, whose
+                // steps are no longer the engine's
                 let truncation = 4.0 / 3.0 * (full[r] - half[r]).abs();
-                let tolerance = 2.0 * truncation + 10.0 * rtol / h * scale + noise[r];
+                let tolerance = 2.0 * truncation
+                    + 10.0 * rtol / h * scale
+                    + noise[r]
+                    + 2.0 * point_rule.error / d;
                 let got = jacobian[r * k + c] * columns[c];
                 // a problem which derives values of the host has no sensitivities: its jacobian
                 // is the forward difference of its optimizer at `DIFF_STEP`, whose truncation is
@@ -453,7 +461,14 @@ fn a_loss_is_carried_by_the_request_and_applied_by_the_fit_of_the_engine() {
     let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
     let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
     let got = residuals(&built.cost, &point_of(&document, &x)).unwrap();
-    let rule = case.rule().of_point(&want);
+    // within the rule of the residuals, the error of the integration measured against the
+    // residuals at tighter tolerances (`Rule::with_error`)
+    let converged_document = case.converged_document();
+    let converged = build(&converged_document, &case.models()).unwrap();
+    let rule = case.rule().with_error(
+        &got,
+        &residuals(&converged.cost, &point_of(&converged_document, &x)).unwrap(),
+    );
     for (r, &row) in built.cost.rows.iter().enumerate() {
         assert!(
             close(got[r], want[row], rule),

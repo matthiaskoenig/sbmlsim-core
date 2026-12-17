@@ -2,15 +2,24 @@
 
 Every request of a case the engine fits is the one sbmlsim 0.57 wrote by the bits of its
 numbers, the residuals of the problem of the request are the recorded ones of python within 4
-units in the last place, and a case with gaps raises `FitProblemError` with the gaps of
-sbmlsim.
+units in the last place and the error of the integration, and a case with gaps raises
+`FitProblemError` with the gaps of sbmlsim.
+
+The record was integrated with the steps of stock CVODES, whose first step is bounded by the
+distance to the first output time; the engine bounds it by the distance to the stop time of the
+segment, so its steps are others. A value which an integration reaches agrees with the record
+within `SAFETY` times the error of the engine's integration of its field: the largest
+difference of the field from the one of the same problem at tolerances `TIGHTER` times tighter
+(`_converged`), the rule of `crates/fitproblem/tests/support`.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import platform
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -125,12 +134,59 @@ def test_the_request_is_the_one_of_sbmlsim(name: str) -> None:
         assert model.observables == list(recorded[key]["observables"])
 
 
-def _close(a: float, b: float) -> bool:
+#: the factor of the error of the engine's integration of a field which bounds its difference
+#: from the record (`SAFETY` of `crates/fitproblem/tests/support`, which gives its measurement)
+SAFETY = 100.0
+#: the factor by which `_converged` tightens the tolerances of every integration
+TIGHTER = 1e4
+#: the finest relative tolerance `_converged` asks for, 64 units of rounding
+FINEST = 64.0 * sys.float_info.epsilon
+
+
+def _converged(document: Mapping[str, Any]) -> dict[str, Any]:
+    """The document with the tolerances of every integration `TIGHTER` times tighter, or down
+    to the relative tolerance `FINEST`: the solution the integrations of the record and of the
+    engine converge to, against which the error of the engine's integration is measured."""
+    document = copy.deepcopy(dict(document))
+
+    def tighten(settings: dict[str, Any]) -> None:
+        factor = min(max(settings["relative_tolerance"] / FINEST, 1.0), TIGHTER)
+        settings["relative_tolerance"] /= factor
+        atol = settings["absolute_tolerance"]
+        if "per_state" in atol:
+            atol["per_state"] = [a / factor for a in atol["per_state"]]
+        else:
+            atol["scalar"] /= factor
+
+    for group in document["groups"]:
+        tighten(group["scan"]["settings"])
+        model_settings = group["scan"].get("model_settings") or {}
+        if isinstance(model_settings, dict):
+            model_settings = list(model_settings.items())
+        for _, settings in model_settings:
+            tighten(settings)
+    return document
+
+
+def _error(got: Any, converged: Any) -> float:
+    """`SAFETY` times the error of the engine's integration of a field, the largest difference
+    of its values `got` at the tolerances of the record from `converged`, the ones of
+    `_converged`."""
+    differences = (
+        abs(float(a) - float(b)) for a, b in zip(got, converged, strict=True)
+    )
+    return SAFETY * max((d for d in differences if math.isfinite(d)), default=0.0)
+
+
+def _close(a: float, b: float, error: float = 0.0) -> bool:
+    """Whether a value agrees with the record within the rounding of the C library (4 units
+    in the last place on glibc, the one of the record, else a relative `1e-7`) and `error`,
+    the allowance of its integration (`_error`)."""
     if not (math.isfinite(a) and math.isfinite(b)):
         return (math.isnan(a) and math.isnan(b)) or a == b
-    if GLIBC:
-        return abs(a - b) <= 4 * math.ulp(max(abs(a), abs(b)))
-    return abs(a - b) <= 1e-7 * max(abs(a), abs(b))
+    magnitude = max(abs(a), abs(b))
+    rounding = 4 * math.ulp(magnitude) if GLIBC else 1e-7 * magnitude
+    return abs(a - b) <= rounding + error
 
 
 def _point_of(document: Mapping[str, Any], x: list[float]) -> list[float]:
@@ -167,22 +223,19 @@ def test_the_residuals_are_the_ones_of_sbmlsim(name: str) -> None:
     built = fitproblem.build(problem["problem"], _models(record))
     cost = built["cost"]
     fit = fitproblem.problem(cost, threads=2)
+    tight = fitproblem.build(_converged(problem["problem"]), _models(record))["cost"]
+    converged = fitproblem.problem(tight, threads=2)
     for point in problem["points"]:
-        got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+        x = _point_of(problem["problem"], point["x"])
+        got = np.asarray(fit.residuals(x))
+        error = _error(got, converged.residuals(x))
         want = point["residuals"]
         for r, row in enumerate(cost["rows"]):
-            assert _close(float(got[r]), float(want[row])), (r, got[r], want[row])
-
-
-def _close_to_another_solver(a: float, b: float, share: float, field: float) -> bool:
-    """The rule of a record whose model takes the sparse solver (`Case::rule` of the tests of
-    the crate `sbmlsim-fitproblem`): the record was computed with KLU, the sparse solver of the
-    engine until it got its own, which takes other steps, so a residual agrees within `share`
-    (ten times the relative tolerance) of the larger of the two or of `field`, the largest
-    residual of the point."""
-    if not (math.isfinite(a) and math.isfinite(b)):
-        return (math.isnan(a) and math.isnan(b)) or a == b
-    return abs(a - b) <= share * max(abs(a), abs(b), field)
+            assert _close(float(got[r]), float(want[row]), error), (
+                r,
+                got[r],
+                want[row],
+            )
 
 
 def test_the_residuals_of_hctz() -> None:
@@ -194,17 +247,14 @@ def test_the_residuals_of_hctz() -> None:
     built = fitproblem.build(problem["problem"], models)
     assert _differences(built["cost"]["request"], problem["request"], "request") == []
     fit = fitproblem.problem(built["evaluation"], threads=2)
+    tight = fitproblem.build(_converged(problem["problem"]), models)["evaluation"]
     point = problem["points"][0]
-    got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+    x = _point_of(problem["problem"], point["x"])
+    got = np.asarray(fit.residuals(x))
+    # hctz has 28 states and takes the sparse solver, the record KLU, the sparse solver of the
+    # engine until it got its own: both agree within the error of their integrations
+    error = _error(got, fitproblem.problem(tight, threads=2).residuals(x))
     evaluation = problem["evaluation"]["mappings"]
-    # hctz has 28 states and takes the sparse solver
-    share = 10.0 * problem["problem"]["settings"]["relative_tolerance"]
-    field = max(
-        abs(float(v))
-        for mapping in evaluation
-        for v in mapping["residuals_weighted"]
-        if v is not None and math.isfinite(float(v))
-    )
     for r, row in enumerate(built["evaluation"]["rows"]):
         block = next(
             (k, b)
@@ -212,7 +262,7 @@ def test_the_residuals_of_hctz() -> None:
             if b["start"] <= row < b["start"] + b["measurements"]
         )
         want = evaluation[block[0]]["residuals_weighted"][row - block[1]["start"]]
-        assert _close_to_another_solver(float(got[r]), float(want), share, field)
+        assert _close(float(got[r]), float(want), error), (r, got[r], want)
 
 
 def test_the_plans_are_the_ones_of_sbmlsim() -> None:
@@ -347,10 +397,14 @@ def test_a_custom_observable_is_a_curve_of_the_host() -> None:
         return _observe(question)
 
     fit = fitproblem.problem(cost, threads=2, observe=observe)
+    tight = fitproblem.build(_converged(problem["problem"]), _models(record))["cost"]
+    converged = fitproblem.problem(tight, threads=2, observe=_observe)
     for point in problem["points"]:
-        got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+        x = _point_of(problem["problem"], point["x"])
+        got = np.asarray(fit.residuals(x))
+        error = _error(got, converged.residuals(x))
         for r, row in enumerate(cost["rows"]):
-            assert _close(float(got[r]), float(point["residuals"][row]))
+            assert _close(float(got[r]), float(point["residuals"][row]), error)
     question = asked[0]
     assert question["observables"] == ["peak"]
     assert sorted(question["points"][0]["columns"]) == ["V", "[C]"]
@@ -392,8 +446,12 @@ def test_a_custom_observable_of_validation_data_is_evaluated_by_the_host() -> No
     assert built["evaluation_error"] is None
     evaluation = built["evaluation"]
     fit = fitproblem.problem(evaluation, threads=2, observe=_observe)
+    tight = fitproblem.build(_converged(problem["problem"]), _models(record))
+    converged = fitproblem.problem(tight["evaluation"], threads=2, observe=_observe)
     point = problem["points"][0]
-    got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+    x = _point_of(problem["problem"], point["x"])
+    got = np.asarray(fit.residuals(x))
+    error = _error(got, converged.residuals(x))
     mappings = problem["evaluation"]["mappings"]
     for r, row in enumerate(evaluation["rows"]):
         k, block = next(
@@ -402,7 +460,7 @@ def test_a_custom_observable_of_validation_data_is_evaluated_by_the_host() -> No
             if b["start"] <= row < b["start"] + b["measurements"]
         )
         want = mappings[k]["residuals_weighted"][row - block["start"]]
-        assert _close(float(got[r]), float(want)), (r, got[r], want)
+        assert _close(float(got[r]), float(want), error), (r, got[r], want)
 
 
 def test_the_models_of_the_evaluation_are_compiled_without_the_parameter_jacobian() -> (
@@ -577,13 +635,19 @@ def _leaves(value: Any) -> list[float] | None:
     )
 
 
-def _field_differences(got: Any, want: Any, path: str, rtol: float) -> list[str]:
+def _field_differences(
+    got: Any, want: Any, path: str, rtol: float, converged: Any = None
+) -> list[str]:
     """Where two answers differ by the rule of the analyses of the record: every number within
-    `rtol` of the largest magnitude of its field, every column of a table a field of its own."""
+    `rtol` of the largest magnitude of its field, every column of a table a field of its own,
+    and, given `converged`, the same answer at the tolerances of `_converged`, within the error
+    of the integration of its field (`_error`)."""
     g, w = _leaves(got), _leaves(want)
     if g is not None and w is not None and not isinstance(want, str):
         if len(g) != len(w):
             return [f"{path}: lengths {len(g)} != {len(w)}"]
+        c = None if converged is None else _leaves(converged)
+        error = 0.0 if c is None or len(c) != len(g) else _error(g, c)
         scale = max((abs(v) for v in w if math.isfinite(v)), default=0.0)
         return [
             f"{path}[{k}]: {a} != {b}"
@@ -591,7 +655,7 @@ def _field_differences(got: Any, want: Any, path: str, rtol: float) -> list[str]
             if not (
                 (math.isnan(a) and math.isnan(b))
                 or (math.isinf(b) and a == b)
-                or abs(a - b) <= rtol * scale
+                or abs(a - b) <= rtol * scale + error
             )
         ]
     if isinstance(want, dict):
@@ -605,6 +669,7 @@ def _field_differences(got: Any, want: Any, path: str, rtol: float) -> list[str]
                     [r[c] for r in want["rows"]],
                     f"{path}.{name}",
                     rtol,
+                    None if converged is None else [r[c] for r in converged["rows"]],
                 )
             return found
         found = []
@@ -612,15 +677,23 @@ def _field_differences(got: Any, want: Any, path: str, rtol: float) -> list[str]
             if key not in got:
                 found.append(f"{path}.{key}: missing")
                 continue
-            found += _field_differences(got[key], value, f"{path}.{key}", rtol)
+            tight = None if converged is None else converged.get(key)
+            found += _field_differences(got[key], value, f"{path}.{key}", rtol, tight)
         return found
     if isinstance(want, list):
         if len(got) != len(want):
             return [f"{path}: lengths"]
+        tight = (
+            converged
+            if isinstance(converged, list) and len(converged) == len(got)
+            else None
+        )
         return [
             d
             for k, (a, b) in enumerate(zip(got, want, strict=True))
-            for d in _field_differences(a, b, f"{path}[{k}]", rtol)
+            for d in _field_differences(
+                a, b, f"{path}[{k}]", rtol, tight[k] if tight else None
+            )
         ]
     return [] if got == want else [f"{path}: {got!r} != {want!r}"]
 
@@ -674,14 +747,22 @@ def test_the_predictive_checks_are_the_ones_of_sbmlsim() -> None:
         if check["case"] not in ("toy_decay", "likelihood_gsd"):
             continue
         record = _record(check["case"])
-        got = fitproblem.predictive_check(
-            record["problem"]["problem"],
-            _models(record),
-            check["parameters"],
-            check["variability"],
-            **check["options"],
+        got, converged = (
+            fitproblem.predictive_check(
+                document,
+                _models(record),
+                check["parameters"],
+                check["variability"],
+                **check["options"],
+            )
+            for document in (
+                record["problem"]["problem"],
+                _converged(record["problem"]["problem"]),
+            )
         )
-        found = _field_differences(got, check["result"], check["name"], ANALYSES_RTOL)
+        found = _field_differences(
+            got, check["result"], check["name"], ANALYSES_RTOL, converged
+        )
         assert not found, "\n".join(found[:10])
 
 
@@ -889,10 +970,17 @@ def _derive(question: Mapping[str, Any]) -> dict[str, Any]:
     return {"values": values, "errors": []}
 
 
-def _document_problem(name: str, **hosts: Any) -> fitproblem.DocumentProblem:
+def _document_problem(
+    name: str, converged: bool = False, **hosts: Any
+) -> fitproblem.DocumentProblem:
+    """The document problem of a case, at the tolerances of `_converged` if `converged`."""
     record = _record(name)
+    document = record["problem"]["problem"]
     return fitproblem.document_problem(
-        record["problem"]["problem"], _models(record), threads=2, **hosts
+        _converged(document) if converged else document,
+        _models(record),
+        threads=2,
+        **hosts,
     )
 
 
@@ -914,25 +1002,42 @@ def test_the_residual_vector_of_a_document_problem_is_the_one_of_sbmlsim(
     """The whole residual vector, the cost and the evaluation of every mapping."""
     record = _record(name)
     problem = _document_problem(name, observe=_observe, derive=_derive)
+    converged = _document_problem(
+        name, converged=True, observe=_observe, derive=_derive
+    )
     assert problem.n_residuals == len(record["problem"]["points"][0]["residuals"])
     for point in record["problem"]["points"]:
         residuals, failed = problem.residuals(point["x"])
         assert failed == point["failed"]
+        error = _error(residuals, converged.residuals(point["x"])[0])
         want = [_float(v) for v in point["residuals"]]
         assert all(
-            _close(float(a), float(b)) for a, b in zip(residuals, want, strict=True)
+            _close(float(a), float(b), error)
+            for a, b in zip(residuals, want, strict=True)
         )
-        assert _close(problem.cost(point["x"]), _float(point["cost"]))
+        cost = problem.cost(point["x"])
+        error = _error([cost], [converged.cost(point["x"])])
+        assert _close(cost, _float(point["cost"]), error)
     evaluation = record["problem"]["evaluation"]["mappings"]
-    evaluated = problem.evaluate(record["problem"]["points"][0]["x"])
+    x = record["problem"]["points"][0]["x"]
+    evaluated = problem.evaluate(x)
     assert len(evaluated) == len(evaluation)
-    for got, want in zip(evaluated, evaluation, strict=True):
-        for a, b in zip(got["predictions"], want["prediction"], strict=True):
-            assert _close(float(a), _float(b))
-        squares = sum(v * v for v in got["weighted"]) + sum(
-            v * v for v in got["scale"] or []
+
+    def cost_of(mapping: Mapping[str, Any]) -> float:
+        squares = sum(v * v for v in mapping["weighted"]) + sum(
+            v * v for v in mapping["scale"] or []
         )
-        assert math.isclose(0.5 * squares - got["offset"], want["cost"], rel_tol=1e-12)
+        return 0.5 * squares - mapping["offset"]
+
+    for got, tight, want in zip(
+        evaluated, converged.evaluate(x), evaluation, strict=True
+    ):
+        error = _error(got["predictions"], tight["predictions"])
+        for a, b in zip(got["predictions"], want["prediction"], strict=True):
+            assert _close(float(a), _float(b), error)
+        cost = cost_of(got)
+        error = _error([cost], [cost_of(tight)])
+        assert abs(cost - want["cost"]) <= 1e-12 * abs(want["cost"]) + error
 
 
 def test_a_document_problem_of_derived_values_asks_its_host() -> None:
@@ -1048,12 +1153,20 @@ def test_the_curves_of_reductions_and_of_the_host_are_the_ones_of_sbmlsim(
         (FIXTURES / "analyses" / "curves.json").read_text(encoding="utf-8")
     )
     case = next(c for c in recorded["cases"] if c["case"] == name)
-    problem = _document_problem(name, observe=_observe)
-    curves = problem.curves(case["x"])
-    for curve, want in zip(curves, case["mappings"], strict=True):
+    curves, converged = (
+        _document_problem(name, converged=tight, observe=_observe).curves(case["x"])
+        for tight in (False, True)
+    )
+    for curve, tight, want in zip(curves, converged, case["mappings"], strict=True):
         assert curve["refused"] is None
         assert curve["x"] == [_float(v) for v in want["x"]]
-        assert np.allclose(curve["y"], [_float(v) for v in want["y"]], rtol=1e-12)
+        # a curve of the integrator's own steps has the steps of the tighter integration, no
+        # grid in common, and needs no allowance: its steps start toward the end of the
+        # segment, where the first step of stock CVODES was bounded as well
+        same_grid = np.array_equal(tight["x"], curve["x"], equal_nan=True)
+        error = _error(curve["y"], tight["y"]) if same_grid else 0.0
+        want_y = [_float(v) for v in want["y"]]
+        assert np.allclose(curve["y"], want_y, rtol=1e-12, atol=error)
 
 
 def test_a_fit_of_a_document_whose_report_raises_is_stopped_by_it() -> None:

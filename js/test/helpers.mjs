@@ -8,6 +8,7 @@
 // `mathlib.wasm` and `compiler.wasm`; without it the tests write those of the command line
 // into a temporary one.
 
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -118,6 +119,73 @@ export const CELL_SBML = path.join(ROOT, "testdata", "models", "spt_liver_cell.x
 /** The bytes of `compiler.wasm` of the runtime, the compiler of `js/compile.mjs`. */
 export function compilerWasm() {
   return readFileSync(path.join(runtimeDir(), "compiler.wasm"));
+}
+
+/**
+ * The factor of the error of the engine's integration of a field which bounds its difference from
+ * a record of sbmlsim (`SAFETY` of `crates/fitproblem/tests/support`, which gives its measurement).
+ * The records were integrated with the steps of stock CVODES, whose first step is bounded by the
+ * distance to the first output time; the engine bounds it by the distance to the stop time of the
+ * segment, so its steps are others and a value which an integration reaches agrees with the record
+ * within the error of the two integrations, not to its bits.
+ */
+export const SAFETY = 100;
+
+/** The factor by which `tighten` tightens the tolerances of an integration. */
+export const TIGHTER = 1e4;
+
+/** The finest relative tolerance `tighten` asks for, 64 units of rounding. */
+export const FINEST = 64 * Number.EPSILON;
+
+/**
+ * Tightens the tolerances of the settings of an integrator in place `TIGHTER` times, or down to
+ * the relative tolerance `FINEST`: the solution the integrations of a record and of the engine
+ * converge to, against which the error of the engine's integration is measured.
+ */
+export function tighten(settings) {
+  const factor = Math.min(Math.max(settings.relative_tolerance / FINEST, 1), TIGHTER);
+  settings.relative_tolerance /= factor;
+  const atol = settings.absolute_tolerance;
+  if ("per_state" in atol) atol.per_state = atol.per_state.map((a) => a / factor);
+  else atol.scalar /= factor;
+}
+
+/** The settings of every model of a request `scan/1`, `model_settings` a map or its pairs. */
+function modelSettings(request) {
+  const settings = request.model_settings ?? {};
+  return Array.isArray(settings) ? settings.map(([, s]) => s) : Object.values(settings);
+}
+
+/** A request `scan/1` with the tolerances of every integration tightened (`tighten`). */
+export function convergedRequest(request) {
+  const tight = structuredClone(request);
+  tighten(tight.settings);
+  modelSettings(tight).forEach(tighten);
+  return tight;
+}
+
+/** A document `fitproblem/1` with the tolerances of every integration tightened (`tighten`). */
+export function convergedDocument(document) {
+  const tight = structuredClone(document);
+  for (const group of tight.groups) {
+    tighten(group.scan.settings);
+    modelSettings(group.scan).forEach(tighten);
+  }
+  return tight;
+}
+
+/**
+ * `SAFETY` times the error of the engine's integration of a field, the largest difference of its
+ * values `got` at the tolerances of the record from `converged`, the ones at tightened tolerances.
+ */
+export function integrationError(got, converged) {
+  assert.equal(got.length, converged.length);
+  let error = 0;
+  got.forEach((x, k) => {
+    const d = Math.abs(x - converged[k]);
+    if (Number.isFinite(d)) error = Math.max(error, d);
+  });
+  return SAFETY * error;
 }
 
 /**

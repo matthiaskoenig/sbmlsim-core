@@ -2,7 +2,7 @@
  "contract": "panelbundle/8",
  "model": "lobule",
  "title": "Toy lobule",
- "sbmlsim": "0.66.0",
+ "sbmlsim": "0.79.1",
  "variant": "lobule",
  "answers": {
   "lobule": {
@@ -50,7 +50,8 @@
         ],
         "on": false
        }
-      ]
+      ],
+      "controls": "both"
      },
      {
       "id": "setup",
@@ -63,7 +64,8 @@
       "size": "regular",
       "figure": true,
       "shown": [],
-      "scan": []
+      "scan": [],
+      "controls": "both"
      },
      {
       "id": "figures",
@@ -75,7 +77,8 @@
       "size": "regular",
       "figure": false,
       "shown": [],
-      "scan": []
+      "scan": [],
+      "controls": "both"
      }
     ],
     "variants": [],
@@ -118,7 +121,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        },
        "panels": [
         {
@@ -142,7 +146,8 @@
         "max": 0.4,
         "steps": 8,
         "choices": [],
-        "default": 0.2
+        "default": 0.2,
+        "icon": "oxygen"
        },
        "panels": [
         {
@@ -168,7 +173,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        },
        "panels": [
         {
@@ -192,7 +198,8 @@
         "max": 0.4,
         "steps": 8,
         "choices": [],
-        "default": 0.2
+        "default": 0.2,
+        "icon": "oxygen"
        },
        "panels": [
         {
@@ -279,7 +286,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        },
        {
         "id": "o2_in",
@@ -291,7 +299,8 @@
         "max": 0.4,
         "steps": 8,
         "choices": [],
-        "default": 0.2
+        "default": 0.2,
+        "icon": "oxygen"
        }
       ],
       "curves": [
@@ -1813,7 +1822,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        },
        {
         "id": "o2_in",
@@ -1825,7 +1835,8 @@
         "max": 0.4,
         "steps": 8,
         "choices": [],
-        "default": 0.2
+        "default": 0.2,
+        "icon": "oxygen"
        }
       ],
       "simulation": {
@@ -2655,7 +2666,8 @@
         "max": 0.4,
         "steps": 8,
         "choices": [],
-        "default": 0.2
+        "default": 0.2,
+        "icon": "oxygen"
        }
       ],
       "limits": {

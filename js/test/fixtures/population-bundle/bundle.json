@@ -2,7 +2,7 @@
  "contract": "panelbundle/8",
  "model": "population",
  "title": "Toy clearance of a dye",
- "sbmlsim": "0.66.0",
+ "sbmlsim": "0.79.1",
  "variant": "population",
  "answers": {
   "population": {
@@ -21,7 +21,8 @@
       "size": "regular",
       "figure": false,
       "shown": [],
-      "scan": []
+      "scan": [],
+      "controls": "both"
      }
     ],
     "variants": [],
@@ -69,7 +70,8 @@
         "max": 140.0,
         "steps": 5,
         "choices": [],
-        "default": 75.0
+        "default": 75.0,
+        "icon": "body-weight"
        },
        {
         "id": "age",
@@ -81,7 +83,8 @@
         "max": 84.0,
         "steps": 5,
         "choices": [],
-        "default": 50.0
+        "default": 50.0,
+        "icon": "age"
        },
        {
         "id": "liver_volume",
@@ -94,7 +97,8 @@
         "steps": 5,
         "choices": [],
         "default": 1500.0,
-        "optional": true
+        "optional": true,
+        "icon": "liver"
        },
        {
         "id": "resection",
@@ -106,7 +110,8 @@
         "max": 0.9,
         "steps": 5,
         "choices": [],
-        "default": 0.5
+        "default": 0.5,
+        "icon": "scalpel"
        }
       ],
       "simulation": {
@@ -277,14 +282,14 @@
        {
         "kind": "box",
         "scalar": "R15",
-        "y_label": "",
+        "y_label": "retention after 15 min",
         "y_min": null,
         "y_max": null
        },
        {
         "kind": "box",
         "scalar": "p",
-        "y_label": "",
+        "y_label": "risk of an outcome",
         "y_min": 0.0,
         "y_max": 1.0
        },
@@ -292,26 +297,25 @@
         "kind": "histogram",
         "draw": "FUPTAKE",
         "bins": 20,
-        "x_label": ""
+        "x_label": "uptake factor"
        },
        {
         "kind": "histogram",
         "draw": "LIVVOLKG",
         "bins": 20,
-        "x_label": ""
+        "x_label": "liver volume [ml/kg]"
        },
        {
         "kind": "histogram",
         "draw": "LIVBFKG",
         "bins": 20,
-        "x_label": ""
+        "x_label": "hepatic blood flow [ml/min/kg]"
        }
       ],
       "limits": {
        "draws": 256,
        "scalars": 8,
        "scan_values": 16,
-       "simulations": 4096,
        "coordinates": 3,
        "bins": 100,
        "knobs": 16
@@ -885,7 +889,6 @@
        "draws": 256,
        "scalars": 8,
        "scan_values": 16,
-       "simulations": 4096,
        "coordinates": 3,
        "bins": 100,
        "knobs": 16

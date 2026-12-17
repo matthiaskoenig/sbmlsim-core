@@ -7,6 +7,14 @@ compared with the `result` of the fixture under the rule of `crates/scan/tests/f
 the native values by their bits, the values interpolated onto a grid and the observables
 within 4 units in the last place, `NaN` equal to `NaN`.
 
+The fixtures of sbmlsim were integrated with the steps of stock CVODES, whose first step is
+bounded by the distance to the first output time; the engine bounds it by the distance to the
+stop time of the segment, so its steps are others. A value which an integration reaches agrees
+with such a fixture to its bits or within `SAFETY` times the error of the engine's integration
+of its variable: its largest difference from the same scan at tolerances `TIGHTER` times tighter
+(`converged_request`). The records of `testdata/scan/native` are written by the native engine
+itself (`scripts/native_scan_oracles.py`) and hold to their bits.
+
 The bindings simulate on the native engine, whose CVODE takes the `pow` of the C library of the
 host for its step sizes (`crates/host/src/native.rs`). The fixtures were written on linux, so
 the native values are their bits where the C library is glibc; with another C library (macOS,
@@ -14,10 +22,12 @@ windows) a step size may differ in its last bit and the values after it within t
 the integration, here within a relative `NATIVE_RTOL`.
 """
 
+import copy
 import hashlib
 import json
 import math
 import platform
+import sys
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -42,6 +52,46 @@ GLIBC = platform.libc_ver()[0] == "glibc"
 #: The relative difference of a native value with another C library than glibc.
 NATIVE_RTOL = 1e-7
 ADAPTIVE_NATIVE = {"multiple_dosing", "pk_oral", "tutorial_scan"}
+
+#: the factor of the error of the engine's integration of a value which bounds its difference
+#: from a fixture of sbmlsim (`SAFETY` of `crates/scan/tests/fixtures.rs`)
+SAFETY = 100.0
+#: the factor by which `converged_request` tightens the tolerances of every integration
+TIGHTER = 1e4
+#: the finest relative tolerance `converged_request` asks for, 64 units of rounding
+FINEST = 64.0 * sys.float_info.epsilon
+
+
+def converged_request(request: dict[str, Any]) -> dict[str, Any]:
+    """The request with the tolerances of every integration `TIGHTER` times tighter, or down
+    to the relative tolerance `FINEST`: the values the integrations of the fixture and of the
+    engine converge to, against which the error of the engine's integration is measured."""
+    request = copy.deepcopy(request)
+
+    def tighten(settings: dict[str, Any]) -> None:
+        factor = min(max(settings["relative_tolerance"] / FINEST, 1.0), TIGHTER)
+        settings["relative_tolerance"] /= factor
+        atol = settings["absolute_tolerance"]
+        if "per_state" in atol:
+            atol["per_state"] = [a / factor for a in atol["per_state"]]
+        else:
+            atol["scalar"] /= factor
+
+    tighten(request["settings"])
+    model_settings = request.get("model_settings") or {}
+    if isinstance(model_settings, dict):
+        model_settings = list(model_settings.items())
+    for _, settings in model_settings:
+        tighten(settings)
+    return request
+
+
+def within_error(got: float, want: float, converged: float | None) -> bool:
+    """Whether a value agrees with a fixture to its bits or within `SAFETY` times its
+    difference from `converged`, the value of `converged_request`."""
+    if got == want or (math.isnan(got) and math.isnan(want)):
+        return True
+    return converged is not None and abs(got - want) <= SAFETY * abs(got - converged)
 
 
 def test_native_scan_provenance_matches_its_fixtures() -> None:
@@ -169,9 +219,14 @@ def native_state_atol(case: dict, selection: str) -> float:
 
 
 def compare(
-    case: str, result: dict[str, Any], expected: dict[str, Any], request: dict
+    case: str,
+    result: dict[str, Any],
+    expected: dict[str, Any],
+    request: dict,
+    converged: dict[str, Any] | None = None,
 ) -> None:
-    """Compares a result with the `result` of its fixture, see the module."""
+    """Compares a result with the `result` of its fixture, see the module; `converged` is
+    the result of `converged_request` for a fixture of sbmlsim."""
     observed = [o["id"] for o in request["observables"]]
     gridded = request["time"] is not None
 
@@ -183,6 +238,24 @@ def compare(
         tuple(s) for s in expected["sizes"]
     ]
     attrs = expected["attrs"]
+
+    # the error of the integration is measured where the tighter scan has the same rows, the
+    # times of a grid (the coordinate `time`) or of the steps (the variable `time`): an output
+    # of the steps of the integrator has others, and needs none, since its steps start toward
+    # the end of the segment, where the first step of stock CVODES was bounded as well
+    def times(r: dict[str, Any]) -> Any:
+        for item in (*r["coords"], *r["variables"]):
+            if item["name"] == "time":
+                values = item["values"]
+                return values.get("numbers") if isinstance(values, dict) else values
+        return None
+
+    shared_grid = (
+        converged is not None
+        and times(result) is not None
+        and times(converged) is not None
+        and np.array_equal(times(result), times(converged), equal_nan=True)
+    )
     assert result["dims"] == attrs["dims"]
     assert [c["name"] for c in result["coords"]] == expected["order"]["coords"]
     assert [v["name"] for v in result["variables"]] == expected["order"]["variables"]
@@ -227,11 +300,29 @@ def compare(
                 values.ravel(), reference, rtol=NATIVE_RTOL, atol=atol, equal_nan=True
             ), f"{case}: {name} differs by more than {NATIVE_RTOL} relative"
             continue
-        distance = ulps(values, reference).max(initial=0.0)
+        distance = ulps(values, reference)
         allowed = ULPS if derived(name) else 0.0
+        if shared_grid:
+            # SAFETY times the error of the integration of the variable
+            tight = next(v for v in converged["variables"] if v["name"] == name)
+            differences = np.abs(values - tight["values"]).ravel()
+            error = SAFETY * differences[np.isfinite(differences)].max(initial=0.0)
+            beyond = np.abs(values.ravel() - reference) > error
+            distance = np.where(beyond, distance, 0.0)
+        distance = distance.max(initial=0.0)
         assert distance <= allowed, f"{case}: {name} differs by {distance} ulps"
     assert [tuple(pair) for pair in result["units"]] == list(attrs["units"].items())
-    assert ulps(result["changes"], numbers(attrs["changes"])).max(initial=0.0) == 0.0
+    tight_changes = None if converged is None else converged["changes"]
+    assert all(
+        within_error(
+            float(a),
+            float(b),
+            None if tight_changes is None else float(tight_changes[k]),
+        )
+        for k, (a, b) in enumerate(
+            zip(result["changes"], numbers(attrs["changes"]), strict=True)
+        )
+    )
     texts = None
     if result["errors"] is not None:
         texts = [
@@ -256,6 +347,7 @@ def test_fixtures(case: str) -> None:
     f = fixture(case)
     request = f["request"]
     loaded = model(f["model"])
+    native = (TESTDATA / "native" / f"{case}.json").exists()
     if f["error"] is not None:
         with pytest.raises(sbmlsim_core.ScanError) as error:
             scan.run(request, loaded, observe=observer(request))
@@ -267,8 +359,12 @@ def test_fixtures(case: str) -> None:
     result = scan.run(request, loaded, observe=observer(request))
     if not GLIBC and case in ADAPTIVE_NATIVE:
         check_adaptive_endpoints(result, f)
-    else:
+    elif native:
         compare(case, result, f["result"], request)
+    else:
+        tight = converged_request(request)
+        converged = scan.run(tight, loaded, observe=observer(tight))
+        compare(case, result, f["result"], request, converged)
 
 
 def check_adaptive_endpoints(result: dict, oracle: dict) -> None:

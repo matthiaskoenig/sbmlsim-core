@@ -1,6 +1,15 @@
 //! The requests of the planner against the oracle fixtures of sbmlsim (`testdata/scan`, written
 //! by sbmlsim's `scripts/scan_fixtures.py`): every round a case asks is the round of requests
-//! `simulation/1` sbmlsim's engine core sent for it, bitwise.
+//! `simulation/1` sbmlsim's engine core sent for it, bitwise, but the values a round folds from
+//! an integration, which agree within the error of the integration ([`Converged`]).
+//!
+//! The fixtures were integrated with the steps of stock CVODES, whose first step is bounded by
+//! the distance to the first output time; the engine bounds it by the distance to the stop time
+//! of the segment, so its steps are others. Every value which an integration reaches (a variable
+//! of a result, a value folded into a round, a time in the message of a failed point) agrees
+//! with the fixture to its bits or within [`SAFETY`] times the error of the engine's
+//! integration of it: its difference from the same scan at tolerances [`TIGHTER`] times
+//! tighter, the largest one over its variable for a value of a result.
 //!
 //! The description of a model is compiled again from the SBML of the fixture: the fixtures
 //! recorded it before the description carried the time unit of the model and before its units
@@ -31,6 +40,87 @@ use sbmlsim_scan::{
 };
 use serde::Deserialize;
 use serde_json::Value as Json;
+
+/// The factor of the error of the engine's integration of a value which bounds its difference
+/// from the fixture, the one of the fixtures of the fits (`crates/fitproblem/tests/support`).
+const SAFETY: f64 = 100.0;
+
+/// The factor by which [`converged_request`] tightens the tolerances of the integration.
+const TIGHTER: f64 = 1e4;
+
+/// The finest relative tolerance [`converged_request`] asks for, 64 units of rounding.
+const FINEST: f64 = 64.0 * f64::EPSILON;
+
+/// A scan request with the tolerances of every integration [`TIGHTER`] times tighter, or down
+/// to the relative tolerance [`FINEST`]: the values the integrations of the fixture and of the
+/// engine converge to, against which the error of the engine's integration is measured.
+fn converged_request(request: &ScanRequest) -> ScanRequest {
+    let tighten = |settings: &mut sbmlsim_abi::IntegratorSettings| {
+        let factor = (settings.relative_tolerance / FINEST).clamp(1.0, TIGHTER);
+        settings.relative_tolerance /= factor;
+        match &mut settings.absolute_tolerance {
+            sbmlsim_abi::Tolerance::Scalar(atol) => *atol /= factor,
+            sbmlsim_abi::Tolerance::PerState(atol) => atol.iter_mut().for_each(|a| *a /= factor),
+        }
+    };
+    let mut request = request.clone();
+    tighten(&mut request.settings);
+    request
+        .model_settings
+        .0
+        .iter_mut()
+        .for_each(|(_, s)| tighten(s));
+    request
+}
+
+/// What the engine answered for a scan at the tolerances of the fixture and at the tighter
+/// ones of [`converged_request`]: a number agrees with the fixture where it is its bits or
+/// within [`SAFETY`] times its difference from the converged one.
+struct Converged<'a> {
+    rounds: Option<&'a [Vec<SimulationRequest>]>,
+    result: Option<&'a ScanResult>,
+    error: Option<&'a str>,
+}
+
+/// Whether `got` agrees with the fixture's `want` within the error of its integration, whose
+/// converged value is `converged`.
+fn within_error(got: f64, want: f64, converged: Option<f64>) -> bool {
+    got.to_bits() == want.to_bits()
+        || converged.is_some_and(|c| (got - want).abs() <= SAFETY * (got - c).abs())
+}
+
+/// Whether two texts are the same but for their numbers, which agree within the error of the
+/// integration against the numbers of `converged`, the text of the same scan at tighter
+/// tolerances (the time at which an integration failed).
+fn same_text(got: &str, want: &str, converged: Option<&str>) -> bool {
+    if got == want {
+        return true;
+    }
+    let split = |text: &str| -> (Vec<String>, Vec<f64>) {
+        let mut words = Vec::new();
+        let mut numbers = Vec::new();
+        for word in text.split(' ') {
+            let trimmed = word.trim_end_matches([',', ':', '.', ')']);
+            match trimmed.parse::<f64>() {
+                Ok(x) if trimmed.contains('.') => {
+                    numbers.push(x);
+                    words.push(word.replacen(trimmed, "#", 1));
+                }
+                _ => words.push(word.to_string()),
+            }
+        }
+        (words, numbers)
+    };
+    let ((gw, gn), (ww, wn)) = (split(got), split(want));
+    let cn = converged.map(|c| split(c).1);
+    gw == ww
+        && gn.len() == wn.len()
+        && gn
+            .iter()
+            .zip(&wn)
+            .enumerate()
+            .all(|(k, (g, w))| within_error(*g, *w, cn.as_ref().and_then(|c| c.get(k).copied())))
+}
 
 /// The cases of the planner of requests: no fold, no event, no observable.
 const CASES: [&str; 15] = [
@@ -249,10 +339,16 @@ fn a_unit_is_the_recorded_one_unless_an_exception_names_it() {
 
 /// Two JSON values equal, every number by its bits; the path of the first difference.
 fn same(a: &Json, b: &Json, path: &str) -> Result<(), String> {
+    same_within(a, b, None, path)
+}
+
+/// [`same`], a number which differs from the fixture's within the error of its integration
+/// against `converged`, the same JSON of the scan at tighter tolerances ([`within_error`]).
+fn same_within(a: &Json, b: &Json, converged: Option<&Json>, path: &str) -> Result<(), String> {
     match (a, b) {
         (Json::Number(x), Json::Number(y)) => {
             let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
-            if x.to_bits() == y.to_bits() {
+            if within_error(x, y, converged.and_then(Json::as_f64)) {
                 Ok(())
             } else {
                 Err(format!("{path}: {x:?} != {y:?}"))
@@ -262,10 +358,10 @@ fn same(a: &Json, b: &Json, path: &str) -> Result<(), String> {
             if x.len() != y.len() {
                 return Err(format!("{path}: {} != {} items", x.len(), y.len()));
             }
-            x.iter()
-                .zip(y)
-                .enumerate()
-                .try_for_each(|(k, (x, y))| same(x, y, &format!("{path}[{k}]")))
+            let c = converged.and_then(Json::as_array);
+            x.iter().zip(y).enumerate().try_for_each(|(k, (x, y))| {
+                same_within(x, y, c.and_then(|c| c.get(k)), &format!("{path}[{k}]"))
+            })
         }
         (Json::Object(x), Json::Object(y)) => {
             let keys = |m: &serde_json::Map<String, Json>| {
@@ -276,8 +372,14 @@ fn same(a: &Json, b: &Json, path: &str) -> Result<(), String> {
             if keys(x) != keys(y) {
                 return Err(format!("{path}: keys {:?} != {:?}", keys(x), keys(y)));
             }
-            x.iter()
-                .try_for_each(|(k, v)| same(v, &y[k], &format!("{path}.{k}")))
+            x.iter().try_for_each(|(k, v)| {
+                same_within(
+                    v,
+                    &y[k],
+                    converged.and_then(|c| c.get(k)),
+                    &format!("{path}.{k}"),
+                )
+            })
         }
         _ if a == b => Ok(()),
         _ => Err(format!("{path}: {a} != {b}")),
@@ -405,6 +507,7 @@ fn compare_rounds(
     case: &str,
     rounds: &[Vec<SimulationRequest>],
     expected: &[Vec<SimulationRequest>],
+    converged: Option<&[Vec<SimulationRequest>]>,
     failures: &mut Vec<String>,
 ) {
     let chain;
@@ -435,9 +538,13 @@ fn compare_rounds(
             round.iter().map(normal).collect(),
             expected.iter().map(normal).collect(),
         );
-        if let Err(difference) = same(
+        let converged = converged
+            .and_then(|rounds| rounds.get(k))
+            .map(|round| Json::Array(round.iter().map(normal).collect()));
+        if let Err(difference) = same_within(
             &Json::Array(round),
             &Json::Array(expected),
+            converged.as_ref(),
             &format!("round {k}"),
         ) {
             failures.push(format!("{case}: {difference}"));
@@ -478,14 +585,24 @@ fn rounds_match_fixtures() {
             .unwrap()
             .instantiate()
             .unwrap();
-        let rounds = Scan::open(f.request.clone(), f.description.clone()).and_then(|mut scan| {
-            let rounds = engine_rounds(&mut scan, &mut instance)?;
-            let result = scan.result()?;
-            assert!(result.errors.is_none(), "{case}");
-            Ok(rounds)
-        });
+        let mut rounds_of = |request: ScanRequest| {
+            Scan::open(request, f.description.clone()).and_then(|mut scan| {
+                let rounds = engine_rounds(&mut scan, &mut instance)?;
+                let result = scan.result()?;
+                assert!(result.errors.is_none(), "{case}");
+                Ok(rounds)
+            })
+        };
+        let rounds = rounds_of(f.request.clone());
+        let converged = rounds_of(converged_request(&f.request)).ok();
         match rounds {
-            Ok(rounds) => compare_rounds(case, &rounds, &f.rounds, &mut failures),
+            Ok(rounds) => compare_rounds(
+                case,
+                &rounds,
+                &f.rounds,
+                converged.as_deref(),
+                &mut failures,
+            ),
             Err(err) => failures.push(format!("{case}: {err}")),
         }
     }
@@ -509,7 +626,7 @@ fn requests_match_fixtures() {
             }
         };
         let rounds = rounds_of(&mut scan);
-        compare_rounds(&f.case, &rounds, &f.rounds, &mut failures);
+        compare_rounds(&f.case, &rounds, &f.rounds, None, &mut failures);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -1093,6 +1210,7 @@ fn compare_result(
     expected: &Json,
     ordered: &OrderedResult,
     derived: &dyn Fn(&str) -> bool,
+    converged: &Converged,
     failures: &mut Vec<String>,
 ) -> f64 {
     let mut fail = |text: String| failures.push(format!("{case}: {text}"));
@@ -1200,6 +1318,23 @@ fn compare_result(
         }
     }
     let mut largest: f64 = 0.0;
+    // the error of the integration is measured where the tighter scan has the same rows, the
+    // times of a grid (the coordinate `time`) or of the steps (the variable `time`): an output
+    // of the steps of the integrator has others, and needs none, since its steps start toward
+    // the end of the segment, where the first step of stock CVODES was bounded as well
+    let times = |result: &ScanResult| {
+        let coord = result.coords.iter().find_map(|c| match &c.values {
+            CoordValues::Numbers(values) if c.name == "time" => Some(values),
+            _ => None,
+        });
+        let variable = result.variables.iter().find(|v| v.name == "time");
+        coord
+            .or(variable.map(|v| &v.values))
+            .map(|values| values.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+    };
+    let shared_grid = converged
+        .result
+        .is_some_and(|tight| times(tight).is_some() && times(tight) == times(result));
     for variable in &result.variables {
         let want = &expected["variables"][&variable.name];
         if want.is_null() {
@@ -1240,22 +1375,47 @@ fn compare_result(
             continue;
         }
         let allowed = if derived(&variable.name) { ULPS } else { 0.0 };
+        let tight = converged.result.filter(|_| shared_grid).and_then(|result| {
+            result
+                .variables
+                .iter()
+                .find(|v| v.name == variable.name)
+                .map(|v| &v.values)
+        });
+        // SAFETY times the error of the integration of the variable, its largest difference
+        // from the converged one
+        let error = tight.map_or(0.0, |tight| {
+            SAFETY
+                * variable
+                    .values
+                    .iter()
+                    .zip(tight)
+                    .map(|(a, b)| (a - b).abs())
+                    .filter(|d| d.is_finite())
+                    .fold(0.0, f64::max)
+        });
+        // the largest distance in ulps, and the one of the values beyond the allowed ulps and
+        // the error of their integration
         let mut worst = (0.0, 0);
+        let mut beyond = (0.0, 0);
         for (k, (x, v)) in variable.values.iter().zip(values).enumerate() {
             let d = ulps(*x, number(v));
             if d > worst.0 {
                 worst = (d, k);
             }
+            if d > allowed && d > beyond.0 && (*x - number(v)).abs() > error {
+                beyond = (d, k);
+            }
         }
         largest = largest.max(worst.0);
-        if worst.0 > allowed {
-            let k = worst.1;
+        if beyond.0 > 0.0 {
+            let k = beyond.1;
             fail(format!(
                 "variable {} [{k}]: {:?} != {:?} ({} ulps)",
                 variable.name,
                 variable.values[k],
                 number(&values[k]),
-                worst.0
+                beyond.0
             ));
         }
     }
@@ -1271,12 +1431,14 @@ fn compare_result(
         .iter()
         .map(number)
         .collect();
+    let tight = converged.result.map(|result| &result.changes);
     if result.changes.len() != changes.len()
         || result
             .changes
             .iter()
             .zip(&changes)
-            .any(|(a, b)| ulps(*a, *b) != 0.0)
+            .enumerate()
+            .any(|(k, (a, b))| !within_error(*a, *b, tight.and_then(|t| t.get(k)).copied()))
     {
         fail(format!("changes {:?} != {changes:?}", result.changes));
     }
@@ -1291,7 +1453,29 @@ fn compare_result(
         .errors
         .as_ref()
         .map(|e| e.iter().map(FailedPoint::text).collect());
-    if texts != errors {
+    let tight: Option<Vec<String>> = converged
+        .result
+        .and_then(|result| result.errors.as_ref())
+        .map(|e| e.iter().map(FailedPoint::text).collect());
+    let same_errors = match (&texts, &errors) {
+        (None, None) => true,
+        (Some(texts), Some(errors)) => {
+            texts.len() == errors.len()
+                && texts
+                    .iter()
+                    .zip(errors)
+                    .enumerate()
+                    .all(|(k, (got, want))| {
+                        same_text(
+                            got,
+                            want,
+                            tight.as_ref().and_then(|t| t.get(k)).map(String::as_str),
+                        )
+                    })
+        }
+        _ => false,
+    };
+    if !same_errors {
         fail(format!("errors {texts:?} != {errors:?}"));
     }
     match (&result.block, attrs.get("block")) {
@@ -1359,10 +1543,28 @@ fn results_match_fixtures() {
                     .iter()
                     .any(|id| name == id || name.starts_with(&format!("{id}.")))
         };
-        let outcome = Scan::open(f.request.clone(), f.description.clone()).and_then(|mut scan| {
-            let rounds = run_with_host(&mut scan, &mut instance, &functions)?;
-            compare_rounds(case, &rounds, &f.rounds, &mut failures);
-            scan.result()
+        let mut run = |request: ScanRequest| {
+            Scan::open(request, f.description.clone()).and_then(|mut scan| {
+                let rounds = run_with_host(&mut scan, &mut instance, &functions)?;
+                Ok((rounds, scan.result()?))
+            })
+        };
+        let outcome = run(f.request.clone());
+        // the same scan at tighter tolerances, against which the error of the integration of a
+        // value is measured
+        let tight = run(converged_request(&f.request));
+        let (tight_rounds, tight_result, tight_error) = match &tight {
+            Ok((rounds, result)) => (Some(rounds.as_slice()), Some(result), None),
+            Err(err) => (None, None, Some(err.message.as_str())),
+        };
+        let converged = Converged {
+            rounds: tight_rounds,
+            result: tight_result,
+            error: tight_error,
+        };
+        let outcome = outcome.map(|(rounds, result)| {
+            compare_rounds(case, &rounds, &f.rounds, converged.rounds, &mut failures);
+            result
         });
         // the records were written by engine.wasm with KLU, the sparse solver of the engine
         // until it got its own: the results of a model which takes the sparse solver are no
@@ -1385,6 +1587,7 @@ fn results_match_fixtures() {
                     &file["result"],
                     ordered,
                     &derived,
+                    &converged,
                     &mut failures,
                 );
                 summary.push(format!("{case}: {largest} ulps"));
@@ -1393,7 +1596,9 @@ fn results_match_fixtures() {
                 let want = &file["error"];
                 if want["type"] != "ScanError"
                     || err.kind != ScanErrorKind::Point
-                    || Some(err.message.as_str()) != want["message"].as_str()
+                    || !want["message"]
+                        .as_str()
+                        .is_some_and(|w| same_text(&err.message, w, converged.error))
                 {
                     failures.push(format!("{case}: error {err:?} != {want}"));
                 }
