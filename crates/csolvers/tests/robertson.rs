@@ -228,6 +228,9 @@ fn solve(solver: Solver) -> Run {
             "CVodeGetIntegratorStats",
         );
 
+        // This direct CVODES call has no stop time. Its startup horizon is the first output.
+        assert!(h0 > 0.0 && h0 <= T1, "initial step {h0}");
+
         CVodeFree(&mut mem);
         check(SUNLinSolFree(linear_solver), "SUNLinSolFree");
         SUNMatDestroy(matrix);

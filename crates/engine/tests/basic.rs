@@ -155,6 +155,52 @@ fn robertson(solver: LinearSolver, end: f64, times: Vec<f64>) -> SimulationResul
 }
 
 #[test]
+fn automatic_startup_is_independent_of_the_output_grid() {
+    let mut engine = Engine::new(Box::new(Robertson), Robertson.description()).unwrap();
+    let mut req = request(0.0, 60.0, Output::Uniform { steps: 8 }, &["y1", "y2", "y3"]);
+    req.settings.stiff = true;
+    req.settings.absolute_tolerance = Tolerance::Scalar(1e-10);
+    let coarse = engine.simulate(&req).unwrap();
+    assert_eq!(coarse.n_rows, 9);
+    let reference = engine.stats();
+    for power in 4..=13 {
+        let steps = 1 << power;
+        req.output = Output::Uniform { steps };
+        let fine = engine.simulate(&req).unwrap();
+        assert_eq!(fine.n_rows, steps as usize + 1);
+        let stats = engine.stats();
+        assert_eq!(
+            stats.actual_initial_time_step,
+            reference.actual_initial_time_step
+        );
+        assert_eq!(stats.steps, reference.steps);
+        let width = coarse.columns.len();
+        for (i, row) in coarse.values.chunks_exact(width).enumerate() {
+            let start = i * (fine.n_rows - 1) / 8 * width;
+            assert_eq!(row, &fine.values[start..start + width]);
+        }
+    }
+}
+
+#[test]
+fn an_explicit_initial_step_can_cross_the_first_output() {
+    let model = Decay { k: 0.5 };
+    let desc = model.description();
+    let mut engine = Engine::new(Box::new(model), desc).unwrap();
+    let mut req = request(0.0, 1.0, Output::Uniform { steps: 8192 }, &["y"]);
+    req.settings.initial_time_step = 0.001;
+    for stiff in [false, true] {
+        req.settings.stiff = stiff;
+        let result = engine.simulate(&req).unwrap();
+        assert_eq!(
+            engine.stats().actual_initial_time_step,
+            req.settings.initial_time_step
+        );
+        assert!(relative(column(&result, "y")[1], (-0.5_f64 / 8192.0).exp()) < 1e-8);
+    }
+}
+
+#[test]
 fn dense_and_sparse_same_result() {
     // Up to t = 4 CVODE takes the same steps with both linear solvers (measured in
     // sbmlsim-csolvers), the solutions differ only by the rounding of the factorizations.

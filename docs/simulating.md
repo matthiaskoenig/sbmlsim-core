@@ -137,7 +137,7 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `absolute_tolerance` | `{"scalar": 1e-12}` | `{"scalar": x}`, or `{"per_state": [x, ...]}` in the order of `states` of `model.json` |
 | `maximum_num_steps` | `20000` | most steps per integrator call; in an output of times (and a steady-state horizon), per output time, including returns at roots and restarts |
 | `maximum_time_step` | `0.0` | largest step, `0.0` for none |
-| `initial_time_step` | `0.0` | first step, `0.0` for the integrator's choice |
+| `initial_time_step` | `0.0` | first step, `0.0` for the integrator's choice, which CVODE and IDA estimate over the segment up to its stop time (the end, a change, a pending event or a zero of a root function of the time), not up to the first output time, so the output grid does not change it |
 | `stiff` | `true` | CVODE BDF (`true`) or Adams (`false`); algebraic models always use IDA BDF ([Hindmarsh et al. 2005](references.md#hindmarsh2005)) |
 | `linear_solver` | `"auto"` | `"auto"` (dense up to 6 states, sparse above), `"dense"`, `"sparse"` (the sparse direct solver of `crates/sparse-lu` after the design of KLU, [Davis and Palamadai Natarajan 2010](references.md#davis2010): the block triangular form ([Duff 1981](references.md#duff1981), [Tarjan 1972](references.md#tarjan1972)), the ordering AMD of every block ([Amestoy et al. 1996](references.md#amestoy1996)), a left-looking LU factorization with threshold partial pivoting ([Gilbert and Peierls 1988](references.md#gilbert1988)), refactorized on its pivot sequence while that stays accurate) or `"gmres"` |
 | `jacobian` | `"auto"` | `"auto"`, `"analytic"` (refused without one) or `"difference_quotient"` (colored sparse) |

@@ -15,7 +15,9 @@
 //!
 //! Every source is the one of `third_party` but `cvodes.c`, `cvodes_nls.c` and `ida.c` of
 //! SUNDIALS, which are compiled from a copy in `OUT_DIR`: `cvodes.c` and `ida.c` with the secant
-//! of their root finding patched ([`ROOTFIND_PATCH`]), `cvodes.c` with the weights of the
+//! of their root finding patched ([`ROOTFIND_PATCH`]) and their automatic initial step taken from
+//! the segment up to the stop time instead of the first output ([`INITIAL_STEP_PATCH`],
+//! [`IDA_INITIAL_STEP_PATCH`]), `cvodes.c` with the weights of the
 //! forward sensitivities patched as well ([`SENSITIVITY_WEIGHTS_PATCH`]), its prediction fused
 //! into one pass over the Nordsieck array ([`PREDICT_PATCH`]) and the weights of a vector of
 //! absolute tolerances in two passes ([`WEIGHTS_PATCH`]), and `cvodes_nls.c` with the residual
@@ -120,6 +122,42 @@ const PATCHED_SOURCES: &[(&str, &str)] = &[
     ("cvodes/cvodes_nls.c", "cv_mem->cv_"),
     ("ida/ida.c", "IDA_mem->ida_"),
 ];
+
+/// The automatic initial step of CVODES (`CVode` of SUNDIALS 7.9.0) and its replacement.
+///
+/// CVODES bounds the trial step of `cvHin` by the distance to the first requested output
+/// `tout` (or to the stop time where that comes first), so the same simulation with another
+/// output grid starts with another step and takes another sequence of adaptive steps. The
+/// replacement takes the distance to the stop time of the segment whenever one is set, which
+/// the engine always does, and `tout` only without one. CVODES has checked by then that the
+/// stop time lies in the direction of integration, and reaches this block only without an
+/// initial step of the settings. `tout` stays the output time of interpolation and roots.
+const INITIAL_STEP_PATCH: (&str, &str) = (
+    r#"      tout_hin = tout;
+      if (cv_mem->cv_tstopset &&
+          (tout - cv_mem->cv_tn) * (tout - cv_mem->cv_tstop) > ZERO)
+      {
+        tout_hin = cv_mem->cv_tstop;
+      }"#,
+    "      tout_hin = cv_mem->cv_tstopset ? cv_mem->cv_tstop : tout;",
+);
+
+/// The automatic initial step of IDA (`IDASolve` of SUNDIALS 7.9.0) and its replacement.
+///
+/// IDA starts with a thousandth of the distance to the first requested output `tout`, so the
+/// output grid changes its first step as it does the one of CVODES ([`INITIAL_STEP_PATCH`]).
+/// The replacement takes the distance to the stop time of the segment whenever one is set, and
+/// `tout` only without one or with one at the current time. IDA checks the direction of the stop
+/// time only right after this block, and refuses one at or behind the current time there as
+/// before; the step stays limited by the derivative, the largest step and the stop time.
+const IDA_INITIAL_STEP_PATCH: (&str, &str) = (
+    "      IDA_mem->ida_hh = PT001 * tdist;",
+    r#"      IDA_mem->ida_hh = PT001 * tdist;
+      if (IDA_mem->ida_tstopset && IDA_mem->ida_tstop != IDA_mem->ida_tn)
+      {
+        IDA_mem->ida_hh = PT001 * SUNRabs(IDA_mem->ida_tstop - IDA_mem->ida_tn);
+      }"#,
+);
 
 /// The secant of the root finding of CVODES and IDA (`cvRootfind`, `IDARootfind` of SUNDIALS
 /// 7.9.0, unchanged on its `develop`), with `@` for the prefix of the members of the memory,
@@ -590,10 +628,11 @@ fn write_pow(include: &Path) -> PathBuf {
     path
 }
 
-/// Writes `source` with [`ROOTFIND_PATCH`] for the members of `prefix`, and the one of CVODES
-/// with [`SENSITIVITY_WEIGHTS_PATCH`] and [`PREDICT_PATCH`] as well, into `dir` and gives the
-/// path of the copy; panics when the source has the secant, the weights or the prediction not
-/// exactly once (another release of SUNDIALS, which needs the patch checked).
+/// Writes `source` with [`ROOTFIND_PATCH`] for the members of `prefix`, the one of IDA with
+/// [`IDA_INITIAL_STEP_PATCH`] and the one of CVODES with [`INITIAL_STEP_PATCH`],
+/// [`SENSITIVITY_WEIGHTS_PATCH`] and [`PREDICT_PATCH`] as well, into `dir` and gives the path of
+/// the copy; panics when the source has a patched block not exactly once (another release of
+/// SUNDIALS, which needs the patch checked).
 fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
     // a checkout of windows may have the line ends of windows, the patch has the ones of unix
     let mut text = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
@@ -611,7 +650,19 @@ fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
             "the secant of its root finding: check ROOTFIND_PATCH",
         ));
     }
+    if source.ends_with("ida/ida.c") {
+        patches.push((
+            IDA_INITIAL_STEP_PATCH.0.to_string(),
+            IDA_INITIAL_STEP_PATCH.1.to_string(),
+            "the automatic initial step: check IDA_INITIAL_STEP_PATCH",
+        ));
+    }
     if source.ends_with("cvodes/cvodes.c") {
+        patches.push((
+            INITIAL_STEP_PATCH.0.to_string(),
+            INITIAL_STEP_PATCH.1.to_string(),
+            "the automatic initial step: check INITIAL_STEP_PATCH",
+        ));
         patches.push((
             SENSITIVITY_WEIGHTS_PATCH.0.to_string(),
             SENSITIVITY_WEIGHTS_PATCH.1.to_string(),
