@@ -2,7 +2,7 @@
  "contract": "panelbundle/8",
  "model": "protocols",
  "title": "Medium changes of a toy lobule",
- "sbmlsim": "0.66.0",
+ "sbmlsim": "0.79.1",
  "variant": "lobule",
  "answers": {
   "lobule": {
@@ -55,7 +55,8 @@
         ],
         "on": false
        }
-      ]
+      ],
+      "controls": "both"
      },
      {
       "id": "figure",
@@ -67,7 +68,8 @@
       "size": "regular",
       "figure": false,
       "shown": [],
-      "scan": []
+      "scan": [],
+      "controls": "both"
      }
     ],
     "variants": [],
@@ -89,7 +91,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        },
        "panels": [
         {
@@ -221,7 +224,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        },
        {
         "id": "medium",
@@ -4077,7 +4081,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        },
        {
         "id": "medium",
@@ -7822,7 +7827,8 @@
         "max": 2.0,
         "steps": 8,
         "choices": [],
-        "default": 1.0
+        "default": 1.0,
+        "icon": "pump"
        }
       ],
       "limits": {

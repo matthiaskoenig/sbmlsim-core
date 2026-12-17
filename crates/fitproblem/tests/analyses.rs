@@ -2,9 +2,11 @@
 //! recorded parameter set of every case which has them (`analyses` of a record: `hctz_pk`,
 //! `toy_decay`, `posterior_correlated`): the Fisher information, the Laplace posterior and the
 //! tables of the metrics within `1e-9` of their field, and the profile of one parameter within
-//! `1e-3` of its field, the rule of the record where the C library is glibc and the models take
-//! the dense solver, and `1e-5` of the analyses with another C library or where a model takes
-//! the sparse solver, whose record was computed with KLU (`Case::bitwise`).
+//! `1e-3` of its field, the rule of the record where the C library is glibc, and `1e-5` of the
+//! analyses with another C library (`Case::glibc`). The tables of the metrics and the predictive
+//! checks are held as well within `SAFETY` times the error of the engine's integration of their
+//! field, its difference from the same analysis at tolerances `1e4` times tighter: the engine
+//! starts its integrations with other steps than the record (`support::engine::Rule`).
 //!
 //! The Fisher information and the posterior out of the forward sensitivities are held to
 //! `1e-3` of their field instead: the record integrated the sensitivities in the steps of the
@@ -50,7 +52,7 @@ use sbmlsim_fitproblem::build;
 use sbmlsim_fitproblem::native::Engines;
 use sbmlsim_scan::Ordered;
 use support::engine::loaded;
-use support::{Case, field_differences};
+use support::{Case, converged_field_differences, field_differences};
 
 use sbmlsim_fitproblem::analyses::{PredictiveOptions, Variability, predictive_check};
 
@@ -62,11 +64,11 @@ const CASES: [&str; 4] = [
     "hctz_pk",
 ];
 
-/// The rule of the analyses: within `1e-9` of the field where the record holds to its bits
-/// (`bitwise`, `Case::bitwise`: glibc and models of the dense solver), `1e-5` otherwise (another
-/// C library, or a model of the sparse solver, whose record was computed with KLU).
-fn analyses_tolerance(bitwise: bool) -> f64 {
-    if bitwise { 1e-9 } else { 1e-5 }
+/// The rule of the analyses: within `1e-9` of the field where the C library is the one of the
+/// record (`Case::glibc`), `1e-5` with another C library; besides the error of the integration
+/// (`converged_field_differences`).
+fn analyses_tolerance() -> f64 {
+    if Case::glibc() { 1e-9 } else { 1e-5 }
 }
 
 /// The rule of the analyses out of the forward sensitivities of the record, the Fisher
@@ -87,8 +89,17 @@ struct Setup {
 }
 
 fn setup(name: &str, threads: usize) -> Setup {
+    setup_of(name, Case::read(name).document(), threads)
+}
+
+/// The setup of a case at tolerances of the integration `TIGHTER` times tighter, the analyses
+/// the integrations converge to (`Case::converged_document`).
+fn converged_setup(name: &str, threads: usize) -> Setup {
+    setup_of(name, Case::read(name).converged_document(), threads)
+}
+
+fn setup_of(name: &str, document: sbmlsim_fitproblem::FitProblem, threads: usize) -> Setup {
     let case = Case::read(name);
-    let document = case.document();
     let built = build(&document, &case.models()).unwrap();
     let analyses = Analyses::new(&document, &built).unwrap();
     let evaluation = built.evaluation.as_ref().ok().map(loaded);
@@ -128,8 +139,28 @@ fn setup(name: &str, threads: usize) -> Setup {
 }
 
 fn check(name: &str, what: &str, got: &Value, want: &Value, tolerance: f64) -> Vec<String> {
+    check_converged(name, what, got, None, want, tolerance)
+}
+
+/// [`check`] of an analysis whose `converged` value at tighter tolerances measures the error of
+/// its integration (`converged_field_differences`).
+fn check_converged(
+    name: &str,
+    what: &str,
+    got: &Value,
+    converged: Option<&Value>,
+    want: &Value,
+    tolerance: f64,
+) -> Vec<String> {
     let mut found = Vec::new();
-    field_differences(got, want, &format!("{name}.{what}"), tolerance, &mut found);
+    converged_field_differences(
+        got,
+        converged,
+        want,
+        &format!("{name}.{what}"),
+        tolerance,
+        &mut found,
+    );
     if std::env::var("ANALYSES_ALL").is_err() {
         found.truncate(10);
     }
@@ -227,16 +258,20 @@ fn the_fisher_information_of_the_sensitivities_is_the_converged_one() {
 fn the_metrics_are_the_ones_of_sbmlsim() {
     let mut failed = Vec::new();
     for name in CASES {
-        let mut s = setup(name, 2);
-        let metrics = fit_metrics(&s.analyses, &mut s.engines, &s.set)
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let got = serde_json::to_value(&metrics).unwrap();
-        failed.extend(check(
+        let metrics = |mut s: Setup| {
+            let metrics = fit_metrics(&s.analyses, &mut s.engines, &s.set)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            (serde_json::to_value(&metrics).unwrap(), s.record)
+        };
+        let (got, record) = metrics(setup(name, 2));
+        let (converged, _) = metrics(converged_setup(name, 2));
+        failed.extend(check_converged(
             name,
             "metrics",
             &got,
-            &s.record["metrics"],
-            analyses_tolerance(Case::read(name).bitwise()),
+            Some(&converged),
+            &record["metrics"],
+            analyses_tolerance(),
         ));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
@@ -373,31 +408,41 @@ fn the_predictive_checks_are_the_ones_of_sbmlsim() {
     for check in &record.checks {
         let name = check.name.as_str();
         let case = Case::read(&check.case);
-        let document = case.document();
         let models = case.models();
-        let built = build(&document, &models).unwrap();
         let variability = &check.variability;
-        let analyses = Analyses::new(&document, &built)
-            .unwrap()
-            .with_variability(&models, variability, check.options.indices.as_deref())
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let mut engines = Engines::new(
-            &analyses,
-            loaded(&built.cost),
-            built.evaluation.as_ref().ok().map(loaded),
-            Some(2),
-            None,
-        );
-        let result = predictive_check(
-            &analyses,
-            &mut engines,
-            &check.parameters,
-            variability,
-            &check.options,
-        )
-        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let got = serde_json::to_value(&result).unwrap();
-        failed.extend(check_fields(name, &got, &check.result, case.bitwise()));
+        let run = |document: sbmlsim_fitproblem::FitProblem| {
+            let built = build(&document, &models).unwrap();
+            let analyses = Analyses::new(&document, &built)
+                .unwrap()
+                .with_variability(&models, variability, check.options.indices.as_deref())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut engines = Engines::new(
+                &analyses,
+                loaded(&built.cost),
+                built.evaluation.as_ref().ok().map(loaded),
+                Some(2),
+                None,
+            );
+            let result = predictive_check(
+                &analyses,
+                &mut engines,
+                &check.parameters,
+                variability,
+                &check.options,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            serde_json::to_value(&result).unwrap()
+        };
+        let got = run(case.document());
+        let converged = run(case.converged_document());
+        failed.extend(check_converged(
+            name,
+            "predictive_check",
+            &got,
+            Some(&converged),
+            &check.result,
+            analyses_tolerance(),
+        ));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
@@ -417,16 +462,6 @@ struct CheckRecord {
     variability: Variability,
     options: PredictiveOptions,
     result: Value,
-}
-
-fn check_fields(name: &str, got: &Value, want: &Value, bitwise: bool) -> Vec<String> {
-    check(
-        name,
-        "predictive_check",
-        got,
-        want,
-        analyses_tolerance(bitwise),
-    )
 }
 
 /// Every analysis of a request at the recorded parameter set of a case, with `threads`.
@@ -832,71 +867,84 @@ fn the_analyses_of_the_cases_without_a_record_of_them_are_the_ones_of_sbmlsim() 
     for entry in &record.cases {
         let name = entry.case.as_str();
         let case = Case::read(name);
-        let document = case.document();
-        let built = build(&document, &case.models()).unwrap();
-        let analyses = Analyses::new(&document, &built).unwrap();
-        let mut engines = Engines::new(
-            &analyses,
-            loaded(&built.cost),
-            built.evaluation.as_ref().ok().map(loaded),
-            Some(2),
-            None,
-        );
         let set = ParameterSet {
             sid: "recorded".to_string(),
             values: entry.parameter_set.clone(),
         };
-        let fisher = fisher_information(&analyses, &mut engines, &set, &FisherOptions::default());
-        let posterior = posterior_laplace(
-            &analyses,
-            &mut engines,
-            &set,
-            fisher.as_ref().ok(),
-            &PosteriorOptions::default(),
-        );
-        let metrics = fit_metrics(&analyses, &mut engines, &set);
-        let mut compare =
-            |what: &str, got: Result<Value, String>, want: &Value| match (got, want.get("error")) {
-                (Ok(got), None) => {
-                    let tolerance = if what == "metrics" {
-                        analyses_tolerance(case.bitwise())
-                    } else {
-                        sensitivity_tolerance()
-                    };
-                    failed.extend(check(name, what, &got, want, tolerance))
-                }
-                (Err(message), Some(error)) => {
-                    if error["message"].as_str() != Some(message.as_str()) {
-                        failed.push(format!("{name}.{what}: '{message}' != {error}"));
-                    }
-                }
-                (got, _) => failed.push(format!("{name}.{what}: {got:?} against {want}")),
-            };
         let message = |miss: sbmlsim_fitproblem::analyses::Miss| match miss {
             sbmlsim_fitproblem::analyses::Miss::Failed(error) => error.message,
             sbmlsim_fitproblem::analyses::Miss::Pending => "pending".to_string(),
         };
-        compare(
-            "fisher",
-            fisher
-                .map(|f| serde_json::to_value(f).unwrap())
-                .map_err(message),
-            &entry.fisher,
-        );
+        // the Fisher information, the posterior and the metrics of the document
+        let run = |document: sbmlsim_fitproblem::FitProblem| -> [Result<Value, String>; 3] {
+            let built = build(&document, &case.models()).unwrap();
+            let analyses = Analyses::new(&document, &built).unwrap();
+            let mut engines = Engines::new(
+                &analyses,
+                loaded(&built.cost),
+                built.evaluation.as_ref().ok().map(loaded),
+                Some(2),
+                None,
+            );
+            let fisher =
+                fisher_information(&analyses, &mut engines, &set, &FisherOptions::default());
+            let posterior = posterior_laplace(
+                &analyses,
+                &mut engines,
+                &set,
+                fisher.as_ref().ok(),
+                &PosteriorOptions::default(),
+            );
+            let metrics = fit_metrics(&analyses, &mut engines, &set);
+            [
+                fisher
+                    .map(|f| serde_json::to_value(f).unwrap())
+                    .map_err(message),
+                posterior
+                    .map(|p| serde_json::to_value(p).unwrap())
+                    .map_err(message),
+                metrics
+                    .map(|m| serde_json::to_value(m).unwrap())
+                    .map_err(message),
+            ]
+        };
+        let [fisher, posterior, metrics] = run(case.document());
+        let [converged_fisher, converged_posterior, converged_metrics] =
+            run(case.converged_document());
+        let mut compare = |what: &str,
+                           got: Result<Value, String>,
+                           converged: Result<Value, String>,
+                           want: &Value| match (got, want.get("error")) {
+            (Ok(got), None) => {
+                let tolerance = if what == "metrics" {
+                    analyses_tolerance()
+                } else {
+                    sensitivity_tolerance()
+                };
+                failed.extend(check_converged(
+                    name,
+                    what,
+                    &got,
+                    converged.as_ref().ok(),
+                    want,
+                    tolerance,
+                ))
+            }
+            (Err(message), Some(error)) => {
+                if error["message"].as_str() != Some(message.as_str()) {
+                    failed.push(format!("{name}.{what}: '{message}' != {error}"));
+                }
+            }
+            (got, _) => failed.push(format!("{name}.{what}: {got:?} against {want}")),
+        };
+        compare("fisher", fisher, converged_fisher, &entry.fisher);
         compare(
             "posterior",
-            posterior
-                .map(|p| serde_json::to_value(p).unwrap())
-                .map_err(message),
+            posterior,
+            converged_posterior,
             &entry.posterior,
         );
-        compare(
-            "metrics",
-            metrics
-                .map(|m| serde_json::to_value(m).unwrap())
-                .map_err(message),
-            &entry.metrics,
-        );
+        compare("metrics", metrics, converged_metrics, &entry.metrics);
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

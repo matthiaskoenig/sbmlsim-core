@@ -1,10 +1,10 @@
 {
  "case": "pk_oral",
  "model": "hctz_body_flat.xml",
- "core_version": "0.87.0",
+ "core_version": "0.93.0",
  "description": {
   "contract": "model/2",
-  "compiler": "sbmlsim-compiler 0.87.0",
+  "compiler": "sbmlsim-compiler 0.93.0",
   "id": "hctz_body",
   "states": [
    {

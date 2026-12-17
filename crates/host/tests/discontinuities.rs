@@ -283,24 +283,28 @@ fn a_sliding_mode_ends_as_in_roadrunner() {
         req
     };
     // rtol 1e-6, atol 1e-12: CVODE never accepts a step across 0 and creeps up to it; roadrunner
-    // 2.12.0.dev683 fails with CV_TOO_MUCH_WORK at 1.00000000157277, the engine likewise
+    // 2.12.0.dev683 fails with CV_TOO_MUCH_WORK at 1.00000000157277, the engine likewise just
+    // past the switch at 1 (at 1.0000000016076, its steps start with another first step than
+    // the ones of stock CVODES, whose first step the first output time bounds)
     let mut instance = runtime()
         .instantiate(&compiled.wasm, &compiled.description)
         .unwrap();
-    match instance.simulate(&sliding_request(3.0, 1e-6, 1e-12)) {
+    let rtol = 1e-6;
+    match instance.simulate(&sliding_request(3.0, rtol, 1e-12)) {
         Err(sbmlsim_abi::EngineError::Integration { flag, time, .. }) => {
             assert_eq!(flag, -1);
-            assert!((time - 1.00000000157277).abs() < 1e-11, "{time}");
+            assert!(time > 1.0 && time - 1.0 < rtol, "{time}");
         }
         other => panic!("{other:?}"),
     }
-    // rtol 1e-3, atol 1e-4 up to 2: the condition chatters (the engine starts again at about
-    // 3000 roots, its count of roots close together ignoring others; roadrunner restarts at
-    // none of them, its trajectory chatters otherwise); both are within the absolute tolerance
-    // of the exact solution at every output time (roadrunner 6.7e-6, the engine 5.5e-6) and of
-    // each other (1.1e-5), in a bounded number of steps
+    // rtol 1e-3, atol 1e-4 up to 2: the condition chatters, and the engine, as roadrunner,
+    // integrates through it without starting again at its roots (100706 steps, 100736
+    // evaluations of the roots; with its first step bounded by the first output time, as in
+    // stock CVODES, it started again at about 3000 roots, its count of roots close together
+    // ignoring others, in 110068 steps and 1378169 evaluations of the roots); both are within
+    // the absolute tolerance of the exact solution at every output time (roadrunner 6.7e-6, the
+    // engine 1.2e-5), in a bounded number of steps
     let (result, stats) = run(&compiled, &sliding_request(2.0, 1e-3, 1e-4));
-    assert!(stats.integrations > 100, "{stats:?}");
     assert!(stats.steps <= 30 * 20000, "{stats:?}");
     for (t, x) in column(&result, "time").iter().zip(column(&result, "x")) {
         let exact = (1.0 - t).max(0.0);

@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { createCompiler } from "../compile.mjs";
 import { analyses, fisher, fit, metrics, predictiveCheck } from "../fit.mjs";
 import { FITPROBLEM_CONTRACT, FitProblemError, build, compileFitModel } from "../fitproblem.mjs";
-import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
+import { ROOT, compilerWasm, convergedDocument, integrationError, loaderRuntime } from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "fit");
 
@@ -58,16 +58,24 @@ function leaves(value) {
   return n === undefined ? undefined : [n];
 }
 
-/** Where an answer differs from a record by the rule of the analyses of the record. */
-function differences(got, want, at, rtol, found = []) {
+/**
+ * Where an answer differs from a record by the rule of the analyses of the record: every number
+ * within `rtol` of the largest magnitude of its field and, given `converged`, the answer at the
+ * tolerances of `convergedDocument`, within the error of the integration of its field
+ * (`integrationError`).
+ */
+function differences(got, want, at, rtol, found = [], converged = undefined) {
   const g = leaves(got);
   const w = leaves(want);
   if (g !== undefined && w !== undefined) {
     if (g.length !== w.length) return found.push(`${at}: lengths`), found;
+    const c = converged === undefined ? undefined : leaves(converged);
+    const error = c === undefined || c.length !== g.length ? 0 : integrationError(g, c);
     const scale = Math.max(0, ...w.filter(Number.isFinite).map(Math.abs));
     g.forEach((a, k) => {
       const b = w[k];
-      const same = (Number.isNaN(a) && Number.isNaN(b)) || a === b || Math.abs(a - b) <= rtol * scale;
+      const same =
+        (Number.isNaN(a) && Number.isNaN(b)) || a === b || Math.abs(a - b) <= rtol * scale + error;
       if (!same) found.push(`${at}[${k}]: ${a} != ${b}`);
     });
     return found;
@@ -76,15 +84,25 @@ function differences(got, want, at, rtol, found = []) {
     if (Array.isArray(want.rows) && Array.isArray(want.columns)) {
       assert.deepEqual(got.columns, want.columns, at);
       want.columns.forEach((name, c) =>
-        differences(got.rows.map((r) => r[c]), want.rows.map((r) => r[c]), `${at}.${name}`, rtol, found),
+        differences(
+          got.rows.map((r) => r[c]),
+          want.rows.map((r) => r[c]),
+          `${at}.${name}`,
+          rtol,
+          found,
+          converged?.rows.map((r) => r[c]),
+        ),
       );
       return found;
     }
-    for (const [key, value] of Object.entries(want)) differences(got[key], value, `${at}.${key}`, rtol, found);
+    for (const [key, value] of Object.entries(want)) {
+      differences(got[key], value, `${at}.${key}`, rtol, found, converged?.[key]);
+    }
     return found;
   }
   if (Array.isArray(want)) {
-    want.forEach((value, k) => differences(got[k], value, `${at}[${k}]`, rtol, found));
+    const tight = Array.isArray(converged) && converged.length === want.length ? converged : undefined;
+    want.forEach((value, k) => differences(got[k], value, `${at}[${k}]`, rtol, found, tight?.[k]));
     return found;
   }
   if (got !== want) found.push(`${at}: ${got} != ${want}`);
@@ -151,12 +169,16 @@ test("the predictive check of a page is the one of sbmlsim", async () => {
     const fixture = record(check.case);
     const given = models(fixture);
     const { simulate } = await host(fixture, given, options);
-    const got = await predictiveCheck(fixture.problem.problem, given, check.parameters, check.variability, {
-      ...options,
-      simulate,
-      ...check.options,
-    });
-    assert.deepEqual(differences(got, check.result, check.name, 1e-9), []);
+    const [got, converged] = await Promise.all(
+      [fixture.problem.problem, convergedDocument(fixture.problem.problem)].map((document) =>
+        predictiveCheck(document, given, check.parameters, check.variability, {
+          ...options,
+          simulate,
+          ...check.options,
+        }),
+      ),
+    );
+    assert.deepEqual(differences(got, check.result, check.name, 1e-9, [], converged), []);
   }
 });
 
@@ -338,8 +360,10 @@ test("the seeds of the conditions of a fit in a page are the ones of the engine,
   // native engine, whose last bits (the C library of the model code) the path of the fit carries
   // to its end: within 1e-6 of itself (with KLU, the sparse solver before, within 1e-9; with the
   // sparse solver of the engine 1.4e-7; the subspace subproblem of the Gauss-Newton model since
-  // 0.91, whose path ends at another point of the tolerance than the exact one's 2.488296847108764)
-  assert.ok(Math.abs(done.cost - 2.488315298473162) <= 1e-6 * 2.488315298473162, `${done.cost}`);
+  // 0.91, whose path ends at another point of the tolerance than the exact one's 2.488296847108764;
+  // and the first step of the integrator bounded by the stop time of a segment, not by the first
+  // output time, which moved it from 2.488315298473162, the same in python and in the page)
+  assert.ok(Math.abs(done.cost - 2.488306431365003) <= 1e-6 * 2.488306431365003, `${done.cost}`);
 });
 
 test("an invalid drawSeed is refused by its name", async () => {

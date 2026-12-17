@@ -7,6 +7,14 @@
 // JavaScript, compared with the `result` of the fixture under the rule of
 // `crates/scan/tests/fixtures.rs`: the native values by their bits, the values interpolated
 // onto a grid and the observables within 4 units in the last place, `NaN` equal to `NaN`.
+//
+// The fixtures were integrated with the steps of stock CVODES, whose first step is bounded by the
+// distance to the first output time; the engine bounds it by the distance to the stop time of the
+// segment, so its steps are others. A value which an integration reaches (a value of a result, a
+// change, a time in the message of a failed point) agrees with the fixture to its bits or within
+// `SAFETY` times the error of the engine's integration of it: its difference from the same scan
+// at tolerances `TIGHTER` times tighter (`convergedRequest`), the largest one over its variable
+// for a value of a result.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -26,7 +34,16 @@ import {
   referencesRequest,
   runScan,
 } from "../scan.mjs";
-import { ROOT, compilerWasm, growPast2GiB, loaderRuntime, nodeWorker, runtimeBytes } from "./helpers.mjs";
+import {
+  ROOT,
+  SAFETY,
+  compilerWasm,
+  convergedRequest,
+  growPast2GiB,
+  loaderRuntime,
+  nodeWorker,
+  runtimeBytes,
+} from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "scan");
 /** `SPARSE_THRESHOLD` of `crates/engine/src/solver.rs`: the states above which `auto` is sparse. */
@@ -38,6 +55,40 @@ const CASES = readdirSync(TESTDATA)
 
 /** The units in the last place a derived value (a grid, an observable) may differ by. */
 const ULPS = 4;
+
+/**
+ * Whether a value agrees with the fixture to its bits or within `SAFETY` times its difference
+ * from `converged`, the value of `convergedRequest`.
+ */
+function withinError(got, want, converged) {
+  if (ulps(got, want) === 0) return true;
+  return converged !== undefined && Math.abs(got - want) <= SAFETY * Math.abs(got - converged);
+}
+
+const NUMBER = /-?\d+\.\d+(?:e-?\d+)?/g;
+
+/**
+ * Whether two texts are the same but for their numbers, which agree within the error of the
+ * integration against the numbers of `converged`, the text of `convergedRequest` (the time at
+ * which an integration failed).
+ */
+function sameText(got, want, converged) {
+  if (got === want) return true;
+  if (got.replace(NUMBER, "#") !== want.replace(NUMBER, "#")) return false;
+  const [g, w] = [got, want].map((text) => (text.match(NUMBER) ?? []).map(Number));
+  const c = converged === undefined ? [] : (converged.match(NUMBER) ?? []).map(Number);
+  return g.length === w.length && g.every((x, k) => withinError(x, w[k], c[k]));
+}
+
+/**
+ * The times of the rows of a result, of a grid (the coordinate `time`) or of the steps (the
+ * variable `time`).
+ */
+function times(result) {
+  const coord = result.coords.find((c) => c.name === "time");
+  if (coord !== undefined && coord.values.numbers !== undefined) return coord.values.numbers;
+  return result.variables.find((v) => v.name === "time")?.values;
+}
 
 let compilerPromise = null;
 /** The compiler of the tests, one instance of `compiler.wasm`. */
@@ -152,8 +203,11 @@ function largest(values, want) {
   return worst;
 }
 
-/** Compares a result with the `result` of its fixture, see the module. */
-function compare(name, result, expected, request) {
+/**
+ * Compares a result with the `result` of its fixture, see the module; `converged` is the result
+ * of `convergedRequest`.
+ */
+function compare(name, result, expected, request, converged) {
   const observed = request.observables.map((o) => o.id);
   const gridded = request.time !== null;
   const derived = (variable) => gridded || observed.some((id) => variable === id || variable.startsWith(`${id}.`));
@@ -163,6 +217,15 @@ function compare(name, result, expected, request) {
     expected.sizes,
   );
   const attrs = expected.attrs;
+  // the error of the integration is measured where the tighter scan has the same rows: an output
+  // of the steps of the integrator has others, and needs none, since its steps start toward the
+  // end of the segment, where the first step of stock CVODES was bounded as well
+  const [rows, tightRows] = [result, converged].map((r) => (r === undefined ? undefined : times(r)));
+  const sharedGrid =
+    rows !== undefined &&
+    tightRows !== undefined &&
+    rows.length === tightRows.length &&
+    rows.every((t, k) => ulps(t, tightRows[k]) === 0);
   assert.deepEqual(result.dims, attrs.dims);
   assert.deepEqual(
     result.coords.map((c) => c.name),
@@ -192,16 +255,39 @@ function compare(name, result, expected, request) {
     assert.deepEqual(variable.dims, want.dims, variable.name);
     assert.deepEqual(variable.shape, want.shape, variable.name);
     assert.equal(variable.unit, want.unit, variable.name);
-    const distance = largest(variable.values, want.values);
     const allowed = derived(variable.name) ? ULPS : 0;
+    // SAFETY times the error of the integration of the variable, its largest difference from the
+    // converged one
+    const tight = sharedGrid ? converged.variables.find((v) => v.name === variable.name).values : undefined;
+    let error = 0;
+    if (tight !== undefined) {
+      variable.values.forEach((x, k) => {
+        const d = Math.abs(x - tight[k]);
+        if (Number.isFinite(d)) error = Math.max(error, SAFETY * d);
+      });
+    }
+    assert.equal(variable.values.length, want.values.length);
+    let distance = 0;
+    variable.values.forEach((x, k) => {
+      const w = number(want.values[k]);
+      if (Math.abs(x - w) > error) distance = Math.max(distance, ulps(x, w));
+    });
     assert.ok(distance <= allowed, `${name}: ${variable.name} differs by ${distance} ulps`);
   }
   assert.deepEqual(result.units, Object.entries(attrs.units));
   assert.ok(result.changes instanceof Float64Array);
-  assert.equal(largest(result.changes, attrs.changes), 0);
-  const texts =
-    result.errors === null ? undefined : result.errors.map((e) => (e.point ? `${e.point}: ${e.message}` : e.message));
-  assert.deepEqual(texts, attrs.errors);
+  assert.equal(result.changes.length, attrs.changes.length);
+  result.changes.forEach((x, k) =>
+    assert.ok(withinError(x, number(attrs.changes[k]), converged?.changes[k]), `${name}: change ${k}`),
+  );
+  const text = (e) => (e.point ? `${e.point}: ${e.message}` : e.message);
+  const texts = result.errors === null ? undefined : result.errors.map(text);
+  const tightTexts = converged?.errors?.map(text);
+  assert.equal(texts === undefined, attrs.errors === undefined, name);
+  if (texts !== undefined) {
+    assert.equal(texts.length, attrs.errors.length);
+    texts.forEach((got, k) => assert.ok(sameText(got, attrs.errors[k], tightTexts?.[k]), got));
+  }
   if (attrs.block === undefined) {
     assert.equal(result.block, null);
   } else {
@@ -248,11 +334,19 @@ for (const name of CASES) {
   test(`fixture ${name}`, async () => {
     const f = fixture(name);
     const options = { compiler: await compiler(), runtime: await runtime(), model: await model(f.model), observe: observer(f.request) };
+    const tight = convergedRequest(f.request);
+    let converged;
+    let convergedError;
+    try {
+      converged = await runScan(tight, { ...options, observe: observer(tight) });
+    } catch (error) {
+      convergedError = error.message;
+    }
     if (f.error !== null) {
       await assert.rejects(runScan(f.request, options), (error) => {
         assert.ok(error instanceof ScanError);
         assert.equal(error.kind, "point");
-        assert.equal(error.message, f.error.message);
+        assert.ok(sameText(error.message, f.error.message, convergedError), error.message);
         assert.equal(typeof error.point, "number");
         return true;
       });
@@ -275,7 +369,7 @@ for (const name of CASES) {
       );
       return;
     }
-    compare(name, result, f.result, f.request);
+    compare(name, result, f.result, f.request, converged);
   });
 }
 
