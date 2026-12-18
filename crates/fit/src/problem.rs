@@ -516,8 +516,9 @@ fn log_density(kind: PriorKind, parameters: &[f64], x: f64) -> f64 {
     }
 }
 
-/// The derivative of [`log_density`] in the value, which the row of a prior of the jacobian
-/// of a fit is the chain rule of:
+/// The derivative of the prior log density with respect to the physical parameter value.
+/// The caller supplies the validated distribution parameters in PEtab order and a
+/// value inside the support. Truncation to fixed bounds leaves this derivative unchanged.
 ///
 /// ```text
 /// normal(mu, s)       -z/s                                     z = (x - mu)/s
@@ -536,7 +537,12 @@ fn log_density(kind: PriorKind, parameters: &[f64], x: f64) -> f64 {
 /// The density of a Laplace kind has no derivative at its location, where it is largest and
 /// the row of the prior smallest: the engine takes the derivative as zero there, as it takes
 /// the one of the residual of the data of a Laplace likelihood at its own minimum.
-fn log_density_derivative(kind: PriorKind, parameters: &[f64], x: f64) -> f64 {
+///
+/// # Panics
+///
+/// Panics if the distribution parameters are empty.
+#[must_use]
+pub fn log_density_derivative(kind: PriorKind, parameters: &[f64], x: f64) -> f64 {
     let first = parameters[0];
     let second = parameters.get(1).copied().unwrap_or(f64::NAN);
     let power = |a: f64| if a == 0.0 { 0.0 } else { a / x };

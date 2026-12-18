@@ -178,11 +178,14 @@ class Network:
 
 
 class PetabObjective:
-    """Negative log likelihood of a PEtab SciML pre-initialization model.
+    """Fit objective for a PEtab SciML pre-initialization model.
 
     One sequential dense network maps scalar parameters to model targets.
-    Noise must be numeric and constant. The optimizer works in physical units,
-    excluding priors. For example, with scipy.optimize.minimize::
+    Noise must be numeric and constant. The optimizer works in physical units.
+    When any estimated parameter has a prior, this minimizes the negative log
+    posterior, including priors on network inputs and each trainable weight.
+    Otherwise it minimizes the negative log likelihood. For example, with
+    scipy.optimize.minimize::
 
         obj = PetabObjective("problem.yaml", device="cpu")
         result = minimize(obj.value_and_grad, obj.nominal, jac=True, bounds=obj.bounds)
@@ -194,16 +197,28 @@ class PetabObjective:
         rows = self._objective.parameters()
         self.parameter_ids: tuple[str, ...] = tuple(row[0] for row in rows)
         self.nominal: Array = np.array([row[1] for row in rows], dtype=np.float64)
-        self.bounds: list[tuple[float, float]] = [(row[2], row[3]) for row in rows]
+        self.has_priors: bool = self._objective.has_priors
+        self.bounds: list[tuple[float, float]] = self._objective.bounds()
+        self.likelihood_bounds: list[tuple[float, float]] = [
+            (row[2], row[3]) for row in rows
+        ]
 
-    def value_and_grad(self, x: ArrayLike) -> tuple[float, Array]:
-        """Return the negative log likelihood and gradient in parameter_ids order."""
+    def value_and_grad(
+        self, x: ArrayLike, *, include_priors: bool = True
+    ) -> tuple[float, Array]:
+        """Return the fit objective and gradient in parameter_ids order.
+
+        By default, bounds intersect the support of each truncated prior.
+        The posterior includes uniform priors on bounded parameters without
+        an explicit prior and unit density for improper flat priors. Set
+        include_priors=False and use likelihood_bounds to fit only the data.
+        """
         point = np.asarray(x, dtype=np.float64)
         if point.shape != (len(self.parameter_ids),):
             raise ValueError(
                 f"expected a flat vector of {len(self.parameter_ids)} parameters"
             )
-        return self._objective.value_and_grad(point.ravel())
+        return self._objective.value_and_grad(point.ravel(), include_priors)
 
 
 def predict(

@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -125,3 +126,47 @@ def test_train_batched_neural_ode():
         net.ode_loss_and_grad(x, times, targets[:, :, 0], w)
     with pytest.raises(ValueError, match="width"):
         sciml.Network(1, [(2, "linear")]).integrate(x, times, [0.0] * 4)
+
+
+@requires_burn
+def test_model_input_and_network_weight_priors(tmp_path):
+    suite = os.getenv("SBMLSIM_SCIML_SUITE_PATH")
+    if not suite:
+        pytest.skip("set SBMLSIM_SCIML_SUITE_PATH to the PEtab SciML test suite")
+    source = Path(suite) / "sciml_problem_import/006/petab"
+    path = shutil.copytree(source, tmp_path / "petab")
+    yaml = path / "problem.yaml"
+    base = sciml.PetabObjective(yaml)
+    assert not base.has_priors
+    table = path / "parameters.tsv"
+    lines = table.read_text().splitlines()
+    priors = {
+        "alpha": "normal\t1;0.5",
+        "delta": "uniform\t1;3",
+        "net1_input_pre1": "normal\t7;0.01",  # fixed, never contributes
+        "net1_input_pre2_est": "normal\t0.3;0.4",
+        "net1_ps": "normal\t0;0.6",
+    }
+    rows = [lines[0] + "\tpriorDistribution\tpriorParameters"]
+    rows.extend(line + "\t" + priors.get(line.split()[0], "\t") for line in lines[1:])
+    table.write_text("\n".join(rows) + "\n")
+    obj = sciml.PetabObjective(yaml)
+    assert obj.has_priors
+    assert obj.bounds[1] == (1.0, 3.0)
+    assert obj.likelihood_bounds == base.bounds
+    x = obj.nominal
+    pure, dpure = obj.value_and_grad(x, include_priors=False)
+    ref, dref = base.value_and_grad(x)
+    assert pure == pytest.approx(ref)
+    np.testing.assert_allclose(dpure, dref)
+    posterior, dpost = obj.value_and_grad(x)
+    expected = np.zeros_like(x)
+    expected[0] = (x[0] - 1.0) / 0.5**2
+    expected[3] = (x[3] - 0.3) / 0.4**2
+    expected[4:] = x[4:] / 0.6**2
+    np.testing.assert_allclose(dpost - dpure, expected, atol=1e-10)
+    assert posterior != pure
+    x[1] = 0.99
+    with pytest.raises(ValueError, match="delta"):
+        obj.value_and_grad(x)
+    assert np.isfinite(obj.value_and_grad(x, include_priors=False)[0])

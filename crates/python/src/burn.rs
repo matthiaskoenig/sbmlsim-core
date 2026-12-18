@@ -161,6 +161,15 @@ impl BurnObjective {
         .map_err(invalid)
     }
 
+    #[getter]
+    fn has_priors(&self) -> bool {
+        self.0.has_priors()
+    }
+
+    fn bounds(&self) -> Vec<(f64, f64)> {
+        self.0.bounds()
+    }
+
     fn parameters(&self) -> Vec<(&str, f64, f64, f64)> {
         self.0
             .parameters()
@@ -176,13 +185,23 @@ impl BurnObjective {
             .collect()
     }
 
+    #[pyo3(signature=(x, include_priors=true))]
     fn value_and_grad<'py>(
         &self,
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
+        include_priors: bool,
     ) -> PyResult<(f64, Array<'py>)> {
         let x = x.as_slice()?.to_vec();
-        let (value, gradient) = py.detach(|| self.0.value_and_grad(&x)).map_err(invalid)?;
+        let (value, gradient) = py
+            .detach(|| {
+                if include_priors {
+                    self.0.value_and_grad(&x)
+                } else {
+                    self.0.likelihood_and_grad(&x)
+                }
+            })
+            .map_err(invalid)?;
         Ok((value, PyArray1::from_vec(py, gradient)))
     }
 }

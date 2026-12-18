@@ -1,9 +1,9 @@
-//! Native PEtab negative log likelihood with a pre-initialization network.
+//! Native PEtab likelihood and posterior with a pre-initialization network.
 //! The ODE solver sees scalar parameters and network outputs. A single Burn
 //! reverse pass maps output derivatives back to the full parameter table.
 
 use crate::{
-    Executor, Noise, NoiseDistribution, Options, PetabError, PetabProblem, Plan,
+    Executor, Noise, NoiseDistribution, Options, PetabError, PetabProblem, Plan, Prior,
     problem::ParameterRow,
 };
 use sbmlsim_burn::{Activation, Device, Layer, Network};
@@ -101,11 +101,14 @@ impl Source {
     }
 }
 
-/// A reusable negative log likelihood, in unscaled estimated parameter order.
+/// A reusable PEtab fit objective in unscaled estimated parameter order.
 pub struct Objective {
     executor: Executor,
     network: Network,
     estimated: Vec<ParameterRow>,
+    // Empty for a likelihood-only fit. Otherwise aligned with the full table of
+    // estimated parameters, including network weights absent from the ODE plan.
+    priors: Vec<Option<Prior>>,
     inputs: Vec<Source>,
     weights: Vec<Source>,
     direct: Vec<Source>,
@@ -160,6 +163,14 @@ impl Objective {
                 return Err(error(format!("duplicate parameter {}", row.id)));
             }
         }
+        let priors = if estimated.iter().any(|row| row.prior.is_some()) {
+            estimated
+                .iter()
+                .map(ParameterRow::compile_prior)
+                .collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        };
         let resolve = |id: &String| {
             sources.get(id).copied().ok_or_else(|| {
                 PetabError::Unsupported(format!(
@@ -272,6 +283,7 @@ impl Objective {
             executor,
             network,
             estimated,
+            priors,
             inputs,
             weights,
             direct,
@@ -285,8 +297,67 @@ impl Objective {
         &self.estimated
     }
 
-    /// Negative log likelihood and its gradient in physical units, excluding priors.
+    /// Whether an estimated model parameter, network input or weight has a prior.
+    pub fn has_priors(&self) -> bool {
+        !self.priors.is_empty()
+    }
+
+    /// Physical bounds intersected with prior support, as in the native fit.
+    pub fn bounds(&self) -> Vec<(f64, f64)> {
+        self.estimated
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                if let Some(Some(prior)) = self.priors.get(i) {
+                    let (low, high) = prior.support();
+                    (row.lower.max(low), row.upper.min(high))
+                } else {
+                    (row.lower, row.upper)
+                }
+            })
+            .collect()
+    }
+
+    /// Negative log posterior and gradient when any estimated parameter has a
+    /// prior, otherwise the negative log likelihood and gradient. All values
+    /// use physical units. Fixed parameters contribute no prior terms.
     pub fn value_and_grad(&self, x: &[f64]) -> Result<(f64, Vec<f64>), PetabError> {
+        let (mut value, mut gradient) = self.likelihood_and_grad(x)?;
+        for (i, prior) in self.priors.iter().enumerate() {
+            let row = &self.estimated[i];
+            let (density, slope) = match prior {
+                Some(p) => (
+                    p.log_density(x[i]),
+                    sbmlsim_fit::log_density_derivative(p.kind.fit_kind(), &p.parameters, x[i]),
+                ),
+                None if x[i] < row.lower || x[i] > row.upper => (f64::NEG_INFINITY, 0.),
+                None => {
+                    // Match Plan::cost_offset. An improper flat prior has density one.
+                    let width = row.upper - row.lower;
+                    (
+                        if width.is_finite() {
+                            -libm::log(width)
+                        } else {
+                            0.
+                        },
+                        0.,
+                    )
+                }
+            };
+            if !density.is_finite() || !slope.is_finite() {
+                return Err(PetabError::Prior(format!(
+                    "of '{}' has nonfinite log density or derivative at {}",
+                    row.id, x[i]
+                )));
+            }
+            value -= density;
+            gradient[i] -= slope;
+        }
+        Ok((value, gradient))
+    }
+
+    /// Negative log likelihood and gradient in physical units, excluding all priors.
+    pub fn likelihood_and_grad(&self, x: &[f64]) -> Result<(f64, Vec<f64>), PetabError> {
         if x.len() != self.estimated.len() || !x.iter().all(|v| v.is_finite()) {
             return Err(error(format!(
                 "expected {} finite parameter values",
@@ -368,6 +439,163 @@ impl Objective {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn native_scores_match_truncated_densities() {
+        use crate::PriorKind::*;
+        for (kind, parameters) in [
+            (Normal, vec![0.4, 0.7]),
+            (LogNormal, vec![0.4, 0.7]),
+            (Uniform, vec![0.2, 3.0]),
+            (LogUniform, vec![0.2, 3.0]),
+            (Laplace, vec![0.4, 0.7]),
+            (LogLaplace, vec![0.4, 0.7]),
+            (Cauchy, vec![0.4, 0.7]),
+            (Gamma, vec![2., 0.7]),
+            (Exponential, vec![0.7]),
+            (Rayleigh, vec![0.7]),
+            (ChiSquare, vec![3.]),
+        ] {
+            let prior = Prior::new(kind, parameters, 0.3, 1.7).unwrap();
+            let x = 1.2;
+            let h = 1e-5;
+            let central = (prior.log_density(x + h) - prior.log_density(x - h)) / (2. * h);
+            let slope = sbmlsim_fit::log_density_derivative(kind.fit_kind(), &prior.parameters, x);
+            assert!((central - slope).abs() < 1e-8, "{kind:?} {central} {slope}");
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    fn prior_problem(root: PathBuf) -> PetabProblem {
+        let yaml = root.join("sciml_problem_import/006/petab/problem.yaml");
+        let mut problem = PetabProblem::from_path(yaml).unwrap();
+        for p in &mut problem.parameters {
+            if p.id == "alpha" || p.id.starts_with("net1") {
+                p.prior = Some(crate::problem::PriorSpec {
+                    distribution: "normal".into(),
+                    parameters: vec![0.3, 0.7],
+                });
+            }
+        }
+        problem
+    }
+
+    #[cfg(feature = "cuda")]
+    #[test]
+    #[ignore = "requires a CUDA GPU and SBMLSIM_SCIML_SUITE_PATH"]
+    fn cuda_posterior_matches_cpu() {
+        let root = PathBuf::from(std::env::var_os("SBMLSIM_SCIML_SUITE_PATH").unwrap());
+        let problem = prior_problem(root.clone());
+        let x = Plan::new(&problem, &Options::default()).unwrap().nominal();
+        let cpu = Objective::new(problem, Device::Cpu).unwrap();
+        let gpu = Objective::new(prior_problem(root), Device::Cuda(0)).unwrap();
+        let (reference, expected) = cpu.value_and_grad(&x).unwrap();
+        let (value, gradient) = gpu.value_and_grad(&x).unwrap();
+        assert!((value - reference).abs() < 1e-8);
+        assert_eq!(expected.len(), gradient.len());
+        for (i, (a, b)) in expected.iter().zip(&gradient).enumerate() {
+            assert!(
+                (a - b).abs() < 1e-7 * (1. + a.abs()),
+                "gradient {i}: {a} vs {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn posterior_uses_the_original_parameter_table_once() {
+        // A two-input affine network with a fixed bias. No suite download or GPU needed.
+        let mut files = crate::InMemory::new();
+        for (name, body) in [
+            ("problem.yaml", "format_version: 2.0.0
+model_files: {m: {location: model.xml, language: sbml}}
+mapping_files: [mapping.tsv]
+parameter_files: [parameters.tsv]
+observable_files: [observables.tsv]
+measurement_files: [measurements.tsv]
+extensions:
+  sciml:
+    version: 0.1.0
+    required: true
+    array_files: [array.h5]
+    hybridization_files: [hybrid.tsv]
+    neural_networks:
+      net: {location: net.yaml, format: YAML, pre_initialization: true}
+"),
+            ("model.xml", r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+<model id="m"><listOfParameters>
+<parameter id="p" value="0" constant="true"/>
+<parameter id="a" value="1" constant="true"/>
+</listOfParameters></model></sbml>"#),
+            ("mapping.tsv", "petabEntityId\tmodelEntityId
+x\tnet.inputs[0][0]
+u\tnet.inputs[0][1]
+y\tnet.outputs[0][0]
+all\tnet.parameters
+w\tnet.parameters[fc].weight[0,1]
+"),
+            ("hybrid.tsv", "targetId\ttargetValue\np\ty\n"),
+            ("observables.tsv", "observableId\tobservableFormula\tnoiseFormula\nobs\tp+a\t1\n"),
+            ("measurements.tsv", "observableId\ttime\tmeasurement\nobs\t0\t1\n"),
+            ("parameters.tsv", "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\tpriorDistribution\tpriorParameters
+a\t0\t5\t1\ttrue\tnormal\t0.3;0.7
+x\t0\t5\t2\ttrue\t\t
+u\t0\t5\t3\ttrue\tnormal\t0.3;0.7
+all\t-5\t5\tarray\tfalse\tnormal\t0.3;0.7
+w\t-5\t5\tarray\ttrue\tnormal\t0.3;0.7
+"),
+            ("net.yaml", "nn_model_id: net
+inputs: [{input_id: signal}]
+layers:
+- {layer_id: fc, layer_type: Linear, args: {in_features: 2, out_features: 1, bias: true}}
+forward:
+- {name: x, op: placeholder, target: signal, args: []}
+- {name: y, op: call_module, target: fc, args: [x]}
+- {name: out, op: output, target: output, args: [y]}
+"),
+        ] {
+            files.insert(name.into(), body.as_bytes().to_vec());
+        }
+        use sbmlsim_sciml::{Array, write_arrays};
+        let arrays = [
+            (
+                "parameters/net/fc/weight".into(),
+                Array {
+                    shape: vec![1, 2],
+                    data: vec![0.4, 0.5],
+                },
+            ),
+            (
+                "parameters/net/fc/bias".into(),
+                Array {
+                    shape: vec![1],
+                    data: vec![0.1],
+                },
+            ),
+        ]
+        .into_iter()
+        .collect();
+        files.insert("array.h5".into(), write_arrays(&arrays).unwrap());
+        let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+        let full = Plan::new(&problem, &Options::default()).unwrap();
+        let x = full.nominal();
+        let objective = Objective::new(problem, Device::Cpu).unwrap();
+        let (posterior, dpost) = objective.value_and_grad(&x).unwrap();
+        let (likelihood, dll) = objective.likelihood_and_grad(&x).unwrap();
+        assert_eq!(x, [1., 2., 3., 0.5]);
+        for (&actual, expected) in dll.iter().zip([2.4, 0.96, 1.2, 7.2]) {
+            assert!((actual - expected).abs() < 1e-8);
+        }
+        let log_prior: f64 = full.log_priors(&x).iter().map(|(_, value)| value).sum();
+        assert!((posterior - likelihood + log_prior).abs() < 1e-10);
+        for (i, p) in objective.parameters().iter().enumerate() {
+            let slope = if p.prior.is_some() {
+                (x[i] - 0.3) / 0.49
+            } else {
+                0.
+            };
+            assert!((dpost[i] - dll[i] - slope).abs() < 1e-9, "{}", p.id);
+        }
+    }
 
     #[test]
     fn estimated_input_does_not_expand_the_ode_jacobian() {

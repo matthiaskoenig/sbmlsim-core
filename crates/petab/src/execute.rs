@@ -35,6 +35,24 @@ use crate::math::{self, Formula};
 use crate::plan::Evaluation;
 use crate::plan::{Noise, ParameterScale, Plan};
 
+impl PriorKind {
+    pub(crate) fn fit_kind(self) -> sbmlsim_fit::PriorKind {
+        match self {
+            PriorKind::Normal => sbmlsim_fit::PriorKind::Normal,
+            PriorKind::LogNormal => sbmlsim_fit::PriorKind::LogNormal,
+            PriorKind::Uniform => sbmlsim_fit::PriorKind::Uniform,
+            PriorKind::LogUniform => sbmlsim_fit::PriorKind::LogUniform,
+            PriorKind::Laplace => sbmlsim_fit::PriorKind::Laplace,
+            PriorKind::LogLaplace => sbmlsim_fit::PriorKind::LogLaplace,
+            PriorKind::Cauchy => sbmlsim_fit::PriorKind::Cauchy,
+            PriorKind::Gamma => sbmlsim_fit::PriorKind::Gamma,
+            PriorKind::ChiSquare => sbmlsim_fit::PriorKind::ChiSquare,
+            PriorKind::Exponential => sbmlsim_fit::PriorKind::Exponential,
+            PriorKind::Rayleigh => sbmlsim_fit::PriorKind::Rayleigh,
+        }
+    }
+}
+
 /// A plan whose models are compiled and loaded into the engine.
 #[cfg(feature = "native")]
 pub struct Executor {
@@ -981,19 +999,7 @@ impl Plan {
             let Some(prior) = &parameter.prior else {
                 continue;
             };
-            let kind = match prior.kind {
-                PriorKind::Normal => sbmlsim_fit::PriorKind::Normal,
-                PriorKind::LogNormal => sbmlsim_fit::PriorKind::LogNormal,
-                PriorKind::Uniform => sbmlsim_fit::PriorKind::Uniform,
-                PriorKind::LogUniform => sbmlsim_fit::PriorKind::LogUniform,
-                PriorKind::Laplace => sbmlsim_fit::PriorKind::Laplace,
-                PriorKind::LogLaplace => sbmlsim_fit::PriorKind::LogLaplace,
-                PriorKind::Cauchy => sbmlsim_fit::PriorKind::Cauchy,
-                PriorKind::Gamma => sbmlsim_fit::PriorKind::Gamma,
-                PriorKind::ChiSquare => sbmlsim_fit::PriorKind::ChiSquare,
-                PriorKind::Exponential => sbmlsim_fit::PriorKind::Exponential,
-                PriorKind::Rayleigh => sbmlsim_fit::PriorKind::Rayleigh,
-            };
+            let kind = prior.kind.fit_kind();
             priors.push(sbmlsim_fit::Prior {
                 parameter: position,
                 kind,

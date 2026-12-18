@@ -536,6 +536,23 @@ fn selection(id: &str, kind: EntityKind) -> String {
     }
 }
 
+impl crate::problem::ParameterRow {
+    pub(crate) fn compile_prior(&self) -> Result<Option<Prior>, PetabError> {
+        let Some(spec) = &self.prior else {
+            return Ok(None);
+        };
+        let kind = PriorKind::from_name(&spec.distribution).ok_or_else(|| {
+            PetabError::Prior(format!(
+                "'{}' of '{}' is no distribution of PEtab v2",
+                spec.distribution, self.id
+            ))
+        })?;
+        Prior::new(kind, spec.parameters.clone(), self.lower, self.upper)
+            .map(Some)
+            .map_err(|err| PetabError::Prior(format!("of '{}': {err}", self.id)))
+    }
+}
+
 impl Plan {
     /// Translates a problem.
     ///
@@ -599,25 +616,11 @@ impl Plan {
         let resolve = |id: &str| aliases.get(id).cloned().unwrap_or_else(|| id.to_string());
 
         // the parameters
-        let scales = crate::sciml::scales(problem);
+        let scales = crate::sciml::scales(problem, &extension.scales, extension.parameter_scale);
         let mut parameters = Vec::with_capacity(problem.parameters.len());
         let mut by_target: HashMap<String, usize> = HashMap::new();
         for row in &problem.parameters {
-            let prior = match &row.prior {
-                None => None,
-                Some(spec) => {
-                    let kind = PriorKind::from_name(&spec.distribution).ok_or_else(|| {
-                        PetabError::Prior(format!(
-                            "'{}' of '{}' is no distribution of PEtab v2",
-                            spec.distribution, row.id
-                        ))
-                    })?;
-                    Some(
-                        Prior::new(kind, spec.parameters.clone(), row.lower, row.upper)
-                            .map_err(|err| PetabError::Prior(format!("of '{}': {err}", row.id)))?,
-                    )
-                }
-            };
+            let prior = row.compile_prior()?;
             let target = resolve(&row.id);
             if by_target.insert(target.clone(), parameters.len()).is_some() {
                 return Err(invalid(format!(
@@ -637,8 +640,8 @@ impl Plan {
                     .scales
                     .get(&row.id)
                     .copied()
-                    .or(extension.parameter_scale)
-                    .or_else(|| scales.get(row.id.as_str()).copied()),
+                    .or_else(|| scales.get(row.id.as_str()).copied())
+                    .or(extension.parameter_scale),
             });
         }
 

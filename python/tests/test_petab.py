@@ -771,3 +771,70 @@ def test_sciml_reject_weight_collision() -> None:
     )
     with pytest.raises(ValueError, match="duplicate weight symbol"):
         petab.Problem.from_files(data, "problem.yaml")
+
+
+def _indexed_decay():
+    data = _hybrid_decay()
+    data["mapping.tsv"] += (
+        b"special\tnet.parameters[fc].weight[0, 0]\n"
+        b"frozen\tnet.parameters[fc].bias[0]\n"
+    )
+    data["parameters.tsv"] = (
+        b"parameterId\tlowerBound\tupperBound\tnominalValue\testimate"
+        b"\tpriorDistribution\tpriorParameters\tparameterScale\n"
+        b"all\t0.01\t1\t0.22\ttrue\tuniform\t0;1\tlin\n"
+        b"special\t0.1\t0.9\tarray\ttrue\tnormal\t0.3;0.2\tlog10\n"
+        b"frozen\t0\t1\t0.15\tfalse\tnormal\t0;0.01\tlin\n"
+    )
+    return data
+
+
+def test_sciml_element_settings():
+    """The most specific row wins for all columns, even over numeric defaults."""
+    data = _indexed_decay()
+    p = petab.Problem.from_files(data, "problem.yaml")
+    assert p.nominal == [0.4]
+    assert p.parameters == ["net__fc__weight__0_0"]
+    assert p.bounds == ([0.1], [0.9])
+    ev = p.evaluate()
+    mass = (math.erf(3 / math.sqrt(2)) + math.erf(1 / math.sqrt(2))) / 2
+    assert ev["log_prior"] == pytest.approx(
+        -0.5 * (0.5**2 + math.log(2 * math.pi * 0.2**2)) - math.log(mass)
+    )
+    fit = p.fit_problem(jacobian="sensitivities")
+    assert fit.scales == ["log10"]
+    assert fit.cost(fit.start) - p.cost_offset == pytest.approx(
+        -ev["unnorm_log_posterior"]
+    )
+    data["arrays.hdf5"] = p.network_arrays([0.6])
+    data["problem.yaml"] += (
+        b"  sbmlsim:\n    version: 0.5.0\n    required: false\n"
+        b"    parameters:\n      special: {scale: LOG}\n"
+    )
+    restored = petab.Problem.from_files(data, "problem.yaml")
+    assert restored.nominal == [0.6]
+    assert restored.fit_problem().scales == ["log"]
+    assert restored.llh() == pytest.approx(p.llh([0.6]))
+    # Fully indexed tables need no default row.
+    data["parameters.tsv"] = b"\n".join(
+        line
+        for line in data["parameters.tsv"].split(b"\n")
+        if not line.startswith(b"all\t")
+    )
+    assert petab.Problem.from_files(data, "problem.yaml").nominal == [0.6]
+
+
+@pytest.mark.parametrize("index", ["-1,0", "1,0", "0", "0,0,0", "0,", "a,0"])
+def test_sciml_invalid_element(index):
+    data = _indexed_decay()
+    data["mapping.tsv"] = data["mapping.tsv"].replace(b"0, 0", index.encode())
+    with pytest.raises(ValueError, match="invalid element"):
+        petab.Problem.from_files(data, "problem.yaml")
+
+
+def test_sciml_duplicate_element():
+    data = _indexed_decay()
+    data["mapping.tsv"] += b"other\tnet.parameters[fc].weight[0,0]\n"
+    data["parameters.tsv"] += b"other\t0\t1\tarray\ttrue\t\t\tlin\n"
+    with pytest.raises(ValueError, match="duplicate element"):
+        petab.Problem.from_files(data, "problem.yaml")
