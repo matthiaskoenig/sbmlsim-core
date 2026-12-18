@@ -667,3 +667,107 @@ def test_a_hierarchical_fit_of_a_problem_without_inner_parameters_is_refused() -
     problem = petab.Problem.from_files(files(), "problem.yaml")
     with pytest.raises(UnsupportedError, match="marks no estimated parameter"):
         problem.fit(hierarchical=True)
+
+
+def _hybrid_decay() -> dict[str, bytes]:
+    """A' = -(weight * A + bias) * A, with a frozen bias."""
+    from io import BytesIO
+
+    h5py = pytest.importorskip("h5py")
+    data = files()
+    data["problem.yaml"] += b"""mapping_files: [mapping.tsv]
+extensions:
+  sciml:
+    version: 0.1.0
+    required: true
+    array_files: [arrays.hdf5]
+    hybridization_files: [hybrid.tsv]
+    neural_networks:
+      net: {location: net.yaml, pre_initialization: false, format: YAML}
+"""
+    data["net.yaml"] = b"""nn_model_id: net
+inputs: [{input_id: x}]
+layers:
+  - {layer_id: fc, layer_type: Linear, args: {in_features: 1, out_features: 1, bias: true}}
+forward:
+  - {name: x, op: placeholder, target: x, args: []}
+  - {name: y, op: call_module, target: fc, args: [x]}
+  - {name: output, op: output, target: output, args: [y]}
+"""
+    data["parameters.tsv"] = (
+        b"parameterId\tlowerBound\tupperBound\tnominalValue\testimate\n"
+        b"all\t0.01\t1\tarray\ttrue\nbias\t-inf\tinf\tarray\tfalse\n"
+    )
+    data["mapping.tsv"] = (
+        b"petabEntityId\tmodelEntityId\nx\tnet.inputs[0][0]\ny\tnet.outputs[0][0]\n"
+        b"all\tnet.parameters\nbias\tnet.parameters[fc].bias\n"
+    )
+    data["hybrid.tsv"] = b"targetId\ttargetValue\nx\tA\nk\ty\n"
+    buf = BytesIO()
+    with h5py.File(buf, "w") as f:
+        f["metadata/pytorch_format"] = True
+        f["parameters/net/fc/weight"] = [[0.4]]
+        f["parameters/net/fc/bias"] = [0.1]
+    data["arrays.hdf5"] = buf.getvalue()
+    return data
+
+
+def test_sciml_fit_and_reload():
+    """The fitted network preserves the frozen bias and every trajectory."""
+    data = _hybrid_decay()
+    p = petab.Problem.from_files(data, "problem.yaml", parameter_jacobian=True)
+    assert p.parameters == ["net__fc__weight__0_0"]
+    assert p.networks[0]["pattern"] == "rhs"
+    assert p.networks[0]["estimated"] == 1
+    assert p.networks[0]["parameters"] == 2
+    ev = p.evaluate(sensitivities=True)
+    for t, y, (dy,) in zip(
+        TIMES, ev["simulated"], ev["simulated_sensitivities"], strict=True
+    ):
+        exp = math.exp(0.1 * t)
+        expected = 0.1 / (0.5 * exp - 0.4)
+        assert y == pytest.approx(expected, rel=2e-6)
+        assert dy == pytest.approx(-10 * (exp - 1) * expected**2, rel=2e-5)
+    fit = p.fit({"max_iterations": 8})
+    assert p.llh(fit["x"]) > p.llh()
+    data["arrays.hdf5"] = p.network_arrays(fit["x"])
+    restored = petab.Problem.from_files(data, "problem.yaml")
+    assert restored.nominal == list(fit["x"])
+    assert restored.llh() == pytest.approx(p.llh(fit["x"]), abs=1e-10)
+
+
+def test_sciml_invalid_files():
+    """Reject truncated weights and two conflicting writes to the model."""
+    data = _hybrid_decay()
+    with pytest.raises(ValueError, match=r"arrays\.hdf5"):
+        petab.Problem.from_files({**data, "arrays.hdf5": b"broken"}, "problem.yaml")
+    data["parameters.tsv"] += b"k\t0\t1\t0.5\ttrue\n"
+    with pytest.raises(ValueError, match="conflicting writers"):
+        petab.Problem.from_files(data, "problem.yaml")
+
+
+def test_sciml_missing_input_array() -> None:
+    """An unmatched condition must not silently give the network zero."""
+    from io import BytesIO
+
+    h5py = pytest.importorskip("h5py")
+    data = _hybrid_decay()
+    data["mapping.tsv"] = data["mapping.tsv"].replace(b"inputs[0][0]", b"inputs[0]")
+    data["hybrid.tsv"] = data["hybrid.tsv"].replace(b"x\tA", b"x\tarray")
+    buf = BytesIO(data["arrays.hdf5"])
+    with h5py.File(buf, "r+") as f:
+        f["inputs/x/other"] = [2.0]
+    data["arrays.hdf5"] = buf.getvalue()
+    with pytest.raises(ValueError, match="missing array 'x'"):
+        petab.Problem.from_files(data, "problem.yaml")
+
+
+def test_sciml_reject_weight_collision() -> None:
+    """A network parameter must not overwrite an existing model parameter."""
+    data = _hybrid_decay()
+    data["model.xml"] = data["model.xml"].replace(
+        b"</listOfParameters>",
+        b'<parameter id="net__fc__weight__0_0" value="3" constant="true"/></listOfParameters>',
+    )
+    with pytest.raises(ValueError, match="duplicate weight symbol"):
+        petab.Problem.from_files(data, "problem.yaml")

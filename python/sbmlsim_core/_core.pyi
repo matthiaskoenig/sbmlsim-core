@@ -791,6 +791,13 @@ class PetabProblem:
         """Reads a problem from the contents of its files, by their names."""
 
     @property
+    def networks(self) -> list[dict[str, Any]]:
+        """Bound SciML networks. Empty for an ordinary PEtab problem."""
+
+    def network_arrays(self, x: Sequence[float] | None = None) -> bytes:
+        """A PEtab SciML HDF5 file of the network weights at a point."""
+
+    @property
     def parameters(self) -> list[str]:
         """The ids of the estimated parameters, in the order of a point."""
 
@@ -2484,3 +2491,20 @@ def uncertainty_moments(
 
 UNCERTAINTY_MOMENTS_WARN_TOLERANCE: float
 """The tolerance of `quad` below which an integral of the moments warns (since 0.46.0)."""
+
+def sciml_predict(
+    yaml: bytes,
+    inputs: list[numpy.typing.ArrayLike],
+    weights: bytes | None = None,
+    *,
+    dropout_mean: bool = False,
+) -> list[numpy.typing.NDArray[numpy.float64]]: ...
+def sciml_layer(
+    kind: str,
+    args: dict,
+    arrays: dict[str, numpy.typing.ArrayLike],
+    input: numpy.typing.ArrayLike,
+) -> numpy.typing.NDArray[numpy.float64]: ...
+def sciml_nominal(
+    path: str | Path,
+) -> dict[str, numpy.typing.NDArray[numpy.float64]]: ...

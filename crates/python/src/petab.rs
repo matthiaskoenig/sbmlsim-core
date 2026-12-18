@@ -76,6 +76,7 @@ fn options(
 #[pyclass(frozen, module = "sbmlsim_core", name = "PetabProblem")]
 pub(crate) struct PetabProblemPy {
     executor: Executor,
+    networks: Vec<sbmlsim_petab::sciml::Summary>,
     simulation_metadata: PyOnceLock<Py<PyDict>>,
 }
 
@@ -112,6 +113,7 @@ impl PetabProblemPy {
         .map_err(petab_error)?;
         Ok(PetabProblemPy {
             executor,
+            networks: problem.networks.iter().map(|n| n.summary.clone()).collect(),
             simulation_metadata: PyOnceLock::new(),
         })
     }
@@ -241,6 +243,39 @@ impl PetabProblemPy {
             let problem = PetabProblem::read(yaml, &files).map_err(petab_error)?;
             PetabProblemPy::of(&problem, &options, runtime)
         })
+    }
+
+    /// All fitted and frozen network weights as one PEtab SciML HDF5 file.
+    #[pyo3(signature = (x=None))]
+    fn network_arrays<'py>(
+        &self,
+        py: Python<'py>,
+        x: Option<Vec<f64>>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        let values = self.point(x)?;
+        let bytes = py
+            .detach(|| self.plan().network_arrays(&values))
+            .map_err(petab_error)?;
+        Ok(pyo3::types::PyBytes::new(py, &bytes))
+    }
+
+    /// Summary of each network, without copying its weight arrays into Python.
+    #[getter]
+    fn networks<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        self.networks
+            .iter()
+            .map(|n| {
+                let item = PyDict::new(py);
+                item.set_item("id", &n.id)?;
+                item.set_item("pattern", &n.pattern)?;
+                item.set_item("inputs", &n.inputs)?;
+                item.set_item("outputs", &n.outputs)?;
+                item.set_item("layers", &n.layers)?;
+                item.set_item("parameters", n.parameters)?;
+                item.set_item("estimated", n.estimated)?;
+                Ok(item)
+            })
+            .collect()
     }
 
     /// The ids of the estimated parameters, in the order of a point.

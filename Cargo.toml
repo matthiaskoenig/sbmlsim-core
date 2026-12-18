@@ -19,6 +19,8 @@ members = [
     "crates/batch",
     "crates/fit",
     "crates/petab",
+    "crates/sciml",
+    "crates/sciml-burn",
     "crates/chaos",
     "crates/thin",
     "crates/sensitivity",
@@ -39,7 +41,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.93.0"
+version = "0.94.0"
 edition = "2024"
 license = "MIT"
 authors = ["Matthias König"]

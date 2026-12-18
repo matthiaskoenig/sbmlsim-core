@@ -1,0 +1,15 @@
+[package]
+name = "sbmlsim-sciml"
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+authors.workspace = true
+description = "PEtab SciML network descriptions and HDF5 arrays"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libm = "0.2"
+serde_norway = "0.9"
+hdf5-pure = { version = "0.48", default-features = false, features = ["std", "checksum"] }

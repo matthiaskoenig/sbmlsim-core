@@ -548,11 +548,86 @@ const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 
 `problem.fit()` fits in a page (feature `fit` of `sbmlsim-wasm`, on by default) through `petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, see [`sbmlsim_fit::Asking`](fitting.md#a-fit-whose-host-simulates). Its Jacobian is finite differences. A hierarchical fit (`"hierarchical": true` of `petab_fit_open`) takes the inner parameters of its optimum from the evaluation of that point, the one its objective is of (it asks for the simulations of the optimum once more only where it does not remember them), and its `done` names them in `inner_parameters`; a fit which ends where a condition of an inner measurement fails to integrate has no inner parameters there and is a failed run of that error (natively `fit_hierarchical` refuses it); driven by the native engine it is the hierarchical fit of the batch to the bit (`crates/petab/tests/hierarchical.rs`). See [JavaScript](javascript.md#petab-problems) for the interface.
 
+## PEtab SciML
+
+The portable path accepts a PEtab v2 problem with one SBML model and the `sciml` extension version `0.1.0`. It reads NN YAML graphs, the mapping and hybridization tables and HDF5 arrays in PyTorch layout. Keep network ids consistent between the extension, NN YAML and HDF5 groups. Use uncompressed numeric datasets. No Python or PyTorch process runs during a simulation.
+
+The Rust reader expands a parameter group into scalar names such as `net1__layer1__weight__0_1`. The most specific row for the network, layer or array determines the nominal value, bounds, estimation flag and prior. A numeric nominal value replaces the group's file values. Use `array` for the values stored on disk.
+
+An initial network runs through SBML initial assignments. A dynamic network uses assignment rules in the compiled model, shared by rate equations and observable formulas. The compiler supports Linear, ReLU, tanh, concatenation, simple Conv2d on a CHW input and flatten. It bounds scalar expansion to one million terms per network. Use small networks here, especially for fits in the browser.
+
+### Python
+
+```python
+from pathlib import Path
+from sbmlsim_core import petab
+
+problem = petab.Problem.from_yaml("problem.yaml", parameter_jacobian=True)
+print(problem.networks)
+result = problem.fit({"max_iterations": 50})
+Path("weights.hdf5").write_bytes(problem.network_arrays(result["x"]))
+```
+
+`problem.fit_problem(jacobian="sensitivities")` requests forward sensitivities. The returned fit problem exposes the residuals and Jacobian in search coordinates. For the gradient of the log objective use `-jacobian.T @ residuals`. The evaluation counts simulations that needed central differences in `fallbacks`.
+
+### WebAssembly
+
+Pass the main YAML name when the bundle includes multiple YAML files. Pass HDF5 as bytes, preserving file names and paths relative to the main YAML. For example, with `files` containing the text files of the problem and a separate weights file:
+
+```js
+files["weights.hdf5"] = new Uint8Array(await (await fetch("weights.hdf5")).arrayBuffer());
+const hybrid = await openPetab({ compiler, runtime, files, yaml: "problem.yaml" });
+try {
+  console.log(hybrid.networks, (await hybrid.evaluate()).llh);
+  const fit = await hybrid.fit({ maxIterations: 10 });
+  const weights = hybrid.networkArrays(fit.x);
+  console.log(weights.byteLength);
+} finally {
+  hybrid.close();
+}
+```
+
+Both exporters combine all fitted and frozen network parameters in one HDF5. Replace the weight entries of `extensions.sciml.array_files` with that file. Retain the input datasets and update fitted scalar model parameters in the parameter table separately. The underlying `petab_open` request supports a JSON header with `binary` pairs of file name and length followed by a zero byte and the concatenated files. Text-only requests still work.
+
+### Larger networks with Burn
+
+The optional native features of `sbmlsim-python` are `burn` for CPU and `cuda` for CPU and CUDA. See [building from source](installation.md) for the prerequisites. Run `uvx maturin build --release --features burn` in the repository root or replace `burn` with `cuda` on a CUDA build host. Install the resulting wheel. Use `device="cpu"` for the Flex backend and `device="cuda:0"` for the first CUDA device. On a CUDA host, run the derivative check with `cargo test -p sbmlsim-burn --features cuda --test ode cuda_rk4_gradients -- --ignored`.
+
+```python
+from scipy.optimize import minimize
+from sbmlsim_core.sciml import PetabObjective
+
+objective = PetabObjective("problem.yaml", device="cpu")
+fit = minimize(
+    objective.value_and_grad,
+    objective.nominal,
+    jac=True,
+    method="L-BFGS-B",
+    bounds=objective.bounds,
+)
+```
+
+This objective supports one sequential dense pre-initialization network with scalar table inputs, outputs targeting the model, no condition changes and constant noise. It minimizes negative log likelihood in physical units, excluding priors. The CPU solver differentiates with respect to the network outputs and direct model parameters. Burn multiplies the output gradients by the network Jacobian in reverse mode. This avoids integrating a sensitivity system per network weight. The SBML simulation stays on CPU.
+
+For a pure neural ODE, `sbmlsim_core.sciml.Network.integrate` solves `dx/dt = NN(x)` for a batch on one device. The dense network must have matching input and output widths. `ode_loss_and_grad` differentiates the mean squared trajectory error through fixed-step RK4. Memory grows with the number of steps. Check convergence by increasing `substeps` and use the adaptive solver for stiff systems.
+
+```python
+import numpy as np
+from sbmlsim_core.sciml import Network
+
+net = Network(1, [(1, "linear")], device="cpu")
+t = np.linspace(0, 1, 11)
+x = np.array([[1.0], [2.0]])
+target = np.exp(-t[:, None, None]) * x
+loss, dx, dw = net.ode_loss_and_grad(x, t, target, weights=[0.0, 0.0], substeps=2)
+```
+
+For standalone NN YAML inference, `sbmlsim_core.sciml.predict` also supports convolution, pooling and normalization variants beyond the hybrid compiler's subset. Dropout defaults to evaluation mode.
+
 ## Not supported yet
 
 - models other than SBML (the PySB cases of the test suite), and PEtab v1 problems, which have to be converted first (`petab.v2.petab1to2`);
 - the fit of a posterior without a maximum, see [the fit](#the-fit);
 - sensitivities in a page, so a page fit uses finite differences;
 - inner parameters of a hierarchical fit other than offsets, scalings and sigmas of a normal noise (pyPESTO's ordinal, semiquantitative and censored data);
-- PEtab SciML;
 - the FAMoS search of petab-select and start models outside a model space, see [Model selection](selection.md#the-tests-and-what-is-not-supported).

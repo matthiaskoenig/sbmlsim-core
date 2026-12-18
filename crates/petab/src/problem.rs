@@ -191,6 +191,8 @@ pub struct PetabProblem {
     pub parameters: Vec<ParameterRow>,
     /// The rows of the mapping tables.
     pub mappings: Vec<Mapping>,
+    /// Bound SciML networks. Empty for an ordinary PEtab problem.
+    pub networks: Vec<crate::sciml::Hybrid>,
     /// The extensions, by their names.
     pub extensions: BTreeMap<String, Extension>,
     /// The YAML file and the tables as the files give them, e.g. for a page which shows them.
@@ -311,7 +313,11 @@ fn digest(yaml: &str, read: &BTreeMap<String, Vec<u8>>) -> String {
         .collect();
     let mut hasher = Sha256::new();
     for (name, bytes) in named {
-        let lines = unix_lines(bytes);
+        let lines = if bytes.starts_with(b"\x89HDF") {
+            bytes.clone()
+        } else {
+            unix_lines(bytes)
+        };
         hasher.update((name.len() as u64).to_le_bytes());
         hasher.update(name.as_bytes());
         hasher.update((lines.len() as u64).to_le_bytes());
@@ -335,6 +341,37 @@ fn list(cell: &str) -> Vec<String> {
 
 fn table_error(table: &Table, row: usize, message: String) -> PetabError {
     PetabError::Table(format!("the row {} of '{}' {message}", row + 1, table.file))
+}
+
+/// Load just the arrays of a PEtab SciML problem, including parameter-table
+/// overrides. No model or measurement files are needed to initialize a network.
+pub fn nominal_arrays(
+    path: &std::path::Path,
+) -> Result<BTreeMap<String, sbmlsim_sciml::Array>, PetabError> {
+    let dir = Directory(
+        path.parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .to_path_buf(),
+    );
+    let file = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| PetabError::File("expected a YAML path".into()))?;
+    let content: Yaml =
+        serde_norway::from_str(&text(&dir, file)?).map_err(|e| PetabError::File(e.to_string()))?;
+    let config = content
+        .extensions
+        .get("sciml")
+        .ok_or_else(|| PetabError::File("missing sciml extension".into()))?;
+    let rows = tables(&dir, &content.parameter_files)?;
+    let mapping = mappings(&tables(&dir, &content.mapping_files)?)?;
+    crate::sciml::initialize(
+        config.clone(),
+        &dir,
+        &rows,
+        &mapping,
+        &parameters(&rows, true)?,
+    )
 }
 
 impl PetabProblem {
@@ -450,19 +487,25 @@ impl PetabProblem {
             parameters: tables(files, &relative(&content.parameter_files))?,
             mappings: tables(files, &relative(&content.mapping_files))?,
         };
-        Ok(PetabProblem {
+        let mut problem = PetabProblem {
+            networks: Vec::new(),
             id: content.id,
             models,
             conditions: conditions(&read.conditions)?,
             periods: periods(&read.experiments)?,
             observables: observables(&read.observables)?,
             measurements: measurements(&read.measurements)?,
-            parameters: parameters(&read.parameters)?,
+            parameters: parameters(&read.parameters, extensions.contains_key("sciml"))?,
             mappings: mappings(&read.mappings)?,
             extensions,
             tables: read,
             digest: String::new(),
-        })
+        };
+        if let Some(extension) = problem.extensions.get("sciml") {
+            let config = extension.content.clone();
+            crate::sciml::bind(&mut problem, files, base, config)?;
+        }
+        Ok(problem)
     }
 
     /// Reads a problem from its YAML file on disk, with the files it names next to it.
@@ -640,7 +683,7 @@ fn measurements(table: &Table) -> Result<Vec<Measurement>, PetabError> {
         .collect()
 }
 
-fn parameters(table: &Table) -> Result<Vec<ParameterRow>, PetabError> {
+fn parameters(table: &Table, sciml: bool) -> Result<Vec<ParameterRow>, PetabError> {
     let id = table.required("parameterId").map_err(PetabError::Table)?;
     let estimate = table.required("estimate").map_err(PetabError::Table)?;
     let lower = table.column("lowerBound");
@@ -704,7 +747,11 @@ fn parameters(table: &Table) -> Result<Vec<ParameterRow>, PetabError> {
                 id: row[id].trim().to_string(),
                 lower: value(lower, "lowerBound")?.unwrap_or(f64::NEG_INFINITY),
                 upper: value(upper, "upperBound")?.unwrap_or(f64::INFINITY),
-                nominal: value(nominal, "nominalValue")?,
+                nominal: if sciml && cell(nominal) == "array" {
+                    None
+                } else {
+                    value(nominal, "nominalValue")?
+                },
                 estimate: estimated,
                 prior,
                 parameter_type: (!cell(parameter_type).is_empty())
@@ -713,7 +760,7 @@ fn parameters(table: &Table) -> Result<Vec<ParameterRow>, PetabError> {
             if row.id.is_empty() {
                 return Err(table_error(table, k, "has no parameterId".to_string()));
             }
-            if !row.estimate && row.nominal.is_none() {
+            if !row.estimate && row.nominal.is_none() && !(sciml && cell(nominal) == "array") {
                 return Err(table_error(
                     table,
                     k,

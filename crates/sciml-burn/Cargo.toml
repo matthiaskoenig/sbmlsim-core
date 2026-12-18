@@ -1,0 +1,18 @@
+[package]
+name = "sbmlsim-burn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+description = "Batched dense networks and reverse-mode derivatives for sbmlsim-core"
+
+[features]
+cuda = ["burn-core/cuda", "dep:llvm-sys"]
+
+[dependencies]
+burn-core = { version = "0.22.1", default-features = false, features = ["std", "flex", "autodiff"] }
+thiserror.workspace = true
+# CubeCL 0.11 disables target initialization but pliron-llvm 0.19 imports
+# its declarations. llvm-sys 231.0.6 removes them with that feature.
+llvm-sys = { version = "=231.0.5", optional = true }
