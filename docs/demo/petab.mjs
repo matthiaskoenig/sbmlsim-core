@@ -256,6 +256,8 @@ class PetabProblem {
      * the problem has no file of is a table without columns and rows.
      */
     this.tables = tablesOf(summary.tables);
+    /** Bound SciML networks, in stable identifier order. */
+    this.networks = summary.networks ?? [];
     /**
      * The settings the engine takes where the options give none: the `relativeTolerance` and
      * the `absoluteTolerance` of the integrator (`null` for one per state), the `fitTolerance`
@@ -291,6 +293,15 @@ class PetabProblem {
       throw new TypeError("the values of a point are finite numbers");
     }
     return values;
+  }
+
+  /** Export all fitted and frozen SciML weights as one HDF5 Uint8Array. */
+  networkArrays(x) {
+    this.checkOpen();
+    const input = new TextEncoder().encode(JSON.stringify(this.point(x)));
+    const { status, answers } = this.api.call("petab_network_arrays", [this.handle], [input], 2);
+    if (status !== 1) throw new PetabError(new TextDecoder().decode(answers[0]));
+    return answers[0];
   }
 
   /**
@@ -1845,12 +1856,38 @@ export async function openPetab({ compiler, runtime, pool, files, yaml, options 
   }
   if (!files || typeof files !== "object") throw new TypeError("openPetab needs the files");
   const entries = files instanceof Map ? [...files.entries()] : Object.entries(files);
-  const texts = Object.fromEntries(entries.map(([name, content]) => [name, fileText(name, content)]));
+  const texts = Object.create(null);
+  const binary = [];
+  const chunks = [];
+  let length = 0;
+  for (const [name, content] of entries) {
+    if (/\.h(?:df)?5$/i.test(name) && (content instanceof ArrayBuffer || ArrayBuffer.isView(content))) {
+      const bytes = content instanceof ArrayBuffer
+        ? new Uint8Array(content)
+        : new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
+      binary.push([name, bytes.length]);
+      chunks.push(bytes);
+      length += bytes.length;
+    } else {
+      texts[name] = fileText(name, content);
+    }
+  }
   const optionsText = openOptions(options);
-  // the options as their text, which carries a seed past 2^53 as its digits
-  const name = JSON.stringify(yamlName(Object.keys(texts), yaml));
-  const request = `{"yaml":${name},"files":${JSON.stringify(texts)},"options":${optionsText}}`;
-  const summary = api.json("petab_open", [], [new TextEncoder().encode(request)]);
+  // Keep the text-only wire format compatible with older compiler modules.
+  const name = JSON.stringify(yamlName(entries.map(([name]) => name), yaml));
+  const tail = binary.length ? `,"binary":${JSON.stringify(binary)}` : "";
+  const header = new TextEncoder().encode(`{"yaml":${name},"files":${JSON.stringify(texts)},"options":${optionsText}${tail}}`);
+  let request = header;
+  if (binary.length) {
+    request = new Uint8Array(header.length + 1 + length);
+    request.set(header);
+    let offset = header.length + 1;
+    for (const chunk of chunks) {
+      request.set(chunk, offset);
+      offset += chunk.length;
+    }
+  }
+  const summary = api.json("petab_open", [], [request]);
   const compiled = [];
   try {
     for (let k = 0; k < summary.models.length; k += 1) {
