@@ -46,7 +46,43 @@ impl Network {
                     }
                     Array::vector(data)
                 }
+                Node::BatchNorm { input, norm, .. } => {
+                    let mut y = at(input)?.clone();
+                    let block = norm.channel_size(&y.shape)?;
+                    for (i, (channel, (mean, sd))) in y
+                        .data
+                        .chunks_exact_mut(block)
+                        .zip(norm.statistics())
+                        .enumerate()
+                    {
+                        let scale = norm.weight.as_ref().map_or(1., |a| a.data[i]);
+                        let shift = norm.bias.as_ref().map_or(0., |a| a.data[i]);
+                        for v in channel {
+                            *v = (*v - mean) / sd * scale + shift;
+                        }
+                    }
+                    y
+                }
+                Node::AvgPool2d { input, pool } => {
+                    let x = at(input)?;
+                    let windows = pool.windows(&x.shape)?;
+                    let area = windows.area() as f64;
+                    Array {
+                        shape: windows.shape().to_vec(),
+                        data: windows
+                            .offsets()
+                            .map(|pixels| pixels.map(|i| x.data[i]).sum::<f64>() / area)
+                            .collect(),
+                    }
+                }
                 Node::Flatten(i) => Array::vector(at(i)?.data.clone()),
+                Node::Activation { input, kind } => {
+                    let mut x = at(input)?.clone();
+                    for v in &mut x.data {
+                        *v = kind.apply(*v);
+                    }
+                    x
+                }
                 Node::Tanh(i) | Node::Relu(i) => {
                     let mut x = at(i)?.clone();
                     for v in &mut x.data {

@@ -2,6 +2,10 @@
 //! The portable path lowers small graphs directly to the compiler's document.
 //! Neither the source XML nor the user's arrays are modified.
 
+mod frozen;
+#[cfg(test)]
+mod normalization;
+
 use crate::{
     Files, PetabError, PetabProblem, Table, math,
     plan::{ParameterScale, formula},
@@ -54,7 +58,11 @@ pub struct Hybrid {
     pub summary: Summary,
     pub(crate) datasets: Vec<Dataset>,
     pub(crate) weights: Vec<String>,
+    // Index into the original table for each expanded weight, including frozen ones.
+    source_rows: Vec<usize>,
     pub(crate) graph: Network,
+    // Fixed outputs replace the graph nodes for a frozen array network.
+    folded: Option<Vec<f64>>,
     pub(crate) initial: bool,
     pub(crate) inputs: Vec<Vec<String>>,
     pub(crate) outputs: Vec<(usize, String, bool)>,
@@ -87,27 +95,40 @@ fn element(id: &str, layer: &str, kind: &str, k: usize, shape: &[usize]) -> Stri
         .replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_")
 }
 
-pub(crate) fn scales(problem: &PetabProblem) -> HashMap<&str, ParameterScale> {
+pub(crate) fn scales<'a>(
+    problem: &'a PetabProblem,
+    overrides: &HashMap<String, ParameterScale>,
+    global: Option<ParameterScale>,
+) -> HashMap<&'a str, ParameterScale> {
     let mut scales = HashMap::new();
     if problem.networks.is_empty() {
         return scales;
     }
     let table = &problem.tables.parameters;
-    if let (Some(name), Some(column)) =
-        (table.column("parameterId"), table.column("parameterScale"))
-    {
-        for row in &table.rows {
-            if let Some(scale) = ParameterScale::from_name(&row[column]) {
-                scales.insert(row[name].as_str(), scale);
-            }
+    let Some(name) = table.column("parameterId") else {
+        return scales;
+    };
+    let column = table.column("parameterScale");
+    let mut group_scales = Vec::with_capacity(table.rows.len());
+    for row in &table.rows {
+        let id = row[name].trim();
+        let scale = column.and_then(|k| ParameterScale::from_name(&row[k]));
+        if let Some(scale) = scale {
+            scales.insert(id, global.unwrap_or(scale));
         }
+        group_scales.push(
+            overrides
+                .get(id)
+                .copied()
+                .or(global)
+                .or(scale)
+                .unwrap_or(ParameterScale::Linear),
+        );
     }
     for net in &problem.networks {
-        scales.extend(
-            net.weights
-                .iter()
-                .map(|name| (name.as_str(), ParameterScale::Linear)),
-        );
+        for (weight, &source) in net.weights.iter().zip(&net.source_rows) {
+            scales.insert(weight.as_str(), group_scales[source]);
+        }
     }
     scales
 }
@@ -143,7 +164,11 @@ fn load_arrays(
 }
 
 type Bindings = BTreeMap<String, String>;
-type Groups = HashMap<String, ParameterRow>;
+struct Group {
+    source: usize,
+    row: ParameterRow,
+}
+type Groups = BTreeMap<String, Group>;
 
 fn resolve_groups(
     config: &Config,
@@ -163,13 +188,22 @@ fn resolve_groups(
     }
     let nominal = table.column("nominalValue");
     let mut groups = Groups::new();
-    for (row, p) in table.rows.iter().zip(parameters) {
+    for (source, (row, p)) in table.rows.iter().zip(parameters).enumerate() {
         let array = nominal.is_some_and(|k| row[k].trim() == "array");
         if let Some(key) = bindings.get(&p.id).filter(|k| k.contains(".parameters")) {
             if !array && p.nominal.is_none() {
                 return Err(invalid(format!("missing nominalValue for '{key}'")));
             }
-            if groups.insert(key.clone(), p.clone()).is_some() {
+            if groups
+                .insert(
+                    key.clone(),
+                    Group {
+                        source,
+                        row: p.clone(),
+                    },
+                )
+                .is_some()
+            {
                 return Err(invalid(format!("duplicate array '{key}'")));
             }
         } else if array {
@@ -187,6 +221,49 @@ fn group_keys(id: &str, layer: &str, kind: &str) -> [String; 3] {
     ]
 }
 
+/// PEtab SciML element indices follow the row-major order of YAML network arrays.
+/// Range lookup keeps work proportional to the overrides for this array.
+fn elements<'a>(
+    groups: &'a Groups,
+    key: &str,
+    shape: &[usize],
+) -> Result<BTreeMap<usize, (&'a String, &'a Group)>> {
+    let prefix = format!("{key}[");
+    let mut selected = BTreeMap::new();
+    for (name, group) in groups
+        .range(prefix.clone()..)
+        .take_while(|(k, _)| k.starts_with(&prefix))
+    {
+        let error = || invalid(format!("invalid element '{name}' for shape {shape:?}"));
+        let mut indices = name[prefix.len()..]
+            .strip_suffix(']')
+            .ok_or_else(error)?
+            .split(',');
+        let mut offset = 0;
+        for &size in shape {
+            let text = indices.next().ok_or_else(error)?.trim();
+            let index = text.parse::<usize>().map_err(|_| error())?;
+            if !text.bytes().all(|c| c.is_ascii_digit()) || index >= size {
+                return Err(error());
+            }
+            offset = offset * size + index;
+        }
+        if indices.next().is_some() {
+            return Err(error());
+        }
+        if selected.insert(offset, (name, group)).is_some() {
+            return Err(invalid(format!("duplicate element '{name}'")));
+        }
+    }
+    Ok(selected)
+}
+
+// PyTorch buffers describe inference state, not parameters. Neither a numeric
+// group default nor a whole-network fitting flag may change them.
+fn is_buffer(kind: &str) -> bool {
+    matches!(kind, "running_mean" | "running_var" | "num_batches_tracked")
+}
+
 fn initialize_groups(arrays: &mut BTreeMap<String, Array>, groups: &Groups) -> Result<()> {
     for (name, array) in arrays {
         let Some(path) = name.strip_prefix("parameters/") else {
@@ -198,14 +275,28 @@ fn initialize_groups(arrays: &mut BTreeMap<String, Array>, groups: &Groups) -> R
         let Some((layer, kind)) = rest.rsplit_once('/') else {
             return Err(invalid(name));
         };
+        if is_buffer(kind) {
+            continue;
+        }
         let keys = group_keys(network, layer, kind);
-        if let Some(value) = keys
+        let default = keys
             .iter()
             .rev()
             .find_map(|k| groups.get(k))
-            .and_then(|p| p.nominal)
-        {
-            array.data.fill(value);
+            .and_then(|p| p.row.nominal);
+        let mut start = 0;
+        for (index, (_, group)) in elements(groups, &keys[2], &array.shape)? {
+            if let Some(value) = default {
+                array.data[start..index].fill(value);
+            }
+            // An explicit 'array' restores the file value even under a numeric default.
+            if let Some(value) = group.row.nominal {
+                array.data[index] = value;
+            }
+            start = index + 1;
+        }
+        if let Some(value) = default {
+            array.data[start..].fill(value);
         }
     }
     Ok(())
@@ -280,8 +371,12 @@ pub(crate) fn bind(
     let mut used = HashSet::new();
     let mut assigned = HashSet::new();
     for (id, source) in config.neural_networks {
-        let graph = read_network_arrays(&read(&source.location)?, &arrays)
-            .map_err(|e| invalid(format!("{id}: {e}")))?;
+        let yaml = read(&source.location)?;
+        let (graph, frozen) = match read_network_arrays(&yaml, &arrays) {
+            Ok(graph) => (graph, None),
+            Err(reason) if source.pre_initialization => frozen::Frozen::read(&yaml, reason)?,
+            Err(e) => return Err(invalid(format!("{id}: {e}"))),
+        };
         if id != graph.id {
             return Err(invalid(format!("network '{id}' declares '{}'", graph.id)));
         }
@@ -289,6 +384,7 @@ pub(crate) fn bind(
             initial: source.pre_initialization,
             datasets: Vec::new(),
             weights: Vec::new(),
+            source_rows: Vec::new(),
             summary: Summary {
                 id: id.clone(),
                 pattern: String::new(),
@@ -300,11 +396,22 @@ pub(crate) fn bind(
             },
             inputs: vec![Vec::new(); graph.inputs.len()],
             graph,
+            folded: None,
             outputs: Vec::new(),
             constants: Vec::new(),
             shapes: HashMap::new(),
         };
-        hybrid.parameters(&groups, &mut used, &mut problem.parameters)?;
+        if let Some(frozen) = &frozen {
+            frozen.parameters(
+                &mut hybrid,
+                &arrays,
+                &groups,
+                &mut used,
+                &mut problem.parameters,
+            )?;
+        } else {
+            hybrid.parameters(&groups, &mut used, &mut problem.parameters)?;
+        }
         let mut ports = vec![BTreeMap::new(); hybrid.inputs.len()];
         for (name, path) in &bindings {
             let Some(path) = path.strip_prefix(&format!("{id}.")) else {
@@ -314,7 +421,20 @@ pub(crate) fn bind(
                 let (port, rest) = index(input)?;
                 let entries = ports.get_mut(port).ok_or_else(|| invalid(path))?;
                 let value = connections.remove(name).unwrap_or_else(|| name.clone());
-                if value == "array" && rest.is_empty() {
+                if frozen.is_some() {
+                    if value != "array"
+                        || !rest.is_empty()
+                        || entries.insert(0, name.clone()).is_some()
+                        || problem
+                            .conditions
+                            .iter()
+                            .any(|change| change.target == *name)
+                    {
+                        return Err(invalid(format!(
+                            "{id}: expected fixed array input '{name}'"
+                        )));
+                    }
+                } else if value == "array" && rest.is_empty() {
                     for (k, input) in hybrid
                         .array_input(port, name, &arrays, problem)?
                         .into_iter()
@@ -396,6 +516,9 @@ pub(crate) fn bind(
             (false, true) => "observable",
         }
         .into();
+        if let Some(frozen) = frozen {
+            frozen.fold(&mut hybrid, &yaml, &arrays)?;
+        }
         problem.networks.push(hybrid);
     }
     if let Some(target) = connections.keys().next() {
@@ -509,14 +632,24 @@ impl Hybrid {
 
     fn parameters(
         &mut self,
-        groups: &HashMap<String, ParameterRow>,
+        groups: &Groups,
         used: &mut HashSet<String>,
         rows: &mut Vec<ParameterRow>,
     ) -> Result<()> {
         let mut seen = HashSet::new();
-        for node in &self.graph.nodes {
+        let nodes = std::mem::take(&mut self.graph.nodes);
+        for node in &nodes {
             let (layer, weight, bias) = match node {
                 Layer::Input(_) => continue,
+                Layer::BatchNorm { layer, norm, .. } => {
+                    self.summary.layers.push(norm.name().into());
+                    if seen.insert(layer) {
+                        for (kind, array) in norm.arrays() {
+                            self.dataset(layer, kind, array, groups, used, rows)?;
+                        }
+                    }
+                    continue;
+                }
                 Layer::Conv2d {
                     layer,
                     weight,
@@ -550,7 +683,9 @@ impl Hybrid {
                         match node {
                             Layer::Relu(_) => "ReLU",
                             Layer::Tanh(_) => "tanh",
+                            Layer::Activation { kind, .. } => kind.name(),
                             Layer::Flatten(_) => "Flatten",
+                            Layer::AvgPool2d { .. } => "AvgPool2d",
                             _ => "cat",
                         }
                         .into(),
@@ -560,39 +695,73 @@ impl Hybrid {
             };
             for (kind, array) in [("weight", Some(weight)), ("bias", bias.as_ref())] {
                 let Some(array) = array else { continue };
-                let mut selected = None;
-                for key in group_keys(&self.graph.id, layer, kind) {
-                    if let Some(p) = groups.get(&key) {
-                        used.insert(key);
-                        selected = Some(p);
-                    }
-                }
-                let row = selected.ok_or_else(|| {
+                self.dataset(layer, kind, array, groups, used, rows)?;
+            }
+        }
+        self.graph.nodes = nodes;
+        Ok(())
+    }
+
+    fn dataset(
+        &mut self,
+        layer: &str,
+        kind: &str,
+        array: &Array,
+        groups: &Groups,
+        used: &mut HashSet<String>,
+        rows: &mut Vec<ParameterRow>,
+    ) -> Result<()> {
+        let name = format!("parameters/{}/{layer}/{kind}", self.graph.id);
+        if is_buffer(kind) {
+            self.datasets.push(Dataset::Buffer {
+                name,
+                array: array.clone(),
+            });
+            return Ok(());
+        }
+        let mut selected = None;
+        let keys = group_keys(&self.graph.id, layer, kind);
+        let mut overrides = elements(groups, &keys[2], &array.shape)?
+            .into_iter()
+            .peekable();
+        for key in keys {
+            if let Some(p) = groups.get(&key) {
+                used.insert(key);
+                selected = Some(p);
+            }
+        }
+        self.datasets.push(Dataset::Parameters {
+            name,
+            shape: array.shape.clone(),
+            range: rows.len()..rows.len() + array.data.len(),
+        });
+        for (k, &value) in array.data.iter().enumerate() {
+            if !value.is_finite() {
+                return Err(invalid(format!("nonfinite {layer}.{kind}")));
+            }
+            let group = if let Some((_, (key, group))) = overrides.next_if(|(index, _)| *index == k)
+            {
+                used.insert(key.clone());
+                group
+            } else {
+                selected.ok_or_else(|| {
                     invalid(format!(
-                        "missing parameters for '{}.{layer}.{kind}'",
+                        "missing parameters for '{}.{layer}.{kind}' at offset {k}",
                         self.graph.id
                     ))
-                })?;
-                self.datasets.push(Dataset {
-                    name: format!("parameters/{}/{layer}/{kind}", self.graph.id),
-                    shape: array.shape.clone(),
-                    range: rows.len()..rows.len() + array.data.len(),
-                });
-                for (k, &value) in array.data.iter().enumerate() {
-                    if !value.is_finite() {
-                        return Err(invalid(format!("nonfinite {layer}.{kind}")));
-                    }
-                    let id = element(&self.graph.id, layer, kind, k, &array.shape);
-                    self.weights.push(id.clone());
-                    self.summary.parameters += 1;
-                    self.summary.estimated += usize::from(row.estimate);
-                    rows.push(ParameterRow {
-                        id,
-                        nominal: Some(value),
-                        ..row.clone()
-                    });
-                }
-            }
+                })?
+            };
+            self.source_rows.push(group.source);
+            let row = &group.row;
+            let id = element(&self.graph.id, layer, kind, k, &array.shape);
+            self.weights.push(id.clone());
+            self.summary.parameters += 1;
+            self.summary.estimated += usize::from(row.estimate);
+            rows.push(ParameterRow {
+                id,
+                nominal: Some(value),
+                ..row.clone()
+            });
         }
         Ok(())
     }
@@ -661,6 +830,9 @@ impl Hybrid {
             Ok(Node::Symbol(name))
         };
         let mut values: Vec<Vec<Node>> = Vec::new();
+        // Keep tensor axes even though the arithmetic compiler addresses scalar
+        // symbols. A flattened element count alone cannot identify channels.
+        let mut shapes: Vec<Vec<usize>> = Vec::new();
         let id = &self.graph.id;
         // Bound scalar expansion separately from tensor storage. A small
         // kernel or a repeated concatenation can imply millions of terms.
@@ -672,11 +844,84 @@ impl Hybrid {
             Ok(())
         };
         for (i, layer) in self.graph.nodes.iter().enumerate() {
+            let mut shape = match layer {
+                Layer::Input(k) => self.shapes.get(k).cloned(),
+                Layer::Tanh(input)
+                | Layer::Relu(input)
+                | Layer::Activation { input, .. }
+                | Layer::BatchNorm { input, .. } => Some(shapes[*input].clone()),
+                _ => None,
+            };
             let node = match layer {
                 Layer::Input(k) => self.inputs[*k]
                     .iter()
                     .map(|v| formula(v, aliases))
                     .collect::<Result<Vec<_>>>()?,
+                Layer::BatchNorm { input, layer, norm } => {
+                    let width = norm.channel_size(&shapes[*input]).map_err(invalid)?;
+                    reserve(values[*input].len().saturating_mul(4))?;
+                    let mut nodes = Vec::with_capacity(values[*input].len());
+                    let channels = [shapes[*input][0]];
+                    for (ch, (xs, (mean, sd))) in values[*input]
+                        .chunks_exact(width)
+                        .zip(norm.statistics())
+                        .enumerate()
+                    {
+                        let parameter = |key| Node::Symbol(element(id, layer, key, ch, &channels));
+                        for x in xs {
+                            let mut y = Node::Apply {
+                                op: Op::Divide,
+                                args: vec![
+                                    Node::Apply {
+                                        op: Op::Minus,
+                                        args: vec![x.clone(), Node::number(mean)],
+                                    },
+                                    Node::number(sd),
+                                ],
+                            };
+                            if norm.has_weight() {
+                                y = Node::Apply {
+                                    op: Op::Times,
+                                    args: vec![y, parameter("weight")],
+                                };
+                            }
+                            if norm.has_bias() {
+                                y = Node::Apply {
+                                    op: Op::Plus,
+                                    args: vec![y, parameter("bias")],
+                                };
+                            }
+                            nodes.push(define(
+                                format!("{id}__unit__{i}_{}", nodes.len()),
+                                y,
+                                false,
+                            )?);
+                        }
+                    }
+                    nodes
+                }
+                Layer::AvgPool2d { input, pool } => {
+                    let windows = pool.windows(&shapes[*input]).map_err(invalid)?;
+                    let count = windows.shape().iter().product::<usize>();
+                    reserve(count.saturating_mul(windows.area()))?;
+                    shape = Some(windows.shape().to_vec());
+                    let mut nodes = Vec::with_capacity(count);
+                    for (j, pixels) in windows.offsets().enumerate() {
+                        let terms = pixels.map(|k| values[*input][k].clone()).collect();
+                        let average = Node::Apply {
+                            op: Op::Divide,
+                            args: vec![
+                                Node::Apply {
+                                    op: Op::Plus,
+                                    args: terms,
+                                },
+                                Node::number(windows.area() as f64),
+                            ],
+                        };
+                        nodes.push(define(format!("{id}__unit__{i}_{j}"), average, false)?);
+                    }
+                    nodes
+                }
                 Layer::Flatten(input) => {
                     reserve(values[*input].len())?;
                     values[*input].clone()
@@ -687,10 +932,7 @@ impl Hybrid {
                     weight,
                     bias,
                 } => {
-                    let Layer::Input(port) = self.graph.nodes[*input] else {
-                        return Err(invalid("Conv2d requires an array input"));
-                    };
-                    let Some([c, h, w]) = self.shapes.get(&port).map(Vec::as_slice) else {
+                    let [c, h, w] = shapes[*input].as_slice() else {
                         return Err(invalid("expected a C,H,W input"));
                     };
                     let [out, channels, kh, kw] = weight.shape.as_slice() else {
@@ -699,6 +941,7 @@ impl Hybrid {
                     if c != channels || kh > h || kw > w {
                         return Err(invalid("invalid convolution dimensions"));
                     }
+                    shape = Some(vec![*out, h - kh + 1, w - kw + 1]);
                     reserve(
                         weight
                             .data
@@ -749,10 +992,28 @@ impl Hybrid {
                 Layer::Cat(parts) => {
                     let mut result = Vec::new();
                     for &p in parts {
+                        if shapes[p].len() != 1 {
+                            return Err(invalid("cat expects vectors"));
+                        }
                         reserve(values[p].len())?;
                         result.extend_from_slice(&values[p]);
                     }
                     result
+                }
+                Layer::Activation { input, kind } => {
+                    // Include intermediate operations in the scalar expansion budget.
+                    reserve(values[*input].len().saturating_mul(12))?;
+                    values[*input]
+                        .iter()
+                        .enumerate()
+                        .map(|(j, v)| {
+                            define(
+                                format!("{id}__unit__{i}_{j}"),
+                                activation_expression(*kind, v),
+                                false,
+                            )
+                        })
+                        .collect::<Result<Vec<_>>>()?
                 }
                 Layer::Relu(k) | Layer::Tanh(k) => {
                     reserve(values[*k].len())?;
@@ -782,6 +1043,9 @@ impl Hybrid {
                     reserve(weight.data.len())?;
                     let xs = &values[*input];
                     let n = weight.shape[1];
+                    if shapes[*input].len() != 1 {
+                        return Err(invalid("Linear expects a vector, use Flatten first"));
+                    }
                     if n != xs.len() {
                         return Err(invalid(format!(
                             "{id}.{layer} expects {n} inputs, got {}",
@@ -813,25 +1077,87 @@ impl Hybrid {
                     nodes
                 }
             };
+            let shape = shape.unwrap_or_else(|| vec![node.len()]);
+            if shape.iter().try_fold(1usize, |n, k| n.checked_mul(*k)) != Some(node.len()) {
+                return Err(invalid(format!(
+                    "{id}: inconsistent tensor shape {shape:?}"
+                )));
+            }
+            shapes.push(shape);
             values.push(node);
         }
         for (k, name, existing) in &self.outputs {
-            let node = values[self.graph.output]
-                .get(*k)
-                .ok_or_else(|| invalid(format!("{id}: missing output {k}")))?;
+            let node = match &self.folded {
+                Some(output) => output.get(*k).copied().map(Node::number),
+                None => values[self.graph.output].get(*k).cloned(),
+            }
+            .ok_or_else(|| invalid(format!("{id}: missing output {k}")))?;
             let target = aliases.get(name).unwrap_or(name);
-            define(target.clone(), node.clone(), *existing)?;
+            define(target.clone(), node, *existing)?;
         }
         Ok(())
     }
 }
 
+/// Lower a pointwise activation into differentiable model arithmetic.
+fn activation_expression(kind: sbmlsim_sciml::Activation, x: &Node) -> Node {
+    use sbmlsim_sciml::Activation;
+    let unary = |op, v| Node::Apply { op, args: vec![v] };
+    let binary = |op, a, b| Node::Apply {
+        op,
+        args: vec![a, b],
+    };
+    let number = Node::number;
+    let negative = |a, b| Node::Piecewise {
+        pieces: vec![(a, binary(Op::Lt, x.clone(), number(0.0)))],
+        otherwise: Some(Box::new(b)),
+    };
+    let clamp = |v, lo, hi| binary(Op::Min, binary(Op::Max, v, number(lo)), number(hi));
+    let hard_sigmoid = || {
+        let shifted = binary(Op::Plus, x.clone(), number(3.0));
+        binary(Op::Divide, clamp(shifted, 0.0, 6.0), number(6.0))
+    };
+    let sigmoid = || {
+        // Keep the exponent nonpositive on either side of zero. Selecting
+        // the sign explicitly also preserves the derivative at zero.
+        let z = unary(Op::Exp, negative(x.clone(), unary(Op::Minus, x.clone())));
+        binary(
+            Op::Divide,
+            negative(z.clone(), number(1.0)),
+            binary(Op::Plus, number(1.0), z),
+        )
+    };
+    match kind {
+        Activation::Sigmoid => sigmoid(),
+        Activation::Silu => binary(Op::Times, x.clone(), sigmoid()),
+        Activation::HardSigmoid => hard_sigmoid(),
+        Activation::HardSwish => binary(Op::Times, x.clone(), hard_sigmoid()),
+        Activation::Clamp { min, max } => clamp(x.clone(), min, max),
+        Activation::LeakyRelu { negative_slope } => negative(
+            binary(Op::Times, number(negative_slope), x.clone()),
+            x.clone(),
+        ),
+        Activation::Tanhshrink => binary(Op::Minus, x.clone(), unary(Op::Tanh, x.clone())),
+        Activation::Softsign => binary(
+            Op::Divide,
+            x.clone(),
+            binary(Op::Plus, number(1.0), unary(Op::Abs, x.clone())),
+        ),
+    }
+}
+
 /// Parameter slice for one network tensor, including its fixed entries.
 #[derive(Clone, Debug)]
-pub(crate) struct Dataset {
-    name: String,
-    shape: Vec<usize>,
-    range: std::ops::Range<usize>,
+pub(crate) enum Dataset {
+    Parameters {
+        name: String,
+        shape: Vec<usize>,
+        range: std::ops::Range<usize>,
+    },
+    Buffer {
+        name: String,
+        array: Array,
+    },
 }
 
 impl crate::Plan {
@@ -847,13 +1173,17 @@ impl crate::Plan {
         let values = self.values(x);
         let mut arrays = BTreeMap::new();
         for d in &self.datasets {
-            arrays.insert(
-                d.name.clone(),
-                Array {
-                    shape: d.shape.clone(),
-                    data: values[d.range.clone()].to_vec(),
-                },
-            );
+            let (name, array) = match d {
+                Dataset::Parameters { name, shape, range } => (
+                    name,
+                    Array {
+                        shape: shape.clone(),
+                        data: values[range.clone()].to_vec(),
+                    },
+                ),
+                Dataset::Buffer { name, array } => (name, array.clone()),
+            };
+            arrays.insert(name.clone(), array);
         }
         sbmlsim_sciml::write_arrays(&arrays).map_err(invalid)
     }

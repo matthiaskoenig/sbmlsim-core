@@ -1,8 +1,6 @@
 use super::{Args, Array, axis, option, size};
+use crate::Activation;
 
-fn sigmoid(v: f64) -> f64 {
-    1. / (1. + (-v).exp())
-}
 fn softplus(v: f64) -> f64 {
     v.max(0.) + (-v.abs()).exp().ln_1p()
 }
@@ -74,22 +72,27 @@ pub(super) fn apply(
             }
         }
         "tanh" => map(&f64::tanh),
-        "relu" => map(&|v| v.max(0.)),
-        "relu6" => map(&|v| v.clamp(0., 6.)),
+        "relu" => map(&|v| if v < 0. { 0. } else { v }),
+        "relu6" => map(&|v| Activation::Clamp { min: 0., max: 6. }.apply(v)),
         "hardtanh" => {
             let lo = option(args, "min_val", -1f64)?;
             let hi = option(args, "max_val", 1f64)?;
             if !lo.is_finite() || !hi.is_finite() || lo > hi {
                 return Err("invalid hardtanh bounds".into());
             }
-            map(&|v| v.clamp(lo, hi));
+            map(&|v| Activation::Clamp { min: lo, max: hi }.apply(v));
         }
-        "hardswish" => map(&|v| v * (v + 3.).clamp(0., 6.) / 6.),
-        "hardsigmoid" => map(&|v| (v + 3.).clamp(0., 6.) / 6.),
+        "hardswish" => map(&|v| Activation::HardSwish.apply(v)),
+        "hardsigmoid" => map(&|v| Activation::HardSigmoid.apply(v)),
         "selu" => map(&|v| SCALE * if v > 0. { v } else { ALPHA * v.exp_m1() }),
         "leaky_relu" => {
             let slope = option(args, "negative_slope", 0.01)?;
-            map(&|v| if v >= 0. { v } else { slope * v });
+            map(&|v| {
+                Activation::LeakyRelu {
+                    negative_slope: slope,
+                }
+                .apply(v)
+            });
         }
         "gelu" => match args
             .get("approximate")
@@ -105,8 +108,8 @@ pub(super) fn apply(
             _ => return Err("invalid GELU approximation".into()),
         },
         "log_sigmoid" | "logsigmoid" => map(&|v| -softplus(-v)),
-        "tanhshrink" => map(&|v| v - v.tanh()),
-        "softsign" => map(&|v| v / (1. + v.abs())),
+        "tanhshrink" => map(&|v| Activation::Tanhshrink.apply(v)),
+        "softsign" => map(&|v| Activation::Softsign.apply(v)),
         "softplus" => {
             let beta = option(args, "beta", 1f64)?;
             let threshold = option(args, "threshold", 20f64)?;
@@ -121,8 +124,8 @@ pub(super) fn apply(
                 }
             });
         }
-        "sigmoid" => map(&sigmoid),
-        "silu" => map(&|v| v * sigmoid(v)),
+        "sigmoid" => map(&|v| Activation::Sigmoid.apply(v)),
+        "silu" => map(&|v| Activation::Silu.apply(v)),
         "mish" => map(&|v| v * softplus(v).tanh()),
         "elu" | "celu" => {
             let alpha = option(args, "alpha", 1f64)?;

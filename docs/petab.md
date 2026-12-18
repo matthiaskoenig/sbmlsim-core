@@ -552,9 +552,20 @@ const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 
 The portable path accepts a PEtab v2 problem with one SBML model and the `sciml` extension version `0.1.0`. It reads NN YAML graphs, the mapping and hybridization tables and HDF5 arrays in PyTorch layout. Keep network ids consistent between the extension, NN YAML and HDF5 groups. Use uncompressed numeric datasets. No Python or PyTorch process runs during a simulation.
 
-The Rust reader expands a parameter group into scalar names such as `net1__layer1__weight__0_1`. The most specific row for the network, layer or array determines the nominal value, bounds, estimation flag and prior. A numeric nominal value replaces the group's file values. Use `array` for the values stored on disk.
+The Rust reader expands parameter groups into scalar names such as `net1__layer1__weight__0_1`. The most specific row wins for the nominal value, bounds, estimation flag and prior. A numeric nominal replaces file values. Use `array` to take the original HDF5 value.
 
-An initial network runs through SBML initial assignments. A dynamic network uses assignment rules in the compiled model, shared by rate equations and observable formulas. The compiler supports Linear, ReLU, tanh, concatenation, simple Conv2d on a CHW input and flatten. It bounds scalar expansion to one million terms per network. Use small networks here, especially for fits in the browser.
+| Mapping target | Scope |
+| --- | --- |
+| `net1.parameters` | All trainable arrays of the network |
+| `net1.parameters[layer1]` | One layer |
+| `net1.parameters[layer1].weight` | One array |
+| `net1.parameters[layer1].weight[0,1]` | One element, with zero-based indices |
+
+A prior applies independently to each estimated element that uses the row. Fixed elements contribute no prior. A fit includes the prior terms automatically. Use `problem.evaluate()` for separate `llh`, `log_priors`, `log_prior` and `unnorm_log_posterior` values. PEtab assigns a default uniform prior to a parameter without a distribution. An unbounded default uniform contributes `-inf` to the reported log prior. Fitting omits that constant. Set a search scale in `sbmlsim.parameters` by PEtab row ID or by expanded element ID. The latter wins. The reader also accepts the legacy `parameterScale` column. Otherwise network weights default to linear coordinates.
+
+An initial network runs through SBML initial assignments. A dynamic network uses assignment rules shared by rate equations and observable formulas. The compiler supports Linear, concatenation, simple Conv2d, flatten, BatchNorm1d on vectors, BatchNorm2d on channel-first images and unpadded AvgPool2d with floor rounding and no divisor override. Batch normalization requires stored statistics. They survive HDF5 export and stay fixed. Dropout is disabled for inference.
+
+The supported activations are ReLU, tanh, sigmoid, leaky ReLU, ReLU6, hardtanh, tanhshrink, softsign, SiLU, hardsigmoid and hardswish. When a pre-initialization graph uses other layers, the reader can evaluate it once with the standalone predictor if all weights and array inputs are fixed across simulations. Dynamic graphs are limited to one million scalar terms. Use small networks in the browser.
 
 ### Python
 
@@ -569,6 +580,10 @@ Path("weights.hdf5").write_bytes(problem.network_arrays(result["x"]))
 ```
 
 `problem.fit_problem(jacobian="sensitivities")` requests forward sensitivities. The returned fit problem exposes the residuals and Jacobian in search coordinates. For the gradient of the log objective use `-jacobian.T @ residuals`. The evaluation counts simulations that needed central differences in `fallbacks`.
+
+### Accelerated fitting
+
+With the optional `burn` or `cuda` feature, `sbmlsim_core.sciml.PetabObjective` differentiates a sequential dense pre-initialization network with scalar table inputs, no condition changes and constant noise. The mechanistic solver runs on CPU. The default `value_and_grad(x)` includes priors on model parameters, inputs and weights when `has_priors` is true. Use `bounds` for posterior fitting. Use `value_and_grad(x, include_priors=False)` and `likelihood_bounds` to fit only the observations. Values and gradients use physical coordinates.
 
 ### WebAssembly
 
