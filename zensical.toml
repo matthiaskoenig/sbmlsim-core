@@ -29,6 +29,7 @@ nav = [
     { "Fitting" = "fitting.md" },
     { "Fit problems" = "fitproblem.md" },
     { "PEtab" = "petab.md" },
+    { "PEtab SciML" = "petab_sciml.md" },
     { "Model selection" = "selection.md" },
   ] },
   { "Uncertainty quantification" = [
