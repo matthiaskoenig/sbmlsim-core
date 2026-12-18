@@ -69,4 +69,4 @@ jobs:
         run: >-
           cargo nextest run --cargo-profile release --workspace --all-features --locked
           --run-ignored only --no-fail-fast --no-capture
-          -E 'not (binary(cuda_nvcc) | test(sources_compile_with_nvrtc_in_libceeds_jit))'
+          -E 'not (binary(cuda_nvcc) | test(cuda_rk4_gradients) | test(sources_compile_with_nvrtc_in_libceeds_jit))'
