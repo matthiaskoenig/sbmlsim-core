@@ -6,6 +6,8 @@ sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem ([Schmiest
 
     **[Open the PEtab dashboard](https://petab.de/)**: explore and fit a PEtab v2 problem in your browser, on the npm package of sbmlsim-core, with nothing to install. Its [documentation](https://petab.de/docs/) says what it does and how it runs.
 
+Using a neural network inside an SBML model? See the [PEtab SciML guide](petab_sciml.md).
+
 ## Running a problem
 
 The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)) and selects a model among candidates (a request of [`select/1`](selection.md)):
@@ -550,94 +552,7 @@ const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 
 ## PEtab SciML
 
-The portable path accepts a PEtab v2 problem with one SBML model and the `sciml` extension version `0.1.0`. It reads NN YAML graphs, the mapping and hybridization tables and HDF5 arrays in PyTorch layout. Keep network ids consistent between the extension, NN YAML and HDF5 groups. Use uncompressed numeric datasets. No Python or PyTorch process runs during a simulation.
-
-The Rust reader expands parameter groups into scalar names such as `net1__layer1__weight__0_1`. The most specific row wins for the nominal value, bounds, estimation flag and prior. A numeric nominal replaces file values. Use `array` to take the original HDF5 value.
-
-| Mapping target | Scope |
-| --- | --- |
-| `net1.parameters` | All trainable arrays of the network |
-| `net1.parameters[layer1]` | One layer |
-| `net1.parameters[layer1].weight` | One array |
-| `net1.parameters[layer1].weight[0,1]` | One element, with zero-based indices |
-
-A prior applies independently to each estimated element that uses the row. Fixed elements contribute no prior. A fit includes the prior terms automatically. Use `problem.evaluate()` for separate `llh`, `log_priors`, `log_prior` and `unnorm_log_posterior` values. PEtab assigns a default uniform prior to a parameter without a distribution. An unbounded default uniform contributes `-inf` to the reported log prior. Fitting omits that constant. Set a search scale in `sbmlsim.parameters` by PEtab row ID or by expanded element ID. The latter wins. The reader also accepts the legacy `parameterScale` column. Otherwise network weights default to linear coordinates.
-
-An initial network runs through SBML initial assignments. A dynamic network uses assignment rules shared by rate equations and observable formulas. The compiler supports Linear, concatenation, simple Conv2d, flatten, BatchNorm1d on vectors, BatchNorm2d on channel-first images and unpadded AvgPool2d with floor rounding and no divisor override. Batch normalization requires stored statistics. They survive HDF5 export and stay fixed. Dropout is disabled for inference.
-
-The supported activations are ReLU, tanh, sigmoid, leaky ReLU, ReLU6, hardtanh, tanhshrink, softsign, SiLU, hardsigmoid and hardswish. When a pre-initialization graph uses other layers, the reader can evaluate it once with the standalone predictor if all weights and array inputs are fixed across simulations. Dynamic graphs are limited to one million scalar terms. Use small networks in the browser.
-
-### Python
-
-```python
-from pathlib import Path
-from sbmlsim_core import petab
-
-problem = petab.Problem.from_yaml("problem.yaml", parameter_jacobian=True)
-print(problem.networks)
-result = problem.fit({"max_iterations": 50})
-Path("weights.hdf5").write_bytes(problem.network_arrays(result["x"]))
-```
-
-`problem.fit_problem(jacobian="sensitivities")` requests forward sensitivities. The returned fit problem exposes the residuals and Jacobian in search coordinates. For the gradient of the log objective use `-jacobian.T @ residuals`. The evaluation counts simulations that needed central differences in `fallbacks`.
-
-### Accelerated fitting
-
-With the optional `burn` or `cuda` feature, `sbmlsim_core.sciml.PetabObjective` differentiates a sequential dense pre-initialization network with scalar table inputs, no condition changes and constant noise. The mechanistic solver runs on CPU. The default `value_and_grad(x)` includes priors on model parameters, inputs and weights when `has_priors` is true. Use `bounds` for posterior fitting. Use `value_and_grad(x, include_priors=False)` and `likelihood_bounds` to fit only the observations. Values and gradients use physical coordinates.
-
-### WebAssembly
-
-Pass the main YAML name when the bundle includes multiple YAML files. Pass HDF5 as bytes, preserving file names and paths relative to the main YAML. For example, with `files` containing the text files of the problem and a separate weights file:
-
-```js
-files["weights.hdf5"] = new Uint8Array(await (await fetch("weights.hdf5")).arrayBuffer());
-const hybrid = await openPetab({ compiler, runtime, files, yaml: "problem.yaml" });
-try {
-  console.log(hybrid.networks, (await hybrid.evaluate()).llh);
-  const fit = await hybrid.fit({ maxIterations: 10 });
-  const weights = hybrid.networkArrays(fit.x);
-  console.log(weights.byteLength);
-} finally {
-  hybrid.close();
-}
-```
-
-Both exporters combine all fitted and frozen network parameters in one HDF5. Replace the weight entries of `extensions.sciml.array_files` with that file. Retain the input datasets and update fitted scalar model parameters in the parameter table separately. The underlying `petab_open` request supports a JSON header with `binary` pairs of file name and length followed by a zero byte and the concatenated files. Text-only requests still work.
-
-### Larger networks with Burn
-
-The optional native features of `sbmlsim-python` are `burn` for CPU and `cuda` for CPU and CUDA. See [building from source](installation.md) for the prerequisites. Run `uvx maturin build --release --features burn` in the repository root or replace `burn` with `cuda` on a CUDA build host. Install the resulting wheel. Use `device="cpu"` for the Flex backend and `device="cuda:0"` for the first CUDA device. On a CUDA host, run the derivative check with `cargo test -p sbmlsim-burn --features cuda --test ode cuda_rk4_gradients -- --ignored`.
-
-```python
-from scipy.optimize import minimize
-from sbmlsim_core.sciml import PetabObjective
-
-objective = PetabObjective("problem.yaml", device="cpu")
-fit = minimize(
-    objective.value_and_grad,
-    objective.nominal,
-    jac=True,
-    method="L-BFGS-B",
-    bounds=objective.bounds,
-)
-```
-
-This objective supports one sequential dense pre-initialization network with scalar table inputs, outputs targeting the model, no condition changes and constant noise. It minimizes negative log likelihood in physical units, excluding priors. The CPU solver differentiates with respect to the network outputs and direct model parameters. Burn multiplies the output gradients by the network Jacobian in reverse mode. This avoids integrating a sensitivity system per network weight. The SBML simulation stays on CPU.
-
-For a pure neural ODE, `sbmlsim_core.sciml.Network.integrate` solves `dx/dt = NN(x)` for a batch on one device. The dense network must have matching input and output widths. `ode_loss_and_grad` differentiates the mean squared trajectory error through fixed-step RK4. Memory grows with the number of steps. Check convergence by increasing `substeps` and use the adaptive solver for stiff systems.
-
-```python
-import numpy as np
-from sbmlsim_core.sciml import Network
-
-net = Network(1, [(1, "linear")], device="cpu")
-t = np.linspace(0, 1, 11)
-x = np.array([[1.0], [2.0]])
-target = np.exp(-t[:, None, None]) * x
-loss, dx, dw = net.ode_loss_and_grad(x, t, target, weights=[0.0, 0.0], substeps=2)
-```
-
-For standalone NN YAML inference, `sbmlsim_core.sciml.predict` also supports convolution, pooling and normalization variants beyond the hybrid compiler's subset. Dropout defaults to evaluation mode.
+For hybrid models, see [PEtab SciML](petab_sciml.md). The guide covers fitting in Python and the browser, model and network priors, HDF5 export, supported layers and native GPU acceleration.
 
 ## Not supported yet
 

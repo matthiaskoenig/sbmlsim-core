@@ -62,7 +62,7 @@ const { columns, nRows, values } = instance.simulate(request); // values: a Floa
 | --- | --- |
 | Models | [Compiling](docs/compiling.md), [Units](docs/units.md), [Delay equations](docs/delays.md), [Semantics](docs/semantics.md) and known differences, [ODE exports](docs/odes.md) |
 | Simulation | [Simulating](docs/simulating.md) (`model/2`, `simulation/1`), [Scans](docs/scan.md) |
-| Parameter optimization | [Fitting](docs/fitting.md), [Fit problems](docs/fitproblem.md), [PEtab](docs/petab.md), the [PEtab dashboard](https://petab.de/) in the browser |
+| Parameter optimization | [Fitting](docs/fitting.md), [Fit problems](docs/fitproblem.md), [PEtab](docs/petab.md), [PEtab SciML](docs/petab_sciml.md), the [PEtab dashboard](https://petab.de/) in the browser |
 | Uncertainty quantification | [Sensitivity analysis](docs/sensitivity.md), [Sampling](docs/sampling.md), [Uncertainty](docs/uncertainty.md), [Statistics](docs/stats.md) |
 | Figures | [Figures](docs/plot.md), [Charts](docs/chart.md) |
 | Hosts | [Python](docs/python.md), [JavaScript](docs/javascript.md), [Rust](docs/rust.md) |
