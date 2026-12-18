@@ -114,7 +114,9 @@ jobs:
     # running them all in one took seven to eight minutes on the four cores of a runner; together
     # the three run every test of the workspace once (--exclude here, -p there)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A cold all-features build compiles Burn and CUDA before the tests
+    # and can reach 30 minutes during the doctests.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
@@ -141,7 +143,9 @@ jobs:
     # the tests with every feature of the fit, PEtab, the fit problems, the scans and the crates
     # on top of them: the compiler of a page, the python extension and the command line
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A cold all-features build compiles Burn and CUDA before the tests
+    # and can reach 30 minutes during the doctests.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
