@@ -108,11 +108,8 @@ jobs:
       - run: cargo clippy -p sbmlsim-fitproblem --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo test -p sbmlsim-fitproblem --target wasm32-wasip1
   test:
-    # the tests of the workspace with every feature but those of sbmlsim-host (the job test-host)
-    # and of the fit and the crates on top of it (the job test-fit), and the math library. The
-    # tests of the workspace are split over three jobs which run side by side, since building and
-    # running them all in one took seven to eight minutes on the four cores of a runner; together
-    # the three run every test of the workspace once (--exclude here, -p there)
+    # The host, fit and Burn tests run in parallel jobs. CUDA is checked by lint
+    # and tested on a GPU.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -133,13 +130,32 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - run: cargo nextest run --all-features --workspace --exclude sbmlsim-host --exclude sbmlsim-fit --exclude sbmlsim-petab --exclude sbmlsim-fitproblem --exclude sbmlsim-scan --exclude sbmlsim-wasm --exclude sbmlsim-python --exclude sbmlsim-cli
-      - run: cargo test --doc --all-features --workspace --exclude sbmlsim-host --exclude sbmlsim-fit --exclude sbmlsim-petab --exclude sbmlsim-fitproblem --exclude sbmlsim-scan --exclude sbmlsim-wasm --exclude sbmlsim-python --exclude sbmlsim-cli
+      - run: cargo nextest run --all-features --workspace --exclude sbmlsim-burn --exclude sbmlsim-host --exclude sbmlsim-fit --exclude sbmlsim-petab --exclude sbmlsim-fitproblem --exclude sbmlsim-scan --exclude sbmlsim-wasm --exclude sbmlsim-python --exclude sbmlsim-cli
+      - run: cargo test --doc --all-features --workspace --exclude sbmlsim-burn --exclude sbmlsim-host --exclude sbmlsim-fit --exclude sbmlsim-petab --exclude sbmlsim-fitproblem --exclude sbmlsim-scan --exclude sbmlsim-wasm --exclude sbmlsim-python --exclude sbmlsim-cli
       - run: cargo build -p sbmlsim-mathlib --target wasm32-unknown-unknown --release
       - run: cargo test -p sbmlsim-mathlib wasm_has_no_imports
+  test-burn:
+    # Exercise reverse mode and the hybrid objective on CPU without building
+    # the CUDA compiler or browser runtime. These are small numerical tests.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - run: cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p sbmlsim-burn
+      - run: cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p sbmlsim-petab --lib --features burn 'burn::'
   test-fit:
-    # the tests with every feature of the fit, PEtab, the fit problems, the scans and the crates
-    # on top of them: the compiler of a page, the python extension and the command line
+    # Keep the native and browser features. The two optional ML backends
+    # otherwise compile and link into every fit test binary on CPU runners.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -155,7 +171,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       # the cases of PEtab v2 and of its math of the PEtab test suite, which the test of
       # crates/petab runs against its baseline (it skips without them)
-      - run: python3 scripts/petab_testsuite.py download
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/sbmlsim/petab-test-suite
+          key: petab-test-suite-${{ hashFiles('scripts/petab_testsuite.py') }}
+      - run: python3 scripts/petab_testsuite.py download || python3 scripts/petab_testsuite.py download
       # the problems of the PEtab benchmark collection, downloaded and converted to PEtab v2 by
       # sbmlsim, which the test of crates/petab runs against its baseline (it skips without them)
       - uses: astral-sh/setup-uv@v10.4.0
@@ -173,8 +193,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - run: cargo nextest run --all-features -p sbmlsim-fit -p sbmlsim-petab -p sbmlsim-fitproblem -p sbmlsim-scan -p sbmlsim-wasm -p sbmlsim-python -p sbmlsim-cli
-      - run: cargo test --doc --all-features -p sbmlsim-fit -p sbmlsim-petab -p sbmlsim-fitproblem -p sbmlsim-scan -p sbmlsim-wasm -p sbmlsim-python -p sbmlsim-cli
+      - run: cargo nextest run --features sbmlsim-cli/browser,sbmlsim-fitproblem/native -p sbmlsim-fit -p sbmlsim-petab -p sbmlsim-fitproblem -p sbmlsim-scan -p sbmlsim-wasm -p sbmlsim-python -p sbmlsim-cli
+      - run: cargo test --doc --features sbmlsim-cli/browser,sbmlsim-fitproblem/native -p sbmlsim-fit -p sbmlsim-petab -p sbmlsim-fitproblem -p sbmlsim-scan -p sbmlsim-wasm -p sbmlsim-python -p sbmlsim-cli
       # the command line of the build of the tests (`cargo run` of the default features would
       # build it and the crates it depends on once more)
       - run: target/debug/sbmlsim-core simulate crates/host/tests/decay.xml crates/host/tests/decay-model/request.json
@@ -303,7 +323,11 @@ jobs:
       # with the feature native for its command petab, which js/test/petab.test.mjs compares with
       - run: cargo build --release -p sbmlsim-cli --features browser
       # the cases of the PEtab test suite, which js/test/petab.test.mjs runs in the JavaScript host
-      - run: python3 scripts/petab_testsuite.py download
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/sbmlsim/petab-test-suite
+          key: petab-test-suite-${{ hashFiles('scripts/petab_testsuite.py') }}
+      - run: python3 scripts/petab_testsuite.py download || python3 scripts/petab_testsuite.py download
       - name: Export every passing case with the outputs of the wasmtime host (the parity is the job testsuite-parity)
         run: target/release/sbmlsim-core testsuite testdata/cases --model-code wasm --export "$RUNNER_TEMP/export"
       - name: The build tools of the JavaScript host (esbuild of the inline build)
@@ -419,6 +443,7 @@ jobs:
       - wasm32-wasip1
       - test
       - test-fit
+      - test-burn
       - test-host
       - compiler_builds_for_wasm32_unknown_unknown
       - plot_wasm_same_bytes
