@@ -598,8 +598,13 @@ from scipy.optimize import minimize
 from sbmlsim_core.sciml import PetabObjective
 
 objective = PetabObjective("problem.yaml", device="cpu")
-fit = minimize(objective.value_and_grad, objective.nominal, jac=True,
-               method="L-BFGS-B", bounds=objective.bounds)
+fit = minimize(
+    objective.value_and_grad,
+    objective.nominal,
+    jac=True,
+    method="L-BFGS-B",
+    bounds=objective.bounds,
+)
 ```
 
 This objective supports one sequential dense pre-initialization network with scalar table inputs, outputs targeting the model, no condition changes and constant noise. It minimizes negative log likelihood in physical units, excluding priors. The CPU solver differentiates with respect to the network outputs and direct model parameters. Burn multiplies the output gradients by the network Jacobian in reverse mode. This avoids integrating a sensitivity system per network weight. The SBML simulation stays on CPU.
@@ -614,7 +619,7 @@ net = Network(1, [(1, "linear")], device="cpu")
 t = np.linspace(0, 1, 11)
 x = np.array([[1.0], [2.0]])
 target = np.exp(-t[:, None, None]) * x
-loss, dx, dw = net.ode_loss_and_grad(x, t, target, weights=[0., 0.], substeps=2)
+loss, dx, dw = net.ode_loss_and_grad(x, t, target, weights=[0.0, 0.0], substeps=2)
 ```
 
 For standalone NN YAML inference, `sbmlsim_core.sciml.predict` also supports convolution, pooling and normalization variants beyond the hybrid compiler's subset. Dropout defaults to evaluation mode.
