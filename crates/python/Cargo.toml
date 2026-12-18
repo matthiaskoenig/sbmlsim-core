@@ -14,7 +14,13 @@ description = "The python bindings of sbmlsim-core"
 name = "sbmlsim_core"
 crate-type = ["cdylib"]
 
+[features]
+burn = ["dep:sbmlsim-burn", "sbmlsim-petab/burn"]
+cuda = ["burn", "sbmlsim-burn/cuda"]
+
 [dependencies]
+sbmlsim-burn = { path = "../sciml-burn", optional = true }
+sbmlsim-sciml = { path = "../sciml" }
 sbmlsim-c = { path = "../c" }
 anyhow = "1"
 sbmlsim-ode = { path = "../ode", features = ["filesystem"] }

@@ -42,6 +42,8 @@
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
 
 pub mod analyses;
+#[cfg(feature = "burn")]
+pub mod burn;
 pub mod ensemble;
 pub mod hierarchical;
 pub mod likelihood;
@@ -50,6 +52,7 @@ mod plan;
 pub mod problem;
 pub mod results;
 pub mod sample;
+pub mod sciml;
 pub mod select;
 pub mod starts;
 mod tables;

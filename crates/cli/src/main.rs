@@ -199,7 +199,7 @@ struct PetabArgs {
     /// The threads of a fit and a selection; the CPUs of the machine without.
     #[arg(short, long)]
     threads: Option<usize>,
-    /// Samples, predicts an ensemble or selects with the simulations on `engine.wasm`, one
+    /// Evaluates the nominal point, samples, predicts an ensemble or selects on `engine.wasm`, one
     /// after the other as a page does, instead of on the native engine, so the chains and the
     /// bands are the ones of a page to the bit, and the fits of a selection the ones of a page
     /// to the tolerance of the optimizer.
@@ -581,6 +581,25 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
     let executor = sbmlsim_petab::Executor::new(plan)?;
     let loaded = started.elapsed().as_secs_f64();
     let mut x = executor.plan().nominal();
+    #[cfg(feature = "browser")]
+    let evaluation = if args.browser {
+        let plan = executor.plan();
+        let mut instances = browser_instances(plan)?;
+        let results: Vec<_> = plan
+            .simulations
+            .iter()
+            .enumerate()
+            .map(|(i, sim)| {
+                instances[sim.model]
+                    .simulate(&plan.request(i, &x))
+                    .map_err(|error| error.to_string())
+            })
+            .collect();
+        plan.evaluate(&x, &results)
+    } else {
+        executor.evaluate(&x)
+    };
+    #[cfg(not(feature = "browser"))]
     let evaluation = executor.evaluate(&x);
     for (simulation, message) in &evaluation.failures {
         eprintln!("simulation {simulation}: {message}");
@@ -789,6 +808,18 @@ fn write_answer(output: Option<&Path>, json: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Instantiate the same models and solver used by a browser.
+#[cfg(feature = "browser")]
+fn browser_instances(plan: &sbmlsim_petab::Plan) -> anyhow::Result<Vec<sbmlsim_host::Instance>> {
+    let runtime = sbmlsim_host::Runtime::embedded()?;
+    (0..plan.models.len())
+        .map(|k| {
+            let compiled = plan.compile(k)?;
+            runtime.instantiate(&compiled.wasm, &compiled.description)
+        })
+        .collect()
+}
+
 /// Predicts the bands of an ensemble as a page does: the prediction asks for the simulations
 /// of every batch (`EnsembleAsking`, the ask/tell of `compiler.wasm`) and they run one after
 /// the other on instances of `engine.wasm`, the engine of a page, so the bands are the ones of
@@ -800,13 +831,7 @@ fn ensemble_on_engine_wasm(
     request: &sbmlsim_petab::ensemble::EnsembleRequest,
 ) -> anyhow::Result<sbmlsim_petab::ensemble::EnsemblePrediction> {
     use sbmlsim_petab::ensemble::{EnsembleAsk, EnsembleAsking};
-    let runtime = sbmlsim_host::Runtime::embedded()?;
-    let mut instances = (0..plan.models.len())
-        .map(|k| {
-            let compiled = plan.compile(k)?;
-            runtime.instantiate(&compiled.wasm, &compiled.description)
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut instances = browser_instances(plan)?;
     let mut asking = EnsembleAsking::new(plan, &request.members, &request.settings)?;
     loop {
         match asking.ask() {
@@ -839,13 +864,7 @@ fn sample_on_engine_wasm(
 ) -> anyhow::Result<sbmlsim_petab::sample::SampleAnswer> {
     use sbmlsim_petab::sample::{SampleAsk, SampleAsking};
     let began = std::time::Instant::now();
-    let runtime = sbmlsim_host::Runtime::embedded()?;
-    let mut instances = (0..plan.models.len())
-        .map(|k| {
-            let compiled = plan.compile(k)?;
-            runtime.instantiate(&compiled.wasm, &compiled.description)
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut instances = browser_instances(plan)?;
     let mut asking = SampleAsking::new(plan, starts, settings)?;
     loop {
         match asking.ask() {

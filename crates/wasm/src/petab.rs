@@ -104,6 +104,9 @@ impl Hierarchy {
 struct OpenRequest {
     yaml: String,
     files: HashMap<String, String>,
+    /// Name and length of each binary file after the NUL-terminated JSON header.
+    #[serde(default)]
+    binary: Vec<(String, usize)>,
     #[serde(default)]
     options: OpenOptions,
 }
@@ -217,12 +220,27 @@ pub(crate) fn point(plan: &Plan, x: Option<Vec<f64>>) -> Result<Vec<f64>, String
 ///
 /// A request which is no such JSON and a problem which is not read or planned.
 pub fn open(request: &[u8]) -> Result<String, String> {
-    let request: OpenRequest = serde_json::from_slice(request).map_err(|err| err.to_string())?;
-    let files: HashMap<String, Vec<u8>> = request
+    let mut parts = request.splitn(2, |b| *b == 0);
+    let request: OpenRequest =
+        serde_json::from_slice(parts.next().unwrap_or_default()).map_err(|err| err.to_string())?;
+    let mut bytes = parts.next().unwrap_or_default();
+    let mut files: HashMap<String, Vec<u8>> = request
         .files
         .into_iter()
         .map(|(name, text)| (name, text.into_bytes()))
         .collect();
+    for (name, length) in request.binary {
+        let (file, rest) = bytes
+            .split_at_checked(length)
+            .ok_or_else(|| format!("truncated binary file '{name}'"))?;
+        if files.insert(name.clone(), file.to_vec()).is_some() {
+            return Err(format!("duplicate file '{name}'"));
+        }
+        bytes = rest;
+    }
+    if !bytes.is_empty() {
+        return Err("unclaimed binary data".into());
+    }
     let mut options = Options::default();
     let o = request.options;
     options.seed = o.seed;
@@ -280,6 +298,7 @@ pub fn open(request: &[u8]) -> Result<String, String> {
     let estimated = plan.estimated();
     let numbers = |values: Vec<f64>| Value::Array(values.into_iter().map(number).collect());
     let mut summary = json!({
+        "networks": problem.networks.iter().map(|n| &n.summary).collect::<Vec<_>>(),
         "models": plan.models.iter().map(|model| model.id.clone()).collect::<Vec<_>>(),
         "parameters": estimated
             .iter()
@@ -826,6 +845,38 @@ pub unsafe extern "C" fn petab_model(handle: usize, k: usize, out: *mut usize) -
             0
         }
     }
+}
+
+/// Export fitted and frozen SciML parameters to a single HDF5 buffer.
+///
+/// # Safety
+///
+/// As [`petab_open`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petab_network_arrays(
+    handle: usize,
+    pointer: *const u8,
+    len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented.
+    let input = unsafe { bytes(pointer, len) };
+    let result = with_plan(handle, |plan| {
+        let point = point(
+            plan,
+            serde_json::from_slice(input).map_err(|e| e.to_string())?,
+        )?;
+        plan.network_arrays(&point).map_err(|e| e.to_string())
+    });
+    let (status, data) = match result {
+        Ok(data) => (1, data),
+        Err(message) => (0, message.into_bytes()),
+    };
+    // SAFETY: the caller provides two words for the buffer.
+    unsafe {
+        give(data, out);
+    }
+    status
 }
 
 /// [`requests`] of the C ABI, with the two words of [`petab_open`] at `out`.

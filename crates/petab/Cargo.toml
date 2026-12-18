@@ -11,6 +11,8 @@ authors.workspace = true
 description = "PEtab v2 in sbmlsim-core: the reader of a problem, its plan of simulations and its likelihood, and its execution and fit on the engine"
 
 [features]
+burn = ["native", "dep:sbmlsim-burn"]
+cuda = ["burn", "sbmlsim-burn/cuda"]
 default = ["native"]
 wasm-runtime = ["native", "sbmlsim-host/wasm-runtime"]
 # the execution of a problem on the engine of `sbmlsim-host` and its fit with the optimizers of
@@ -19,6 +21,8 @@ wasm-runtime = ["native", "sbmlsim-host/wasm-runtime"]
 native = ["dep:sbmlsim-host", "sbmlsim-fit/native", "dep:sbmlsim-batch", "dep:rayon"]
 
 [dependencies]
+sbmlsim-burn = { path = "../sciml-burn", optional = true }
+sbmlsim-sciml = { path = "../sciml" }
 sbmlsim-abi = { path = "../abi" }
 # the augmented models of a problem are compiled from their documents
 sbmlsim-compiler = { path = "../compiler" }

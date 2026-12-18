@@ -8,8 +8,9 @@
 // `sbmlsim-petab` natively, its simulations on `engine.wasm` in wasmtime): the summary is the
 // same Rust in both, every transcendental of libm. The native engine of
 // `Executor::predict_ensemble` is another build of the integrator, whose steps may differ from
-// those of `engine.wasm` (by up to 1e-8 relative of a value of Boehm, within the tolerances
-// of the integrator), so a page is compared with the native bands within 1e-6. The problems are the
+// those of `engine.wasm`. The lower observation bands amplify small differences in
+// simulated state. Integrate both at 1e-10 relative tolerance and compare native
+// bands within 1e-6. The problems are the
 // conversion problem of the live demo of the documentation and the benchmark problem of Boehm
 // et al. 2014 (`testdata/petab`). The comparison needs a command line built with
 // the features `native` and `browser`, which CI builds.
@@ -47,6 +48,8 @@ function compiler() {
   return compilerPromise;
 }
 
+const integration = { relativeTolerance: 1e-10, absoluteTolerance: 1e-13 };
+
 /** The answer of the command line to a request of an ensemble, on `engine.wasm` with `browser`. */
 function cliEnsemble(directory, request, browser) {
   const scratch = tempDir("sbmlsim-core-ensemble-");
@@ -55,6 +58,7 @@ function cliEnsemble(directory, request, browser) {
     const output = path.join(scratch, "answer.json");
     writeFileSync(input, JSON.stringify(request));
     const args = ["petab", path.join(directory, "problem.yaml"), "--ensemble", input, "-o", output];
+    args.push("--relative-tolerance", String(integration.relativeTolerance), "--absolute-tolerance", String(integration.absoluteTolerance));
     if (browser) args.push("--browser");
     execFileSync(cli(), args, { stdio: ["ignore", "ignore", "pipe"] });
     return JSON.parse(readFileSync(output, "utf8"));
@@ -128,8 +132,8 @@ test("a page predicts the bands of the command line to the bit", async (t) => {
   t.after(() => pool.close());
   for (const directory of [DEMO, BOEHM]) {
     const files = filesOf(directory);
-    const here = await openPetab({ compiler: await compiler(), runtime, files });
-    const there = await openPetab({ compiler: await compiler(), pool, files });
+    const here = await openPetab({ compiler: await compiler(), runtime, files, options: integration });
+    const there = await openPetab({ compiler: await compiler(), pool, files, options: integration });
     try {
       const members = membersAround(here.nominal, 23);
       const weights = members.map((_, k) => 1 + (k % 4));

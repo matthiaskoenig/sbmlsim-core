@@ -311,6 +311,7 @@ pub struct SensitivityLink {
 /// A problem translated into simulations of the engine.
 #[derive(Debug, Clone)]
 pub struct Plan {
+    pub(crate) datasets: Vec<crate::sciml::Dataset>,
     /// The parameters of the parameter table, in its order.
     pub parameters: Vec<PlanParameter>,
     /// The models.
@@ -464,7 +465,7 @@ fn read_extension(content: &serde_json::Value) -> Result<SbmlsimExtension, Petab
 }
 
 /// The math of a cell of a table, with the aliases of the mapping table resolved.
-fn formula(text: &str, aliases: &HashMap<String, String>) -> Result<Node, PetabError> {
+pub(crate) fn formula(text: &str, aliases: &HashMap<String, String>) -> Result<Node, PetabError> {
     let node = math::parse(text)?;
     Ok(math::substitute(&node, &|symbol| {
         aliases.get(symbol).map(|id| Node::Symbol(id.clone()))
@@ -557,7 +558,7 @@ impl Plan {
                 if options.extension == ExtensionPolicy::Read {
                     extension = read_extension(&block.content)?;
                 }
-            } else if block.required && !options.ignore_unknown_extensions {
+            } else if name != "sciml" && block.required && !options.ignore_unknown_extensions {
                 return Err(PetabError::Unsupported(format!(
                     "the problem requires the extension '{name}' {}",
                     block.version
@@ -598,6 +599,7 @@ impl Plan {
         let resolve = |id: &str| aliases.get(id).cloned().unwrap_or_else(|| id.to_string());
 
         // the parameters
+        let scales = crate::sciml::scales(problem);
         let mut parameters = Vec::with_capacity(problem.parameters.len());
         let mut by_target: HashMap<String, usize> = HashMap::new();
         for row in &problem.parameters {
@@ -635,7 +637,8 @@ impl Plan {
                     .scales
                     .get(&row.id)
                     .copied()
-                    .or(extension.parameter_scale),
+                    .or(extension.parameter_scale)
+                    .or_else(|| scales.get(row.id.as_str()).copied()),
             });
         }
 
@@ -653,10 +656,14 @@ impl Plan {
         // is none of
         let mut originals: Vec<HashSet<String>> = Vec::with_capacity(problem.models.len());
         for model in &problem.models {
-            let document = sbmlsim_sbml::read(&model.sbml).map_err(|err| PetabError::Compile {
-                model: model.id.clone(),
-                message: err.to_string(),
-            })?;
+            let mut document =
+                sbmlsim_sbml::read(&model.sbml).map_err(|err| PetabError::Compile {
+                    model: model.id.clone(),
+                    message: err.to_string(),
+                })?;
+            for network in &problem.networks {
+                network.compile(&mut document, &aliases)?;
+            }
             let mut known = entities(&document);
             let taken: HashSet<String> = known.keys().cloned().collect();
             originals.push(taken.clone());
@@ -1213,6 +1220,11 @@ impl Plan {
             })
             .collect();
         Ok(Plan {
+            datasets: problem
+                .networks
+                .iter()
+                .flat_map(|network| network.datasets.iter().cloned())
+                .collect(),
             parameters,
             models,
             simulations,

@@ -63,6 +63,8 @@ mod allocator {
     pub const NAME: &str = "system";
 }
 
+#[cfg(feature = "burn")]
+mod burn;
 mod chaos;
 mod compile;
 mod errors;
@@ -76,6 +78,7 @@ mod plot;
 mod runtime;
 mod sampling;
 mod scan;
+mod sciml;
 mod sensitivity;
 mod simulate;
 mod stats;
@@ -154,6 +157,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("REFERENCES_CONTRACT", sbmlsim_scan::REFERENCES_CONTRACT)?;
     m.add_function(wrap_pyfunction!(scan::scan_references_request, m)?)?;
     m.add_function(wrap_pyfunction!(scan::scan_references_of, m)?)?;
+    #[cfg(feature = "burn")]
+    m.add_class::<burn::BurnNetwork>()?;
+    #[cfg(feature = "burn")]
+    m.add_class::<burn::BurnObjective>()?;
     m.add_class::<CompiledModel>()?;
     m.add_class::<Runtime>()?;
     m.add_class::<LoadedModel>()?;
@@ -174,6 +181,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ODE_CONTRACT", sbmlsim_ode::ODE_CONTRACT)?;
     m.add_class::<ode::EquationSystem>()?;
     m.add_function(wrap_pyfunction!(compile_sbml, m)?)?;
+    m.add_function(wrap_pyfunction!(sciml::sciml_predict, m)?)?;
+    m.add_function(wrap_pyfunction!(sciml::sciml_nominal, m)?)?;
+    m.add_function(wrap_pyfunction!(sciml::sciml_layer, m)?)?;
     m.add_function(wrap_pyfunction!(info::model_info, m)?)?;
     m.add_function(wrap_pyfunction!(info::flatten_comp, m)?)?;
     m.add_function(wrap_pyfunction!(info::with_parameters, m)?)?;

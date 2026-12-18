@@ -8,7 +8,7 @@
 // ones of `python scripts/petab_testsuite.py download` (`~/.cache/sbmlsim/petab-test-suite/
 // <commit>`, or `SBMLSIM_PETAB_SUITE_PATH`); without them those tests skip, unless
 // `SBMLSIM_CORE_REQUIRE_CASES` is set, as CI sets it. The comparison with the command line
-// needs one built with the feature `native` (its command `petab`), which CI builds.
+// needs one built with the feature `browser` (its command `petab --browser`), which CI builds.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -365,28 +365,27 @@ test("the inline build of the python package evaluates a problem with the bits o
   }
 });
 
-/** Whether the command line has the command `petab` (a build with the feature `native`). */
+/** Whether the command line has the command `petab --browser`. */
 function cliHasPetab() {
   try {
-    execFileSync(cli(), ["petab", "--help"], { stdio: "ignore" });
-    return true;
+    return execFileSync(cli(), ["petab", "--help"], { encoding: "utf8" }).includes("--browser");
   } catch {
     return false;
   }
 }
 
-test("a page evaluates a problem with the bits of the command line", async (t) => {
+test("a page evaluates a problem with the bits of the command line on engine.wasm", async (t) => {
   if (!cliHasPetab()) {
     if (process.env.SBMLSIM_CORE_REQUIRE_CASES) {
-      throw new Error("the command line has no command petab: build it with --features native");
+      throw new Error("build the command line with --features browser for petab --browser");
     }
-    t.skip("the command line has no command petab (build it with --features native)");
+    t.skip("build the command line with --features browser for petab --browser");
     return;
   }
   const dir = tempDir("sbmlsim-core-petab-");
   for (const [name, text] of Object.entries(files())) writeFileSync(path.join(dir, name), text);
   const table = path.join(dir, "simulations.tsv");
-  const output = execFileSync(cli(), ["petab", path.join(dir, "problem.yaml"), "--simulations", table], {
+  const output = execFileSync(cli(), ["petab", path.join(dir, "problem.yaml"), "--browser", "--simulations", table], {
     encoding: "utf8",
   });
   const field = (name) => Number(new RegExp(`${name} (\\S+?),? `).exec(output)[1]);
