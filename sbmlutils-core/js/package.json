@@ -1,0 +1,32 @@
+{
+  "name": "@sbmlutils/core",
+  "version": "0.1.0",
+  "description": "Build, inspect, edit and check SBML with Rust and WebAssembly",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matthiaskoenig/sbmlsim-core.git",
+    "directory": "sbmlutils-core/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.mts",
+    "runtime/sbmlutils-core.wasm",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/core.test.mjs",
+    "prepack": "node build.mjs"
+  }
+}

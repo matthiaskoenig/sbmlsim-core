@@ -3,10 +3,13 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from os import PathLike
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Literal, SupportsFloat, TypedDict, overload
 
 import numpy
 import numpy.typing
+
+sbml: ModuleType
 
 COLOR_SCALES: list[str]
 """The names of the colour scales of the figures, every map followed by its reversal `<name>_r`.
@@ -1149,6 +1152,11 @@ def compile_sbml(
     `X__value + X__slope * (time - driven__t_ref)` of three parameters, with the accumulator
     state `X__exchange`. `cache_dir` optionally reuses portable compiler artifacts.
     """
+
+def validate_sbml(
+    sbml: str, *, sources: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Run partial Level 3 Core checks. Use libSBML for comprehensive validation."""
 
 def model_info(
     sbml: str, *, sources: Callable[[str], str] | None = None

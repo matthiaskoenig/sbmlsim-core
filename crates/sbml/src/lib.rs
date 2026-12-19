@@ -255,6 +255,22 @@ pub fn flatten_comp(
     }
 }
 
+/// Flatten a parsed composition with a work budget in estimated bytes of instantiated
+/// model trees. Each copy is counted, including elements removed by deletions. This
+/// bounds repeated expansion independently of the nesting and source size limits.
+pub fn flatten_comp_bounded(
+    doc: &roxmltree::Document,
+    sources: &dyn Fn(&str) -> Result<String, String>,
+    budget: usize,
+) -> Result<String, ReadError> {
+    if deeper_than(doc.input_text(), MAX_XML_DEPTH).is_some() {
+        return Err(ReadError::Xml(
+            "document exceeds the XML depth limit".into(),
+        ));
+    }
+    comp::flatten_bounded(doc, Some(sources), Some(budget))
+}
+
 /// The deepest nesting of elements a document may have: the structure of SBML around a math
 /// (`sbml`, `model`, a list, an element, a part of it such as `trigger`, `math`), annotations
 /// and notes, and [`math::MAX_MATH_DEPTH`] below the math. The XML parser recurses once per

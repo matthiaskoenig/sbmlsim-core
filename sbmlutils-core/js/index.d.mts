@@ -1,0 +1,251 @@
+export interface Metadata {
+  id?: string;
+  name?: string;
+  meta_id?: string;
+  sbo_term?: number;
+}
+
+interface Named extends Metadata {
+  id: string;
+}
+
+export interface Parameter extends Named {
+  value?: number;
+  units?: string;
+  constant?: boolean;
+}
+
+export interface Compartment extends Named {
+  size?: number;
+  spatial_dimensions?: number;
+  units?: string;
+  constant?: boolean;
+}
+
+export interface Species extends Named {
+  compartment: string;
+  initial_amount?: number;
+  initial_concentration?: number;
+  substance_units?: string;
+  conversion_factor?: string;
+  constant?: boolean;
+  boundary_condition?: boolean;
+  has_only_substance_units?: boolean;
+}
+
+interface Modifier extends Metadata {
+  species: string;
+}
+
+interface Reference extends Modifier {
+  stoichiometry?: number;
+  constant?: boolean;
+}
+
+export interface Reaction extends Named {
+  compartment?: string;
+  reversible?: boolean;
+  reactants?: readonly Reference[];
+  products?: readonly Reference[];
+  modifiers?: readonly Modifier[];
+  math?: string;
+  kinetic_law_metadata?: Metadata;
+  local_parameters?: readonly Omit<Parameter, "constant">[];
+}
+
+export interface Event extends Metadata {
+  trigger_metadata?: Metadata;
+  delay_metadata?: Metadata;
+  priority_metadata?: Metadata;
+  trigger: string;
+  initial_value?: boolean;
+  persistent?: boolean;
+  use_values_from_trigger_time?: boolean;
+  delay?: string;
+  priority?: string;
+  assignments?: readonly (Metadata & { variable: string; math: string })[];
+}
+
+export interface UnitDefinition extends Named {
+  factors: readonly { kind: string; exponent?: number; scale?: number; multiplier?: number }[];
+}
+
+export type Rule = Metadata & (
+  | { kind: "assignment" | "rate"; variable: string; math: string }
+  | { kind: "algebraic"; math: string }
+);
+
+export interface Model extends Named {
+  version?: 1 | 2;
+  document_notes?: string;
+  time_units?: string;
+  length_units?: string;
+  area_units?: string;
+  volume_units?: string;
+  extent_units?: string;
+  substance_units?: string;
+  conversion_factor?: string;
+  units?: readonly UnitDefinition[];
+  compartments?: readonly Compartment[];
+  species?: readonly Species[];
+  parameters?: readonly Parameter[];
+  functions?: readonly (Named & { arguments?: readonly string[]; math: string })[];
+  assignments?: readonly (Metadata & { symbol: string; math: string })[];
+  rules?: readonly Rule[];
+  constraints?: readonly (Metadata & { math: string; message?: string })[];
+  reactions?: readonly Reaction[];
+  events?: readonly Event[];
+}
+
+export type DecodedModel = Model & Required<Pick<Model,
+  "version" | "units" | "compartments" | "species" | "parameters" | "functions" |
+  "assignments" | "rules" | "constraints" | "reactions" | "events"
+>>;
+
+export type Edit =
+  | { op: "set_parameter"; id: string; value: number }
+  | { op: "add_parameter"; id: string; value: number; units?: string; constant?: boolean }
+  | { op: "set_compartment"; id: string; size: number }
+  | { op: "set_species"; id: string; initial_amount: number; initial_concentration?: never }
+  | { op: "set_species"; id: string; initial_concentration: number; initial_amount?: never }
+  | { op: "set_name"; id: string; name: string }
+  | { op: "set_units"; id: string; units: string };
+
+export interface ValidationFinding {
+  code: number;
+  severity: "error" | "warning";
+  line: number;
+  column: number;
+  element: string;
+  id: string | null;
+  message: string;
+}
+
+/** Partial checks only. Use libSBML for a full validation verdict. */
+export interface ValidationReport {
+  profile: "sbml-core/1";
+  complete: false;
+  findings: ValidationFinding[];
+  skipped: string[];
+  truncated: boolean;
+  hierarchy?:
+    | { status: "flattened"; report: ValidationReport }
+    | { status: "unresolved"; source: string }
+    | { status: "failed"; message: string };
+}
+
+export type Request = { contract?: "sbmlutils/1" } & (
+  | { op: "build"; model: Model }
+  | { op: "merge"; models: readonly Model[] }
+  | { op: "edit"; xml: string; edits: readonly Edit[] }
+  | { op: "inspect"; xml: string }
+  | { op: "decode"; xml: string }
+  | { op: "validate"; xml: string; sources?: Readonly<Record<string, string>> }
+  | { op: "summary"; xml: string }
+);
+
+export type Result<T extends Request> = T extends { op: "summary" } ? Summary :
+  T extends { op: "validate" } ? ValidationReport :
+  T extends { op: "decode" } ? DecodedModel :
+  T extends { op: "inspect" } ? Inspection : string;
+
+export interface SbmlUtils {
+  build(model: Model): string;
+  merge(models: readonly Model[]): string;
+  edit(xml: string, edits: readonly Edit[]): string;
+  inspect(xml: string): Inspection;
+  decode(xml: string): DecodedModel;
+  validate(xml: string, sources?: Readonly<Record<string, string>>): ValidationReport;
+  summary(xml: string): Summary;
+  run<T extends Request>(request: T): Result<T>;
+}
+
+export type ErrorKind = "request" | "unsupported" | "invalid" | "limit";
+
+export class SbmlError extends Error {
+  constructor(kind: ErrorKind, message: string);
+  readonly kind: ErrorKind;
+}
+
+export function createSbmlUtils(source?: WebAssembly.Module | BufferSource | URL | string): Promise<SbmlUtils>;
+
+interface DocumentInfo {
+  level: number;
+  version: number;
+  packages: { name: string; prefix: string; version: number; required: boolean }[];
+}
+
+interface InspectedElement {
+  id: string | null;
+  name?: string;
+  meta_id?: string;
+  sbo_term?: string;
+  notes?: string;
+  annotation?: string;
+  package_attributes?: { namespace: string | null; name: string; value: string }[];
+}
+
+type Scalar = number | "INF" | "-INF" | "NaN" | null;
+type Inspected<T> = InspectedElement & {
+  [K in Exclude<keyof T, keyof Named>]-?: Required<T>[K] extends number ? Scalar : Required<T>[K] | null;
+};
+type MathElement = InspectedElement & { math: string | null };
+
+export interface InspectedModel extends InspectedElement {
+  time_units: string | null;
+  length_units: string | null;
+  area_units: string | null;
+  volume_units: string | null;
+  extent_units: string | null;
+  substance_units: string | null;
+  conversion_factor: string | null;
+  units: (InspectedElement & {
+    factors: { kind: string; exponent: Scalar; scale: number | null; multiplier: Scalar }[];
+  })[];
+  compartments: Inspected<Compartment>[];
+  parameters: Inspected<Parameter>[];
+  species: Inspected<Species>[];
+  functions: MathElement[];
+  assignments: (MathElement & { symbol: string | null })[];
+  rules: (MathElement & { kind: Rule["kind"]; variable: string | null })[];
+  constraints: (MathElement & { message: string | null })[];
+  reactions: (InspectedElement & {
+    reversible: boolean | null;
+    fast: boolean | null;
+    compartment: string | null;
+    reactants: Inspected<Reference>[];
+    products: Inspected<Reference>[];
+    modifiers: Inspected<Modifier>[];
+    math?: string | null;
+    local_parameters?: Inspected<Omit<Parameter, "constant">>[];
+  })[];
+  events: (InspectedElement & {
+    use_values_from_trigger_time: boolean | null;
+    trigger?: string | null;
+    initial_value?: boolean | null;
+    persistent?: boolean | null;
+    delay?: string | null;
+    priority?: string | null;
+    assignments: (MathElement & { variable: string | null })[];
+  })[];
+}
+
+export interface Inspection extends InspectedModel, DocumentInfo {
+  model_definitions: InspectedModel[];
+}
+
+export interface Summary extends DocumentInfo {
+  id: string | null;
+  name: string | null;
+  model_definitions: number;
+  units: number;
+  compartments: number;
+  species: number;
+  parameters: number;
+  reactions: number;
+  rules: number;
+  events: number;
+  assignments: number;
+  functions: number;
+  constraints: number;
+}

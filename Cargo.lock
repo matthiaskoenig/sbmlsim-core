@@ -6875,6 +6875,8 @@ dependencies = [
  "sbmlsim-stats",
  "sbmlsim-thin",
  "sbmlsim-units",
+ "sbmlsim-utils",
+ "sbmlutils-core",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -6989,6 +6991,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbmlsim-utils"
+version = "0.96.0"
+dependencies = [
+ "roxmltree",
+ "sbmlsim-document",
+ "sbmlsim-reader",
+ "sbmlsim-sbml",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sbmlsim-wasm"
 version = "0.96.0"
 dependencies = [
@@ -7006,6 +7021,15 @@ dependencies = [
  "sbmlsim-stats",
  "sbmlsim-units",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sbmlutils-core"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+ "sbmlsim-utils",
  "serde_json",
 ]
 

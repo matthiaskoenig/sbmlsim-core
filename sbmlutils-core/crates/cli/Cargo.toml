@@ -1,0 +1,15 @@
+[package]
+name = "sbmlutils-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "JSON command line for SBML generation and manipulation"
+publish.workspace = true
+
+[dependencies]
+sbmlutils-core.workspace = true
+
+[[bin]]
+name = "sbmlutils"
+path = "src/main.rs"

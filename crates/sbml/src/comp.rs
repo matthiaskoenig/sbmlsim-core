@@ -246,6 +246,25 @@ impl El {
         self.children = vec![Item::Text(text.to_string())];
     }
 
+    // Charge before expanding children. Repeated instantiations consume the
+    // budget even when replacements later remove the copied elements.
+    fn charge(&self, remaining: &mut usize, prefix: usize) -> Result<(), ReadError> {
+        let mut size = 128 + self.name.len() + prefix;
+        for a in &self.attrs {
+            size += 64 + a.name.len() + a.value.len() + prefix;
+        }
+        for item in &self.children {
+            match item {
+                Item::Text(t) => size += t.len(),
+                Item::El(e) => e.charge(remaining, prefix)?,
+            }
+        }
+        *remaining = remaining
+            .checked_sub(size)
+            .ok_or_else(|| err("model expansion limit exceeded"))?;
+        Ok(())
+    }
+
     /// Gives every element a handle of its own.
     fn number(&mut self, next: &mut usize) {
         *next += 1;
@@ -271,10 +290,30 @@ impl El {
 
     /// Removes the element of a handle below this one, `false` when there is none.
     fn remove(&mut self, handle: usize) -> bool {
-        let before = self.children.len();
-        self.children
-            .retain(|c| !matches!(c, Item::El(e) if e.handle == handle));
-        before != self.children.len() || self.elements_mut().any(|e| e.remove(handle))
+        for i in 0..self.children.len() {
+            let Item::El(child) = &mut self.children[i] else {
+                continue;
+            };
+            if child.handle == handle {
+                self.children.remove(i);
+                return true;
+            }
+            if child.remove(handle) {
+                // In Level 3 Version 1, deleting the last member must also
+                // remove its list. Preserve unrelated lists and metadata.
+                if child.name.starts_with("listOf")
+                    && child.ns.as_deref().is_some_and(is_sbml_ns)
+                    && child
+                        .children
+                        .iter()
+                        .all(|c| matches!(c, Item::Text(t) if t.trim().is_empty()))
+                {
+                    self.children.remove(i);
+                }
+                return true;
+            }
+        }
+        false
     }
 
     /// Removes the elements and attributes of the package.
@@ -862,6 +901,9 @@ struct Flattener<'a> {
     /// The documents by their path, read once.
     paths: HashMap<String, usize>,
     next: usize,
+    // Optional work budget for validation of untrusted, potentially exponential trees.
+    remaining: Option<usize>,
+    prefix_bytes: usize,
     /// The element which replaced an element, by their handles.
     replaced: HashMap<usize, usize>,
     /// The models being flattened, by their document and id, which stops a cycle.
@@ -933,6 +975,9 @@ impl Flattener<'_> {
                 "the document '{path}' of the external model definition '{id}': {message}"
             ))
         })?;
+        if crate::deeper_than(&text, crate::MAX_XML_DEPTH).is_some() {
+            return Err(err("external document exceeds the XML depth limit"));
+        }
         let parsed = roxmltree::Document::parse(&text)
             .map_err(|e| err(format!("the document '{path}' is no XML: {e}")))?;
         let root = El::from_xml(parsed.root_element());
@@ -1058,6 +1103,9 @@ impl Flattener<'_> {
     }
 
     fn flatten_model(&mut self, doc: usize, model: &mut El) -> Result<Scope, ReadError> {
+        if let Some(remaining) = &mut self.remaining {
+            model.charge(remaining, self.prefix_bytes)?;
+        }
         model.number(&mut self.next);
         let mut scope = Scope::of(model);
 
@@ -1081,7 +1129,9 @@ impl Flattener<'_> {
                 .comp_attr("modelRef")
                 .ok_or_else(|| err(format!("the submodel '{sid}' has no comp:modelRef")))?;
             let (definition_doc, definition) = self.definition(doc, model_ref)?;
+            self.prefix_bytes += sid.len() + 2;
             let (mut instance, sub_scope) = self.flatten(definition_doc, definition)?;
+            self.prefix_bytes -= sid.len() + 2;
 
             // the ids of the instance get the prefix of the submodel, the ones of the elements
             // the deletions remove as well, so a reference to a deleted element names the
@@ -1385,6 +1435,14 @@ pub(crate) fn flatten(
     doc: &roxmltree::Document,
     sources: Option<Sources>,
 ) -> Result<String, ReadError> {
+    flatten_bounded(doc, sources, None)
+}
+
+pub(crate) fn flatten_bounded(
+    doc: &roxmltree::Document,
+    sources: Option<Sources>,
+    remaining: Option<usize>,
+) -> Result<String, ReadError> {
     let mut root = El::from_xml(doc.root_element());
     let core = root.ns.clone().unwrap_or_default();
     let model = root
@@ -1401,6 +1459,8 @@ pub(crate) fn flatten(
         }],
         paths: HashMap::new(),
         next: 0,
+        remaining,
+        prefix_bytes: 0,
         replaced: HashMap::new(),
         stack: Vec::new(),
     };

@@ -1,0 +1,13 @@
+[package]
+name = "sbmlutils-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Portable SBML authoring, editing and validation API"
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sbmlsim-utils.workspace = true
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"], optional = true }

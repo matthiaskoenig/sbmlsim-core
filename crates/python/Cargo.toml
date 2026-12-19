@@ -44,6 +44,8 @@ sbmlsim-scan = { path = "../scan" }
 sbmlsim-fitproblem = { path = "../fitproblem", features = ["native"] }
 sbmlsim-compiler = { path = "../compiler" }
 # the reader of SBML and the information sbmlsim reads of a model (`model_info`)
+sbmlsim-utils = { path = "../sbmlutils" }
+sbmlutils-core = { path = "../../sbmlutils-core/crates/core", features = ["pyo3"] }
 sbmlsim-sbml = { path = "../sbml" }
 sbmlsim-ir = { path = "../ir" }
 # the figures: their SVG, PNG, geometry and picks (`figure/1`)
