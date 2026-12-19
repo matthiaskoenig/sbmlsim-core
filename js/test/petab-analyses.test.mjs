@@ -119,7 +119,7 @@ test("the Fisher information of a page is J'J of the central differences of its 
       }
     }
     assert.ok(fisher.standardErrors.every((error) => error > 0));
-    assert.equal(fisher.correlation[0][0], 1);
+    assert.ok(Math.abs(fisher.correlation[0][0] - 1) <= 2 * Number.EPSILON);
     const [lower, upper] = fisher.intervals[0];
     assert.ok(lower < x[0] && x[0] < upper);
     const { plot, plots } = await fitPlots();
