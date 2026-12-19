@@ -3,7 +3,7 @@
 `scripts/bench_figure.py` draws the figure of `docs/benchmarks.md` with matplotlib, which the
 tests do not need: the module imports it only to draw, so the generated parts of the page, the
 record of the run, the spreads of the cells, the relative times and the geometric means are
-tested on the committed data `bench/hosts.json` alone.
+tested on the committed data in `bench/hosts.json` and `bench/hosts-models.json`.
 """
 
 from __future__ import annotations
@@ -49,13 +49,15 @@ def test_the_page_starts_with_the_build_the_data_records() -> None:
     measured = data["measured"]
     lines = (ROOT / "docs" / "benchmarks.md").read_text(encoding="utf-8").splitlines()
     assert lines[0] == "# Benchmarks"
-    assert lines[2] == bench.MARKER.format("version")
+    assert lines[2] == bench.MARKER.format(DATA.name, "version")
     version = measured["sbmlsim_core_version"]
-    assert lines[3].startswith(f"**Measured with sbmlsim-core [{version}](")
+    assert lines[3].startswith(f"**sbmlsim-core [{version}](")
     assert f"commit [{measured['commit'][:7]}](" in lines[3]
-    assert measured["date"][:10] in lines[3]
-    for tool in ("roadrunner", "node", "chrome"):
-        assert measured["tools"][tool] in lines[3]
+    header = "\n".join(lines[3 : lines.index(bench.END)])
+    assert measured["date"][:10] in header
+    assert measured["native_backend"].upper() in header
+    for tool in ("libroadrunner", "python", "numpy", "node", "chrome"):
+        assert measured["tools"][tool] in header
     # the measured binary and the checkout it was built from agree, without local changes
     assert re.fullmatch(r"\d+\.\d+\.\d+", version)
     assert re.fullmatch(r"[0-9a-f]{40}", measured["commit"])
@@ -87,8 +89,11 @@ def test_data_without_the_record_of_its_run_is_refused(
         bench.read_data(path)
 
 
-def test_every_cell_has_the_rounds_of_its_spread() -> None:
-    cells, _models, data = bench.read_data(DATA)
+@pytest.mark.parametrize(
+    "path", [DATA, bench.LOCAL_DATA, DATA.with_name("hosts-c-dev.json")]
+)
+def test_every_cell_has_the_rounds_of_its_spread(path: Path) -> None:
+    cells, _models, data = bench.read_data(path)
     for cell in cells:
         assert len(cell.rounds) == data["measured"]["rounds"]
         assert cell.q1 <= cell.ms <= cell.q3
