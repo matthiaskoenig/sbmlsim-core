@@ -1,19 +1,24 @@
 # PEtab SciML
 
+![PEtab SciML](images/petab-sciml/logo_light.png#only-light){ width="228" height="84" }
+![PEtab SciML](images/petab-sciml/logo_dark.png#only-dark){ width="228" height="84" }
+
 [PEtab SciML](https://petab-sciml.readthedocs.io/latest/format.html) connects neural networks to [PEtab v2](petab.md) models. A network can set an initial value, change a rate during integration or predict an observable. Rust reads the files, solves the SBML model and fits the parameters.
 
 [Fit a decay model in your browser](https://petab.de/?example=sciml_decay) or [run a saved problem in Python](#fit-a-problem-in-python). To create a problem or edit its tables, see [PEtab SciML in sbmlsim](https://matthiaskoenig.github.io/sbmlsim/petab_sciml/).
 
 ## Support status
 
-| Workflow | Available in 0.94.0 | New in 0.95.0 |
-| --- | --- | --- |
-| Native CPU | Fitting with priors, sensitivities and HDF5 export | Individual weight settings and more hybrid layers |
-| Browser | WebAssembly fits and HDF5 export | Updated CPU reader and layers |
-| Burn on CPU or CUDA | Dense networks, likelihood gradients and neural ODEs | Posterior values and gradients |
-| Standalone prediction | NN YAML inference, including convolution, pooling and normalization | Reuse for fixed initial networks |
+| Workflow | Supported in sbmlsim-core 0.96.0 |
+| --- | --- |
+| [Hybrid models](#hybrid-layers-and-limits) | Load a PEtab SciML 0.1.0 problem with one SBML model, network YAML and HDF5 arrays. Use network outputs for initial values, ODE dynamics or observables. |
+| [Native CPU](#fit-a-problem-in-python) | Simulate, evaluate likelihoods and posteriors, fit parameters with priors, compute forward sensitivities and export weights to HDF5. |
+| [Parameter settings](#parameter-settings-and-priors) | Set nominal values, bounds, scales, priors and estimation flags for a network, layer, array or individual element. |
+| [Browser](#fit-in-a-browser) | Load and evaluate problems, fit with finite differences and download HDF5 weights using JavaScript and WebAssembly. |
+| [Standalone prediction](#check-a-network-independently) | Run network inference with dense, convolution, pooling and normalization layers. Reuse fixed networks for initialization. |
+| [Burn on CPU or CUDA](#larger-networks-with-burn) | Compute likelihood and posterior gradients for a dense initialization network. Integrate and differentiate batched neural ODEs with fixed-step RK4. |
 
-The standard Python wheel includes CPU execution. Burn and CUDA require a native source build. In a browser, use the 0.96.0 JavaScript modules and matching WebAssembly runtime together.
+The standard Python wheel includes CPU execution. Burn and CUDA require a native source build. With Burn, the SBML solver still runs on the CPU. In a browser, use matching versions of the JavaScript modules and WebAssembly runtime.
 
 ## Fit a problem in Python
 
@@ -110,9 +115,9 @@ The reader expands network weights into scalar parameters such as `net1__layer1_
 | `net1.parameters` | All trainable arrays of the network |
 | `net1.parameters[layer1]` | One layer |
 | `net1.parameters[layer1].weight` | One array |
-| `net1.parameters[layer1].weight[0,1]` | One element, zero-based, in 0.95.0 |
+| `net1.parameters[layer1].weight[0,1]` | One element, zero-based |
 
-The selected row supplies the nominal value, bounds, estimation flag and prior. A numeric nominal replaces file values. Use `array` to take the original HDF5 value. Network weights default to linear coordinates. The reader accepts the legacy `parameterScale` column. In 0.95.0, set a scale in `sbmlsim.parameters` by PEtab row ID or expanded element ID. The latter wins.
+The selected row supplies the nominal value, bounds, estimation flag and prior. A numeric nominal replaces file values. Use `array` to take the original HDF5 value. Network weights default to linear coordinates. The reader accepts the legacy `parameterScale` column. Set a scale in `sbmlsim.parameters` by PEtab row ID or expanded element ID. The latter wins.
 
 A group prior applies independently to each estimated element that uses the row. Fixed elements contribute no prior. A native fit includes priors automatically. Use `problem.evaluate()` for `llh`, `log_priors`, `log_prior` and `unnorm_log_posterior`. PEtab assigns a default uniform prior to a parameter without a distribution. An unbounded default uniform contributes `-inf` to the reported log prior. Fitting omits this constant.
 
@@ -122,8 +127,8 @@ A group prior applies independently to each estimated element that uses the row.
 
 - **File formats.** Use PEtab SciML 0.1.0 with one SBML model, NN YAML and uncompressed numeric HDF5 datasets in PyTorch layout. Keep network IDs consistent between the YAML and HDF5 files. The engine does not execute framework code from PyTorch, Equinox or Lux.jl.
 - **Hybrid execution.** Initial networks use SBML initial assignments. Dynamic networks use assignment rules shared by rate equations and observable formulas. The compiler supports Linear, ReLU, tanh, concatenation, simple Conv2d and flatten. Scalar expansion is limited to one million terms per network.
-- **Additional layers in 0.95.0.** The compiler accepts sigmoid, leaky ReLU, ReLU6, hardtanh, tanhshrink, softsign, SiLU, hardsigmoid, hardswish, inference-mode dropout, BatchNorm1d on vectors, BatchNorm2d on channel-first images and unpadded AvgPool2d with floor rounding and no divisor override. Batch normalization requires stored statistics. They remain fixed across HDF5 export and reload.
-- **Fixed networks in 0.95.0.** For other supported standalone layers, a pre-initialization graph can run once when all weights and array inputs are fixed across simulations. This does not cover changing inputs or a trainable layer in the right-hand side.
+- **Activations, normalization and pooling.** The compiler accepts sigmoid, leaky ReLU, ReLU6, hardtanh, tanhshrink, softsign, SiLU, hardsigmoid, hardswish, inference-mode dropout, BatchNorm1d on vectors, BatchNorm2d on channel-first images and unpadded AvgPool2d with floor rounding and no divisor override. Batch normalization requires stored statistics. They remain fixed across HDF5 export and reload.
+- **Fixed networks.** For other supported standalone layers, a pre-initialization graph can run once when all weights and array inputs are fixed across simulations. This does not cover changing inputs or a trainable layer in the right-hand side.
 - **Inference.** Fits disable dropout. Standalone `predict(..., dropout_mean=True)` uses layer means for reference comparisons. It does not sample masks or update normalization statistics.
 
 ## Larger networks with Burn
@@ -144,7 +149,7 @@ fit = minimize(
 )
 ```
 
-This objective supports one sequential dense pre-initialization network with scalar table inputs, outputs targeting the model, no condition changes and constant noise. In 0.94.0 it minimizes negative log likelihood in physical units. In 0.95.0, `value_and_grad(x)` includes priors on model parameters, inputs and weights when `has_priors` is true. Use `bounds` for posterior fitting. Use `value_and_grad(x, include_priors=False)` and `likelihood_bounds` to fit only the observations. The optimization example above uses SciPy as an optional external optimizer. The CPU solver differentiates with respect to the network outputs and direct model parameters. Burn multiplies the output gradients by the network Jacobian in reverse mode. This avoids integrating a sensitivity system per network weight. The SBML simulation stays on CPU.
+This objective supports one sequential dense pre-initialization network with scalar table inputs, outputs targeting the model, no condition changes and constant noise. `value_and_grad(x)` includes priors on model parameters, inputs and weights when `has_priors` is true. Use `bounds` for posterior fitting. Use `value_and_grad(x, include_priors=False)` and `likelihood_bounds` to fit only the observations. The optimization example above uses SciPy as an optional external optimizer. The CPU solver differentiates with respect to the network outputs and direct model parameters. Burn multiplies the output gradients by the network Jacobian in reverse mode. This avoids integrating a sensitivity system per network weight. The SBML simulation stays on CPU.
 
 For a pure neural ODE, `sbmlsim_core.sciml.Network.integrate` solves `dx/dt = NN(x)` for a batch on one device. The dense network must have matching input and output widths. `ode_loss_and_grad` differentiates the mean squared trajectory error through fixed-step RK4. Memory grows with the number of steps. Check convergence by increasing `substeps` and use the adaptive solver for stiff systems.
 
