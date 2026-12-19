@@ -90,7 +90,7 @@ fn missing_required_attributes() {
         .contains(&20419)
     );
     let body = "<listOfUnitDefinitions><unitDefinition id=\"u\"><listOfUnits><unit kind=\"second\"/></listOfUnits></unitDefinition></listOfUnitDefinitions>";
-    assert_eq!(errors(&xml(2, body)), [20421, 20421, 20421]);
+    assert_eq!(errors(&xml(2, body)), [20421; 6]);
 }
 
 #[test]

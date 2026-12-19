@@ -35,6 +35,7 @@ changed = core.edit(xml, [{"op": "set_parameter", "id": "k", "value": 3}])
 assert core.inspect(changed)["parameters"][0]["value"] == 3
 assert core.summary(xml)["parameters"] == 1
 report = core.validate(changed)
+fast = core.validate(changed, options={"units_consistency": False})
 assert report["complete"] is False
 ```
 
@@ -72,7 +73,7 @@ echo '{"contract":"sbmlutils/1","op":"build","model":{"id":"m"}}' | cargo run -q
 | `parse_unit` | `text` | Ordered unit factors |
 | `formula_mathml` | `text`, optional `symbols` | Standalone Level 3 MathML |
 | `decode` | `xml` | A buildable Core definition with MathML, or an error for unsupported content |
-| `validate` | `xml`, optional `sources` map | Partial `sbml-core/1` report with findings, skipped checks and truncation status |
+| `validate` | `xml`, optional `sources` and [`options`](../crates/sbmlutils/VALIDATION.md#selecting-checks) maps | Partial `sbml-core/1` report with findings, skipped checks and truncation status |
 | `inspect` | `xml` | Queryable fields and presentation formulas, unsuitable for rebuilding |
 | `summary` | `xml` | Model identifiers, packages and counts |
 

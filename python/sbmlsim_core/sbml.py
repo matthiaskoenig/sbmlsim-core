@@ -3,6 +3,8 @@
 from ._core import sbml as _native
 
 CONTRACT = _native.CONTRACT
+VALIDATION_OPTIONS = _native.VALIDATION_OPTIONS
+VALIDATION_PACKAGES = _native.VALIDATION_PACKAGES
 __version__ = _native.__version__
 build = _native.build
 merge = _native.merge

@@ -15,6 +15,8 @@ The Level 3 Core validator compares a subset of the diagnostics from libSBML 5.2
 | Missing unit declarations in formulas | 99505 |
 | Kinetic laws, event delays and priorities | 10541, 10551, 10565 |
 
+The validator checks compatible operands inside triggers, constraints, event assignments and algebraic rules. It infers `rateOf(x)` as the units of `x` divided by the model time unit. Turning off dimensional checks preserves the independent identifier and MathML reference passes.
+
 The validator indexes unit definitions and model symbols once. A kinetic law has a separate local parameter scope. For concentration species, the quantity dimension is divided by the compartment dimension. A rate rule expects the target dimension divided by the model time dimension. A kinetic law expects extent per time.
 
 Dimensional inference covers all Level 3 Core unit kinds. It reduces products and quotients to powers of metre, second, mole, item, kilogram, ampere, kelvin and candela. The pass handles identifiers, typed numbers, time, pi, arithmetic, literal powers, exact roots, piecewise values and conditions, the duration argument of delay and common built-in functions. Named stoichiometries are dimensionless. Exponents are stored in twelfths, allowing exact square and cube roots and fractional unit definitions such as `second^0.5`. Unsupported operations, unrepresentable powers, signed 16-bit overflow and depth 48 stop inference for that subtree. Other operands are checked independently.

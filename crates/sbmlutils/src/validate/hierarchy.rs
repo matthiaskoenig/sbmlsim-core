@@ -43,6 +43,13 @@ pub(super) fn check(
         symbols::check(root, def, out);
         units::check_definition(def, out);
     }
+    if !out.options.comp_flat_model {
+        out.skipped.push("flattened model validation disabled");
+        if comp_errors || before != (out.findings.len(), out.warnings.len()) {
+            location_warning(root, out);
+        }
+        return;
+    }
     let missing = RefCell::new(None);
     let resolve = |path: &str| {
         let Some(xml) = sources.get(path) else {
@@ -55,7 +62,7 @@ pub(super) fn check(
     };
     let flat = sbmlsim_sbml::flatten_comp_bounded(root.document(), &resolve, crate::MAX_INPUT)
         .map_err(|e| e.to_string())
-        .and_then(|xml| document(&xml, None).map_err(|e| e.to_string()));
+        .and_then(|xml| document(&xml, None, out.options).map_err(|e| e.to_string()));
     out.hierarchy = Some(match flat {
         Ok(report) => {
             // The comp pass validates the instantiated model after structural

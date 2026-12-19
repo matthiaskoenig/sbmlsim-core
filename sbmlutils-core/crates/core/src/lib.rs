@@ -103,7 +103,13 @@ fn execute(input: &[u8]) -> Result<Value> {
                     .transpose()
                     .map_err(request_error)?
                     .unwrap_or_default();
-                serde_json::to_value(validate::validate_with_sources(&xml, &sources)?)
+                let options = fields
+                    .remove("options")
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(request_error)?
+                    .unwrap_or_default();
+                serde_json::to_value(validate::validate_with_options(&xml, &sources, options)?)
                     .map_err(request_error)?
             }
             Some("summary") => inspect::summary(&xml)?,

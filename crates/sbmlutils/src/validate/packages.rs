@@ -12,6 +12,9 @@ const FBC3: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version3";
 pub(super) const COMP: &str = "http://www.sbml.org/sbml/level3/version1/comp/version1";
 const DISTRIB: &str = "http://www.sbml.org/sbml/level3/version1/distrib/version1";
 
+/// Supported package namespaces for callers choosing a validation backend.
+pub const NAMESPACES: [&str; 5] = [FBC1, FBC2, FBC3, COMP, DISTRIB];
+
 type Element<'a> = Node<'a, 'a>;
 
 fn children<'a>(
@@ -47,7 +50,7 @@ fn elements<'a>(parent: Element<'a>) -> impl Iterator<Item = Element<'a>> {
 }
 
 pub(super) fn check(root: Node, model: Node, report: &mut Report) {
-    for ns in [FBC1, FBC2, FBC3, COMP, DISTRIB] {
+    for ns in NAMESPACES {
         if !root.namespaces().any(|decl| decl.uri() == ns) {
             continue;
         }

@@ -142,7 +142,20 @@ export type Edit =
   | { op: "set_name"; id: string; name: string }
   | { op: "set_units"; id: string; units: string };
 
+export interface ValidationOptions {
+  internal_consistency?: boolean;
+  general_consistency?: boolean;
+  identifier_consistency?: boolean;
+  mathml_consistency?: boolean;
+  units_consistency?: boolean;
+  sbo_consistency?: boolean;
+  overdetermined_model?: boolean;
+  modeling_practice?: boolean;
+  comp_flat_model?: boolean;
+}
+
 export interface ValidationFinding {
+  package?: "comp" | "distrib" | "fbc";
   code: number;
   severity: "error" | "warning";
   line: number;
@@ -173,7 +186,7 @@ export type Request = { contract?: "sbmlutils/1" } & (
   | { op: "decode" | "decode_document"; xml: string }
   | { op: "parse_equation" | "parse_unit"; text: string }
   | { op: "formula_mathml"; text: string; symbols?: readonly string[] }
-  | { op: "validate"; xml: string; sources?: Readonly<Record<string, string>> }
+  | { op: "validate"; xml: string; sources?: Readonly<Record<string, string>>; options?: ValidationOptions }
   | { op: "summary"; xml: string }
 );
 
@@ -194,7 +207,7 @@ export interface SbmlUtils {
   parseEquation(text: string): ParsedEquation;
   parseUnit(text: string): UnitFactor[];
   formulaMathML(text: string, symbols?: readonly string[]): string;
-  validate(xml: string, sources?: Readonly<Record<string, string>>): ValidationReport;
+  validate(xml: string, sources?: Readonly<Record<string, string>>, options?: ValidationOptions): ValidationReport;
   summary(xml: string): Summary;
   run<T extends Request>(request: T): Result<T>;
 }

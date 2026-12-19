@@ -202,11 +202,7 @@ fn attributes(
     };
     for key in required {
         if attr(node, key).is_none() {
-            out.error(
-                node,
-                code,
-                format!("Missing required attribute '{key}' on <{tag}>."),
-            );
+            out.unset(node, key, code, true);
         }
     }
 }
@@ -332,6 +328,7 @@ fn visit(
     container: Option<List>,
     v1: bool,
     ns: Option<&str>,
+    returns: &math::Returns,
     out: &mut Report,
 ) -> bool {
     let tag = if node.has_tag_name("modelDefinition") {
@@ -352,8 +349,15 @@ fn visit(
         {
             if child.tag_name().namespace() != Some(MATHML_NS) {
                 out.error(child, 10201, "Expected the MathML namespace on <math>.");
+                if out.options.internal_consistency && child.first_element_child().is_some() {
+                    out.error(
+                        child,
+                        1006,
+                        "Cannot reconstruct MathML from a foreign namespace.",
+                    );
+                }
             } else {
-                math::check(child, tag, v1, out);
+                math::check(child, tag, v1, returns, out);
             }
             if has_math {
                 out.error(child, code, format!("Multiple <math> elements on <{tag}>."));
@@ -387,7 +391,7 @@ fn visit(
         if let Some(l) = &container {
             if l.items.contains(&name) {
                 populated = true;
-                visit(child, None, v1, ns, out);
+                visit(child, None, v1, ns, returns, out);
             } else {
                 out.error(
                     child,
@@ -418,7 +422,7 @@ fn visit(
             );
         }
         // libSBML recognizes a repeated list once it already contains items.
-        let nonempty = name == "message" || visit(child, nested, v1, ns, out);
+        let nonempty = name == "message" || visit(child, nested, v1, ns, returns, out);
         if nonempty && !repeated {
             seen.push(name);
         }
@@ -448,6 +452,7 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
         None,
         attr(root, "version") == Some("1"),
         root.tag_name().namespace(),
+        &math::Returns::default(),
         report,
     );
     check_definition(root, model, report);
@@ -455,11 +460,18 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
 
 /// A model or comp:modelDefinition owns a Core model body in the document namespace.
 pub(super) fn check_definition(root: Node, definition: Node, report: &mut Report) {
+    let v1 = attr(root, "version") == Some("1");
+    let returns = if v1 {
+        math::Returns::index(definition)
+    } else {
+        math::Returns::default()
+    };
     visit(
         definition,
         None,
-        attr(root, "version") == Some("1"),
+        v1,
         root.tag_name().namespace(),
+        &returns,
         report,
     );
 }

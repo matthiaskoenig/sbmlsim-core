@@ -159,7 +159,11 @@ fn definitions<'a>(model: Node<'a, '_>, report: &mut Report) -> Units<'a> {
         for (i, u) in list(def, "listOfUnits", "unit").enumerate() {
             let kind = attr(u, "kind").unwrap_or_default();
             if !kind.is_empty() && !builtin(kind) {
-                report.error(u, 20410, "Unrecognized unit kind");
+                if report.options.internal_consistency {
+                    report.unset(u, "kind", 20421, false);
+                } else {
+                    report.error(u, 20410, "Unrecognized unit kind");
+                }
             }
             let start = if i == 0 { Some(ONE) } else { dim };
             dim = start.and_then(|d| {
@@ -182,15 +186,11 @@ fn resolve(defs: &Units, node: Node, name: &str, code: u32, report: &mut Report)
         return *d;
     }
     if !builtin(name) {
-        report.error(
-            node,
-            if code == 10313 && !valid_sid(name) {
-                10311
-            } else {
-                code
-            },
-            "Unknown or invalid unit reference",
-        );
+        if code == 10313 && !valid_sid(name) {
+            report.persistent_id_error(node, 10311, "Invalid unit identifier");
+        } else {
+            report.error(node, code, "Unknown unit reference");
+        }
     }
     base(name)
 }
@@ -333,7 +333,11 @@ fn symbols<'a>(
             attr(s, "substanceUnits").is_none() && attr(model, "substanceUnits").is_none();
         let missing_size = matches!(attr(s, "hasOnlySubstanceUnits"), Some("false" | "0"))
             && attr(s, "compartment").is_some_and(|id| missing_sizes.contains(id));
-        if missing_amount || missing_size {
+        if missing_amount
+            || missing_size
+            || (!report.options.general_consistency
+                && attr(s, "compartment").is_some_and(|c| !symbols.contains_key(c)))
+        {
             report.error(s, 99508, "Cannot check units of species");
         }
         if missing_amount {
@@ -364,7 +368,13 @@ fn symbols<'a>(
     }
     for p in list(model, "listOfParameters", "parameter") {
         let dim = reference(defs, p, "units", report);
-        if attr(p, "units").is_none() {
+        let unresolved = !report.options.identifier_consistency
+            && attr(p, "units")
+                .is_some_and(|id| valid_sid(id) && !defs.contains_key(id) && !builtin(id));
+        if unresolved {
+            report.error(p, 99508, "Cannot check units of parameter");
+            report.error(p, 20701, "Unrecognized parameter units");
+        } else if attr(p, "units").is_none() {
             report.error(p, 99508, "Cannot check units of parameter");
             report.error(p, 20702, "Parameter lacks units");
         }
@@ -375,7 +385,7 @@ fn symbols<'a>(
                     literal: None,
                     dim,
                     kind: 3,
-                    missing: attr(p, "units").is_none(),
+                    missing: unresolved || attr(p, "units").is_none(),
                 },
             );
         }
@@ -427,6 +437,7 @@ struct Expressions<'a> {
     time: Option<Dim>,
     namespace: &'a str,
     missing_time: bool,
+    unknown_is_missing: bool,
     functions: HashMap<&'a str, Lambda<'a>>,
     remaining: Cell<usize>,
     exceeded: Cell<bool>,
@@ -538,7 +549,7 @@ impl<'a> Expressions<'a> {
             {
                 self.time
             }
-            "pi" => Some(ONE),
+            "pi" | "true" | "false" => Some(ONE),
             "piecewise" => {
                 let mut dim: Option<Dim> = None;
                 for piece in n.children().filter(Node::is_element) {
@@ -628,7 +639,38 @@ impl<'a> Expressions<'a> {
                     }
                     return self.dimension(first, locals, report, depth + 1, None);
                 }
+                if name == "csymbol"
+                    && attr(op, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/rateOf")
+                {
+                    return infer(first)?.combine(self.time?, -1);
+                }
                 let mut result = infer(first);
+                if matches!(
+                    name,
+                    "lt" | "leq"
+                        | "gt"
+                        | "geq"
+                        | "eq"
+                        | "neq"
+                        | "and"
+                        | "or"
+                        | "xor"
+                        | "implies"
+                        | "not"
+                ) {
+                    let compare = matches!(name, "lt" | "leq" | "gt" | "geq" | "eq" | "neq");
+                    for arg in args {
+                        let right = infer(arg);
+                        if right.is_none() {
+                            result = None;
+                        }
+                        if compare && result.zip(right).is_some_and(|(a, b)| !a.compatible(b)) {
+                            report.error(n, 10501, "Comparison requires compatible dimensions");
+                            break;
+                        }
+                    }
+                    return result.map(|_| ONE);
+                }
                 if matches!(
                     name,
                     "plus" | "minus" | "times" | "divide" | "min" | "max" | "quotient"
@@ -711,7 +753,7 @@ impl<'a> Expressions<'a> {
                 locals
                     .get(name)
                     .or_else(|| self.symbols.get(name))
-                    .is_some_and(|s| s.missing)
+                    .map_or(self.unknown_is_missing, |s| s.missing)
             }
             "cn" => n.attribute((self.namespace, "units")).is_none(),
             "exponentiale" | "infinity" | "notanumber" => true,
@@ -841,6 +883,13 @@ pub(super) fn check_definition(model: Node, report: &mut Report) {
     let ns = model.document().root_element().tag_name().namespace();
     let mut pending = vec![model];
     while let Some(n) = pending.pop() {
+        if n.has_tag_name((MATH, "math")) && report.options.mathml_consistency {
+            for cn in n.descendants().filter(|n| n.has_tag_name((MATH, "cn"))) {
+                if let Some(unit) = cn.attribute((ns.unwrap_or_default(), "units")) {
+                    resolve(&defs, cn, unit, 10221, report);
+                }
+            }
+        }
         if (n != model && n.tag_name().namespace() != ns)
             || matches!(n.tag_name().name(), "annotation" | "notes" | "message")
         {
@@ -873,6 +922,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
         symbols: &symbols,
         time: u.time,
         missing_time: attr(model, "timeUnits").is_none(),
+        unknown_is_missing: !report.options.mathml_consistency,
         namespace: model.tag_name().namespace().unwrap_or_default(),
     };
     expr.index_functions(model);
@@ -881,6 +931,27 @@ pub(super) fn check(model: Node, report: &mut Report) {
         .chain(list(model, "listOfRules", "rateRule"))
     {
         expr.target(n, report);
+    }
+    // Check operations inside these expressions, even when the owner
+    // has no required output dimension.
+    let empty = Symbols::new();
+    for owner in list(model, "listOfRules", "algebraicRule")
+        .chain(list(model, "listOfConstraints", "constraint"))
+        .chain(list(model, "listOfEvents", "event").flat_map(|event| {
+            children(event, "trigger").chain(list(
+                event,
+                "listOfEventAssignments",
+                "eventAssignment",
+            ))
+        }))
+    {
+        if let Some(value) = owner
+            .children()
+            .find(|n| n.has_tag_name((MATH, "math")))
+            .and_then(|math| math.first_element_child())
+        {
+            expr.dimension(value, &empty, report, 0, None);
+        }
     }
     for event in list(model, "listOfEvents", "event") {
         for priority in children(event, "priority") {

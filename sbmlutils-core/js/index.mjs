@@ -70,7 +70,7 @@ export async function createSbmlUtils(source = new URL("./runtime/sbmlutils-core
     parseUnit: text => run({ op: "parse_unit", text }),
     formulaMathML: (text, symbols) => run({ op: "formula_mathml", text, symbols }),
     decode: xml => run({ op: "decode", xml }),
-    validate: (xml, sources) => run({ op: "validate", xml, sources }),
+    validate: (xml, sources, options) => run({ op: "validate", xml, sources, options }),
     summary: xml => run({ op: "summary", xml }),
     edit: (xml, edits) => run({ op: "edit", xml, edits }),
   };

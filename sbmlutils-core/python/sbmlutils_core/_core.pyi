@@ -1,6 +1,8 @@
 from typing import Any
 
 CONTRACT: str
+VALIDATION_OPTIONS: bool
+VALIDATION_PACKAGES: list[str]
 __version__: str
 
 def run(request: bytes) -> bytes: ...
@@ -15,5 +17,8 @@ def parse_equation(text: str) -> dict[str, Any]: ...
 def parse_unit(text: str) -> list[dict[str, Any]]: ...
 def formula_mathml(text: str, *, symbols: list[str] | None = None) -> str: ...
 def validate(
-    source: str | bytes, *, sources: dict[str, str] | None = None
+    source: str | bytes,
+    *,
+    sources: dict[str, str] | None = None,
+    options: dict[str, bool] | None = None,
 ) -> dict[str, Any]: ...

@@ -21,9 +21,11 @@ pub(super) fn check<'a>(
 ) {
     // A species balance has only one possible target. Multiple reactions
     // contribute to the same balance, so reserve that species only once.
-    let algebraic = elements.iter().any(|n| {
-        n.has_tag_name("algebraicRule") && n.children().any(|c| c.has_tag_name((MATHML_NS, "math")))
-    });
+    let algebraic = out.options.overdetermined_model
+        && elements.iter().any(|n| {
+            n.has_tag_name("algebraicRule")
+                && n.children().any(|c| c.has_tag_name((MATHML_NS, "math")))
+        });
     let mut reserved = HashSet::new();
     let mut conflicts = HashSet::new();
     for &n in elements {

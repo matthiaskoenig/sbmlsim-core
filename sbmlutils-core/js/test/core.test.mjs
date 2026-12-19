@@ -187,3 +187,11 @@ test("package definitions and Level 3 expressions work without a host parser", a
   assert.throws(() => sbml.parseEquation("not an equation"), SbmlError);
   assert.throws(() => sbml.parseUnit("invalid_unit"), SbmlError);
 });
+
+test("apply validation options before collecting findings", async () => {
+  const sbml = await createSbmlUtils(module);
+  const xml = sbml.build({ id: "m", parameters: [{ id: "k", value: 1 }] });
+  assert.ok(sbml.validate(xml).findings.length);
+  assert.deepEqual(sbml.validate(xml, {}, { units_consistency: false }).findings, []);
+  assert.throws(() => sbml.validate(xml, {}, { typo: true }), { name: "SbmlError" });
+});

@@ -144,3 +144,21 @@ def test_package_document_and_expressions():
         core.decode(xml)
     assert "urn:test:k" in definition["parameters"][0]["extensions"]["annotation"]
     assert core.decode_document(core.build(definition)) == definition
+
+
+def test_validation_options():
+    """Python and the byte contract reject mistakes and honor the same flags."""
+    xml = core.build({"id": "m", "parameters": [{"id": "p", "value": 2}]})
+    assert core.validate(xml)["findings"]
+    options = {"units_consistency": False}
+    report = core.validate(xml, options=options)
+    assert not report["findings"]
+    assert request("validate", xml=xml, options=options) == {
+        "ok": True,
+        "result": report,
+    }
+    with pytest.raises(ValueError, match="unknown field"):
+        core.validate(xml, options={"unit_consistency": False})
+    with pytest.raises(TypeError):
+        core.validate(xml, options={"units_consistency": "no"})
+    assert not request("validate", xml=xml, options={"unknown": True})["ok"]

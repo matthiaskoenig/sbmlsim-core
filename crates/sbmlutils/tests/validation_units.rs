@@ -28,7 +28,7 @@ fn rule(kind: &str, expression: &str) -> String {
 #[test]
 fn parameter_unit_references() {
     assert_eq!(check(&PARAMS.replace("litre", "unknown")), [10313]);
-    assert_eq!(check(&PARAMS.replace("litre", "1bad")), [10311]);
+    assert_eq!(check(&PARAMS.replace("litre", "1bad")), [10311, 10311]);
     assert_eq!(
         check(&PARAMS.replace(r#" units="litre""#, "")),
         [99508, 20702]
@@ -75,7 +75,7 @@ fn compound_units_and_definition_ids() {
     assert_eq!(check(&xml.replace(def, &def.repeat(2))), [10302]);
     assert_eq!(
         check(&xml.replace("kind=\"second\"", "kind=\"missing\"")),
-        [20410]
+        [20421]
     );
     assert_eq!(
         check(&xml.replace("exponent=\"-1\"", "exponent=\"1\"")),

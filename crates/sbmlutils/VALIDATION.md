@@ -16,6 +16,24 @@ fn screen(xml: &str) -> sbmlsim_utils::Result<Report> {
 
 The `sbml-core/1` profile always sets `complete` to false. Empty findings mean that the implemented checks found nothing to report. Use full libSBML validation before relying on model validity. Malformed XML and unsupported inputs return an error. The input limits are 64 MiB and two million XML nodes. The report holds up to 1,024 findings sorted by source position. More findings set `truncated` to true. Errors take precedence over warnings at the limit. Each entry has a libSBML rule code, severity, one-based line and column, XML element, optional identifier and an independently written message.
 
+## Selecting checks
+
+`validate_with_options(xml, &sources, options)` takes a `ValidationOptions` value. `ValidationOptions::full()` is the default and runs every implemented pass. `ValidationOptions::fast()` skips dimensional inference but still checks unit identifiers. The same settings apply to the hierarchy and flattened result. XML parsing and required field checks always run. Internal consistency also reports errors that persist in the model after reading, such as a malformed identifier.
+
+The Python and JSON interfaces accept an `options` object. Omitted switches default to true. Unknown names and non-Boolean values are errors.
+
+| Switch | Checks |
+| --- | --- |
+| `internal_consistency` | Recheck persisted fields |
+| `general_consistency` | Component constraints, targets, dependencies and cycles |
+| `identifier_consistency` | Unique identifiers and unit references |
+| `mathml_consistency` | MathML operand types, arity and symbol resolution |
+| `units_consistency` | Strict dimensional analysis |
+| `sbo_consistency` | Ontology terms and placement |
+| `overdetermined_model` | Equation matching |
+| `modeling_practice` | Missing initial values and shadowing warnings |
+| `comp_flat_model` | Instantiate and check the flat model after checking definitions |
+
 ## Coverage
 
 | Area | Checks |

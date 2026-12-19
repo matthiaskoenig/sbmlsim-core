@@ -7,6 +7,9 @@ mod terms;
 use terms::*;
 
 pub(super) fn check(n: Node, out: &mut Report) {
+    if !out.options.sbo_consistency {
+        return;
+    }
     let Some(text) = attr(n, "sboTerm").and_then(|s| s.strip_prefix("SBO:")) else {
         return;
     };

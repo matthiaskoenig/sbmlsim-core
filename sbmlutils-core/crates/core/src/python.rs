@@ -109,17 +109,24 @@ fn summary<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'p
     query(py, "summary", source)
 }
 
-/// Run partial Core checks using only an explicit map of dependencies.
-#[pyfunction(signature = (source, *, sources=None))]
-fn validate<'py>(
+/// Run selected Core checks using only an explicit map of dependencies.
+#[pyfunction(signature = (source, *, sources=None, options=None))]
+pub fn validate<'py>(
     py: Python<'py>,
     source: &Bound<'_, PyAny>,
     sources: Option<HashMap<String, String>>,
+    options: Option<HashMap<String, bool>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let text = xml(source)?;
+    let options = options
+        .map(|settings| serde_json::from_value(serde_json::to_value(settings)?))
+        .transpose()
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .unwrap_or_default();
     let data = py
         .detach(|| {
-            let report = core::validate::validate_with_sources(text, &sources.unwrap_or_default())?;
+            let report =
+                core::validate::validate_with_options(text, &sources.unwrap_or_default(), options)?;
             serde_json::to_vec(&report).map_err(core::request_error)
         })
         .map_err(failure)?;
@@ -136,6 +143,11 @@ fn run<'py>(py: Python<'py>, request: &Bound<'_, PyBytes>) -> Bound<'py, PyBytes
 /// Install the same operations in either Python host.
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CONTRACT", core::CONTRACT)?;
+    module.add("VALIDATION_OPTIONS", true)?;
+    module.add(
+        "VALIDATION_PACKAGES",
+        core::validate::PACKAGE_NAMESPACES.to_vec(),
+    )?;
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     module.add_function(wrap_pyfunction!(build, module)?)?;
     module.add_function(wrap_pyfunction!(merge, module)?)?;

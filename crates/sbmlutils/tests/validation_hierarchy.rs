@@ -108,3 +108,26 @@ fn deleting_last_member_omits_empty_core_list() {
     };
     assert!(report.findings.is_empty());
 }
+
+#[test]
+fn switches_apply_to_definitions_and_instantiations() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let mut options = ValidationOptions {
+        comp_flat_model: false,
+        ..Default::default()
+    };
+    let report = validate_with_options(XML, &HashMap::new(), options).unwrap();
+    assert!(report.hierarchy.is_none());
+    assert_eq!(
+        report.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+        [1090106, 80702]
+    );
+    options.modeling_practice = false;
+    options.comp_flat_model = true;
+    let report = validate_with_options(XML, &HashMap::new(), options).unwrap();
+    assert!(report.findings.is_empty());
+    let Some(Hierarchy::Flattened { report }) = report.hierarchy else {
+        panic!()
+    };
+    assert!(report.findings.is_empty());
+}

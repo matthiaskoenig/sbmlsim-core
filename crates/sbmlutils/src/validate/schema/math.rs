@@ -11,7 +11,87 @@ enum Kind {
 }
 use Kind::{Boolean, InvalidNumber, Number, Unknown};
 
+/// A Level 3 Version 1 user function can return a Boolean. Resolve forwarded
+/// calls once per definition, including forward references. Recursive calls
+/// are diagnosed separately by the dependency graph.
+#[derive(Default)]
+pub(super) struct Returns<'a>(std::collections::HashMap<&'a str, Kind>);
+
+impl<'a> Returns<'a> {
+    pub(super) fn index(model: Node<'a, 'a>) -> Self {
+        let ns = model.document().root_element().tag_name().namespace();
+        let mut returns = Self::default();
+        let mut forwards = std::collections::HashMap::new();
+        for f in model
+            .children()
+            .filter(|n| {
+                n.tag_name().namespace() == ns && n.has_tag_name("listOfFunctionDefinitions")
+            })
+            .flat_map(|list| list.children())
+            .filter(|n| n.tag_name().namespace() == ns && n.has_tag_name("functionDefinition"))
+        {
+            let Some(name) = attr(f, "id") else { continue };
+            let Some(mut body) = f
+                .children()
+                .find(|n| n.has_tag_name((MATHML_NS, "math")))
+                .and_then(crate::validate::dependencies::lambda)
+                .and_then(|n| n.last_element_child())
+            else {
+                continue;
+            };
+            while matches!(
+                body.tag_name().name(),
+                "semantics" | "piecewise" | "piece" | "otherwise"
+            ) {
+                let Some(child) = body.first_element_child() else {
+                    break;
+                };
+                body = child;
+            }
+            let kind = if body.has_tag_name("apply") {
+                let Some(op) = body.first_element_child() else {
+                    continue;
+                };
+                match op.tag_name().name() {
+                    "ci" => {
+                        if let Some(target) = op.text() {
+                            forwards.insert(name, target.trim());
+                        }
+                        continue;
+                    }
+                    "and" | "or" | "not" | "xor" | "eq" | "neq" | "lt" | "leq" | "gt" | "geq" => {
+                        Boolean
+                    }
+                    _ => Number,
+                }
+            } else if matches!(body.tag_name().name(), "true" | "false") {
+                Boolean
+            } else {
+                Number
+            };
+            returns.0.insert(name, kind);
+        }
+        let mut path = Vec::new();
+        for start in forwards.keys().copied().collect::<Vec<_>>() {
+            if returns.0.contains_key(start) {
+                continue;
+            }
+            let mut cursor = start;
+            while let Some(next) = forwards.remove(cursor) {
+                path.push(cursor);
+                cursor = next;
+            }
+            let result = returns.0.get(cursor).copied().unwrap_or(Unknown);
+            for name in path.drain(..) {
+                returns.0.insert(name, result);
+            }
+        }
+        returns
+    }
+}
+
 struct Math<'a> {
+    returns: &'a Returns<'a>,
     v1: bool,
     function: bool,
     report: &'a mut Report,
@@ -135,7 +215,12 @@ impl Math<'_> {
             count += 1;
             let kind = self.expression(arg, depth + 1);
             if self.v1 {
-                if logical && kind == Number {
+                if logical
+                    && kind == Number
+                    && !arg
+                        .first_element_child()
+                        .is_some_and(|op| arg.has_tag_name("apply") && op.has_tag_name("ci"))
+                {
                     self.report
                         .error(arg, 10209, "Logical operators require Boolean operands.");
                 } else if matches!(name, Some("eq" | "neq"))
@@ -155,7 +240,17 @@ impl Math<'_> {
                 first = kind;
             }
         }
-        let Some(name) = name else { return Unknown };
+        let Some(name) = name else {
+            if self.v1 && op.has_tag_name("ci") {
+                return self
+                    .returns
+                    .0
+                    .get(op.text().unwrap_or_default().trim())
+                    .copied()
+                    .unwrap_or(Unknown);
+            }
+            return Unknown;
+        };
         let wrong_count = arity(name, count) == Some(false);
         if invalid_derivative {
             self.report
@@ -343,7 +438,7 @@ impl Math<'_> {
     }
 }
 
-pub(super) fn check(math: Node, owner: &str, v1: bool, report: &mut Report) {
+pub(super) fn check(math: Node, owner: &str, v1: bool, returns: &Returns, report: &mut Report) {
     let mut elements = math.children().filter(Node::is_element);
     let Some(body) = elements.next() else {
         if math
@@ -372,6 +467,7 @@ pub(super) fn check(math: Node, owner: &str, v1: bool, report: &mut Report) {
         return;
     }
     let kind = Math {
+        returns,
         v1,
         function: owner == "functionDefinition",
         report,

@@ -39,7 +39,7 @@ fn target<'a>(owner: Element<'a>) -> Option<(Kind, &'a str)> {
     }
 }
 
-fn lambda(math: Element) -> Option<Element> {
+pub(super) fn lambda(math: Element) -> Option<Element> {
     let root = math.first_element_child()?;
     let body = if root.has_tag_name((MATHML_NS, "semantics")) {
         root.first_element_child()?

@@ -3,7 +3,10 @@ mod dependencies;
 mod equations;
 mod hierarchy;
 mod numeric;
+mod options;
+pub use options::ValidationOptions;
 mod packages;
+pub use packages::NAMESPACES as PACKAGE_NAMESPACES;
 mod sbo;
 mod schema;
 mod symbols;
@@ -24,6 +27,8 @@ pub struct Finding {
     offset: usize,
     #[serde(skip)]
     strict_unit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<&'static str>,
     pub code: u32,
     pub severity: &'static str,
     pub line: u32,
@@ -36,6 +41,8 @@ pub struct Finding {
 /// Empty findings never certify a document. Inspect coverage and truncation.
 #[derive(Debug, Serialize)]
 pub struct Report {
+    #[serde(skip)]
+    options: ValidationOptions,
     pub profile: &'static str,
     pub complete: bool,
     pub findings: Vec<Finding>,
@@ -49,6 +56,9 @@ pub struct Report {
 
 impl Report {
     fn push(&mut self, node: Node, code: u32, severity: &'static str, message: String) {
+        if !self.options.enabled(code) {
+            return;
+        }
         // Preserve room for errors found after a large number of warnings.
         let buffer = if severity == "warning" {
             &mut self.warnings
@@ -61,6 +71,12 @@ impl Report {
         }
 
         buffer.push(Finding {
+            package: match code {
+                1_000_000..=1_099_999 => Some("comp"),
+                1_500_000..=1_599_999 => Some("distrib"),
+                2_000_000..=2_099_999 => Some("fbc"),
+                _ => None,
+            },
             code,
             severity,
             offset: node.range().start,
@@ -104,6 +120,36 @@ impl Report {
         self.push(node, code, "error", message.into());
     }
 
+    // Identifier strings survive parsing even when they violate SId or ID
+    // syntax. The same defect is visible to both validation phases.
+    fn persistent_id_error(&mut self, node: Node, code: u32, message: impl Into<String>) {
+        let message = message.into();
+        if self.options.internal_consistency {
+            self.error(node, code, format!("Internal consistency: {message}"));
+        }
+        self.error(node, code, message);
+    }
+
+    // A normalized model can only retain set attributes. Empty strings,
+    // rejected numeric values and unknown unit kinds can disappear on
+    // serialization, even though the attribute was present in the input.
+    fn unset(&mut self, node: Node, field: &str, code: u32, reader_error: bool) {
+        if reader_error {
+            self.error(
+                node,
+                code,
+                format!("Missing or invalid required attribute '{field}'."),
+            );
+        }
+        if self.options.internal_consistency {
+            self.error(
+                node,
+                code,
+                format!("Required field '{field}' is unset in the model."),
+            );
+        }
+    }
+
     fn warning(&mut self, node: Node, code: u32, message: impl Into<String>) {
         self.push(node, code, "warning", message.into());
     }
@@ -117,6 +163,15 @@ pub fn validate(xml: &str) -> Result<Report> {
 /// Check a composition using only explicitly provided source names and XML.
 /// Nested references use the containing document's directory.
 pub fn validate_with_sources(xml: &str, sources: &HashMap<String, String>) -> Result<Report> {
+    validate_with_options(xml, sources, ValidationOptions::full())
+}
+
+/// Run the requested consistency passes on both source and instantiated models.
+pub fn validate_with_options(
+    xml: &str,
+    sources: &HashMap<String, String>,
+    options: ValidationOptions,
+) -> Result<Report> {
     let mut bytes = xml.len();
     if sources.len() > 4096
         || sources.iter().any(|(path, text)| {
@@ -128,7 +183,7 @@ pub fn validate_with_sources(xml: &str, sources: &HashMap<String, String>) -> Re
             "composition exceeds 4096 sources or 64 MiB".into(),
         ));
     }
-    document(xml, Some(sources))
+    document(xml, Some(sources), options)
 }
 
 fn core_namespace(root: Node) -> Result<&'static str> {
@@ -147,11 +202,16 @@ fn core_namespace(root: Node) -> Result<&'static str> {
     Ok(ns)
 }
 
-fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Report> {
+fn document(
+    xml: &str,
+    sources: Option<&HashMap<String, String>>,
+    options: ValidationOptions,
+) -> Result<Report> {
     let doc = parse_xml(xml)?;
     let root = doc.root_element();
     let ns = core_namespace(root)?;
     let mut report = Report {
+        options,
         profile: "sbml-core/1",
         complete: false,
         findings: Vec::new(),
@@ -189,14 +249,43 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
         .any(|f| (1010301..=1090105).contains(&f.code));
     schema::check(root, model, &mut report);
     numeric::check(root, model, &mut report);
-    symbols::check(root, model, &mut report);
-    // A participant-free L3V1 reaction fails structural consistency before
-    // libSBML runs the MathML consistency pass. Keep XML reader errors.
-    if report.findings.iter().any(|f| f.code == 21101) {
+    if !report.findings.iter().any(|f| f.code == 20205) {
+        symbols::check(root, model, &mut report);
+    }
+    // Level 3 Version 1 reaction structure, trigger and constraint errors
+    // stop the later MathML consistency pass. Keep XML reader errors.
+    if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 21101 | 21001 | 21202))
+    {
         report.findings.retain(|f| !matches!(f.code, 10208..=10218));
+    }
+    // A reader failure can leave an incomplete model. Do not report
+    // recommendations about initial values on that incomplete view.
+    if report.findings.iter().any(|f| {
+        matches!(
+            f.code,
+            20307 | 20419 | 20421 | 20517 | 20614 | 20623 | 20706 | 20805 | 20908 | 20909 | 21214
+        )
+    }) {
+        report
+            .warnings
+            .retain(|f| !matches!(f.code, 80501 | 80601 | 80702));
     }
     let first_unit = report.findings.len();
     if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 10103 | 10310 | 20205))
+    {
+        report
+            .skipped
+            .push("unit analysis after invalid identifiers or repeated model lists");
+    } else if !options.units_consistency {
+        // Unit identifiers and MathML cn references have independent switches.
+        units::check_definition(model, &mut report);
+    } else if report
         .findings
         .iter()
         .any(|f| matches!(f.code, 1016 | 10207 | 99220..=99223))
@@ -218,11 +307,9 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
         report
             .skipped
             .push("unit analysis after conflicting equations");
-    } else if report
-        .findings
-        .iter()
-        .any(|f| matches!(f.code, 10213 | 10223..=10225 | 20705 | 21101 | 21121))
-    {
+    } else if report.findings.iter().any(
+        |f| matches!(f.code, 10209..=10217 | 10223..=10225 | 20705 | 21001 | 21101 | 21121 | 21202),
+    ) {
         report
             .skipped
             .push("unit analysis after invalid math or symbol use");
@@ -238,7 +325,10 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
         units::check(model, &mut report);
     }
     for f in &mut report.findings[first_unit..] {
-        f.strict_unit = !matches!(f.code, 10302 | 10311 | 10313 | 20401 | 20410 | 10221);
+        f.strict_unit = !matches!(
+            f.code,
+            10302 | 10311 | 10313 | 20401 | 20410 | 20421 | 10221
+        );
     }
     // libSBML stops before dimensional analysis when a referenced unit is
     // undeclared. Keep errors from the unit identifier checks in this case.
