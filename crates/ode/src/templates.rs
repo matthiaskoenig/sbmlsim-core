@@ -121,7 +121,6 @@ pub(super) fn render_custom(
     mut context: serde_json::Value,
     template_override: Option<&str>,
 ) -> Result<String, String> {
-    let target = if fmt == "diffrax" { "python" } else { fmt };
     let units = context["model"]["units"]
         .as_object()
         .map(|m| {
@@ -171,6 +170,37 @@ pub(super) fn render_custom(
             }
         }
     }
+    // Compile each embedded grammar once. Never retain user templates or
+    // model data. A custom template gets an isolated environment for includes.
+    use std::sync::OnceLock;
+    type Builtin = OnceLock<Result<Environment<'static>, String>>;
+    static BUILTINS: [Builtin; TEMPLATES.len()] = [const { OnceLock::new() }; TEMPLATES.len()];
+    let index = TEMPLATES
+        .iter()
+        .position(|(name, _, _)| *name == fmt)
+        .ok_or_else(|| format!("Unknown ODE format '{fmt}'"))?;
+    let custom;
+    let env = if template_override.is_some() {
+        custom = environment(index, template_override)?;
+        &custom
+    } else {
+        BUILTINS[index]
+            .get_or_init(|| environment(index, None))
+            .as_ref()
+            .map_err(Clone::clone)?
+    };
+    env.get_template(fmt)
+        .map_err(|e| format!("{e:#}"))?
+        .render(minijinja::value::Serde(&context))
+        .map_err(|e| format!("{e:#}"))
+}
+
+fn environment(
+    index: usize,
+    template_override: Option<&str>,
+) -> Result<Environment<'static>, String> {
+    let (name, _, template) = TEMPLATES[index];
+    let target = if name == "diffrax" { "python" } else { name };
     let mut env = Environment::new();
     env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
     env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
@@ -252,10 +282,6 @@ pub(super) fn render_custom(
                 .join("\n")
         },
     );
-    let (name, _, template) = TEMPLATES
-        .iter()
-        .find(|(name, _, _)| *name == fmt)
-        .ok_or_else(|| format!("Unknown ODE format '{fmt}'"))?;
     if template_override.is_some() {
         for (_, filename, source) in TEMPLATES {
             env.add_template_owned(filename, canonical_newlines(source))
@@ -263,14 +289,14 @@ pub(super) fn render_custom(
         }
     }
     env.add_template_owned(
-        *name,
-        canonical_newlines(template_override.unwrap_or(template)),
+        name,
+        template_override.map_or_else(
+            || canonical_newlines(template),
+            |source| Cow::Owned(canonical_newlines(source).into_owned()),
+        ),
     )
     .map_err(|e| format!("{e:#}"))?;
-    env.get_template(name)
-        .map_err(|e| format!("{e:#}"))?
-        .render(minijinja::value::Serde(&context))
-        .map_err(|e| format!("{e:#}"))
+    Ok(env)
 }
 
 const TEMPLATES: [(&str, &str, &str); 7] = [
@@ -349,6 +375,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rendered.content, "first\nevents_model\nlast\ntail\n");
+    }
+
+    #[test]
+    fn a_custom_template_does_not_replace_a_builtin_or_retain_its_source() {
+        let system = OdeSystem::read(include_bytes!("../../../testdata/ode/events.xml")).unwrap();
+        let options = RenderOptions::default();
+        let expected = system.render("python", &options).unwrap().content;
+        for filename in ["first.xml", "second.xml"] {
+            let custom = RenderOptions {
+                source: Some(filename.into()),
+                ..RenderOptions::default()
+            };
+            let output = system
+                .render_template("python", &custom, "{{ model.source }}")
+                .unwrap();
+            assert_eq!(output.content, filename);
+            assert_eq!(system.render("python", &options).unwrap().content, expected);
+        }
     }
 
     #[test]

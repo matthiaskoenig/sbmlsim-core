@@ -55,7 +55,7 @@ pub(crate) enum Code {
     /// A shared library of the C target.
     Library(Arc<Library>),
     /// The functions the JIT compiled.
-    Jit(#[allow(dead_code, reason = "it holds the code")] Arc<crate::jit::Code>),
+    Jit(Arc<crate::jit::Code>),
 }
 
 /// The lengths of the vectors the functions read and write.
@@ -454,6 +454,9 @@ impl ModelFns for CModel {
         self.check(y, p);
         let n = self.lengths().selections;
         assert!(mask.len() >= n && out.len() >= n);
+        if let Code::Jit(code) = &self.inner.code {
+            code.copy_selections(y, p, mask, out);
+        }
         unsafe {
             invoke!(
                 self,

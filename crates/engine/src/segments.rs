@@ -210,6 +210,8 @@ impl LocalErrors {
 pub(crate) struct Recorder<'a> {
     model: &'a dyn ModelFns,
     columns: Cow<'a, [Column]>,
+    /// Complete output in model order can be appended as one contiguous slice.
+    full_row: bool,
     /// A byte per selection of the model, 1 for the selections of a column.
     mask: Cow<'a, [u8]>,
     selections: Vec<f64>,
@@ -249,6 +251,11 @@ impl Drop for Recorder<'_> {
     }
 }
 
+fn full_row(columns: &[Column], selections: usize) -> bool {
+    matches!(columns, [Column::Time, rest @ ..] if rest.len() == selections
+        && rest.iter().enumerate().all(|(i, column)| *column == Column::Selection(i)))
+}
+
 impl<'a> Recorder<'a> {
     /// A recorder of the columns with `prefix` slots of 0 before the first row;
     /// `n_selections` is the length of the output of [`ModelFns::selections`].
@@ -273,6 +280,7 @@ impl<'a> Recorder<'a> {
         }
         Ok(Recorder {
             model,
+            full_row: full_row(&columns, n_selections),
             columns: Cow::Owned(columns),
             mask: Cow::Owned(mask),
             selections: vec![0.0; n_selections],
@@ -305,6 +313,7 @@ impl<'a> Recorder<'a> {
         selections.resize(mask.len(), 0.0);
         Ok(Self {
             model,
+            full_row: full_row(columns, mask.len()),
             columns: Cow::Borrowed(columns),
             mask: Cow::Borrowed(mask),
             selections: std::mem::take(selections),
@@ -415,11 +424,16 @@ impl<'a> Recorder<'a> {
             self.model.check_error()?;
         }
         self.grow(k)?;
-        for column in self.columns.iter() {
-            self.values.push(match column {
-                Column::Time => t,
-                Column::Selection(index) => self.selections[*index],
-            });
+        if self.full_row {
+            self.values.push(t);
+            self.values.extend_from_slice(&self.selections);
+        } else {
+            for column in self.columns.iter() {
+                self.values.push(match column {
+                    Column::Time => t,
+                    Column::Selection(index) => self.selections[*index],
+                });
+            }
         }
         if let Some(sensitivities) = &mut self.sensitivities {
             sensitivities.row(At {

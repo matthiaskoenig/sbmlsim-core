@@ -19,13 +19,13 @@ use sbmlsim_fit::{
 };
 #[cfg(feature = "native")]
 use sbmlsim_fit::{DIFF_STEP, Fit, Problem, Stencil};
-#[cfg(feature = "native")]
-use sbmlsim_host::LoadedModel;
 #[cfg(feature = "wasm-runtime")]
 use sbmlsim_host::Runtime;
+#[cfg(feature = "native")]
+use sbmlsim_host::{LoadedModel, NativeInstance, PreparedSimulation};
 use sbmlsim_sbml::math::{Node, Op};
 #[cfg(feature = "native")]
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use crate::PetabError;
 use crate::hierarchical::{Hierarchical, InnerPlan};
@@ -59,6 +59,9 @@ pub struct Executor {
     plan: Plan,
     models: Vec<Arc<LoadedModel>>,
     workers: Mutex<Option<Arc<Workers>>>,
+    // One immutable template per simulation. The host owns the binding of
+    // each handle to its loaded model and resolves it once per worker engine.
+    prepared: Vec<OnceLock<Option<PreparedSimulation>>>,
 }
 
 /// The answer of a fit of a problem.
@@ -149,6 +152,7 @@ impl Executor {
             .map(|k| load(&plan, k).map(Arc::new))
             .collect::<Result<_, _>>()?;
         Ok(Executor {
+            prepared: plan.simulations.iter().map(|_| OnceLock::new()).collect(),
             plan,
             models,
             workers: Mutex::new(None),
@@ -176,7 +180,7 @@ impl Executor {
     /// across evaluations, as in a fit, and reset by each request.
     #[must_use]
     pub fn simulate(&self, x: &[f64]) -> Vec<Result<SimulationResult, String>> {
-        self.run(&self.plan.requests(x))
+        self.run_points(std::iter::once(x))
     }
 
     /// Evaluates the problem at points of the estimated parameters, the simulations of every
@@ -189,9 +193,7 @@ impl Executor {
         let chunk = (4096 / n.max(1)).max(1);
         let mut evaluations = Vec::with_capacity(points.len());
         for part in points.chunks(chunk) {
-            let requests: Vec<SimulationRequest> =
-                part.iter().flat_map(|x| self.plan.requests(x)).collect();
-            let results = self.run_requests(&requests);
+            let results = self.run_points(part.iter().map(Vec::as_slice));
             for (x, results) in part.iter().zip(results.chunks(n.max(1))) {
                 evaluations.push(self.plan.evaluate(x, results));
             }
@@ -229,18 +231,53 @@ impl Executor {
             .collect()
     }
 
-    /// Runs one request per simulation of the plan, next to each other.
-    fn run(&self, requests: &[SimulationRequest]) -> Vec<Result<SimulationResult, String>> {
-        let items: Vec<_> = requests.iter().enumerate().collect();
-        self.run_at(&items)
-            .into_iter()
-            .map(|result| result.map_err(|err| err.to_string()))
-            .collect()
+    /// Repeated likelihoods change only pre-initialization values. A point
+    /// always uses the request's original seed, including in evaluate_many.
+    fn run_points<'a>(
+        &self,
+        points: impl Iterator<Item = &'a [f64]>,
+    ) -> Vec<Result<SimulationResult, String>> {
+        let items: Vec<_> = points
+            .flat_map(|x| {
+                (0..self.plan.simulations.len()).map(move |k| (k, self.plan.preinit_values(k, x)))
+            })
+            .collect();
+        self.dispatch(&items, |instance, (k, values)| {
+            // Keep the named diagnostic and validation order for nonfinite
+            // parameters or derived values. They must not poison the template.
+            if values.iter().all(|v| v.is_finite()) {
+                let prepared = self.prepared[*k].get_or_init(|| {
+                    let request = self.plan.named_request(*k, values);
+                    let varying = request
+                        .preinit
+                        .iter()
+                        .map(|(name, _)| name.clone())
+                        .collect::<Vec<_>>();
+                    instance.prepare(&request, &varying).ok()
+                });
+                if let Some(prepared) = prepared {
+                    return instance.simulate_prepared(prepared, values);
+                }
+            }
+            // If preparation is unavailable use the ordinary validating path.
+            instance.simulate(&self.plan.named_request(*k, values))
+        })
+        .into_iter()
+        .map(|result| result.map_err(|err| err.to_string()))
+        .collect()
     }
 
-    /// Runs requests of simulations of the plan, each with the index of its simulation, next
-    /// to each other.
+    /// Sensitivity requests can have a different structure from the template.
     fn run_at(&self, items: &[(usize, &SimulationRequest)]) -> Vec<Outcome<SimulationResult>> {
+        self.dispatch(items, |instance, (_, request)| instance.simulate(request))
+    }
+
+    fn dispatch<T: Sync>(
+        &self,
+        items: &[(usize, T)],
+        simulate: impl Fn(&mut NativeInstance, &(usize, T)) -> Result<SimulationResult, EngineError>
+        + Sync,
+    ) -> Vec<Outcome<SimulationResult>> {
         if items.is_empty() {
             return Vec::new();
         }
@@ -253,12 +290,7 @@ impl Executor {
                     .collect();
             }
         };
-        let model = |(simulation, _): &(usize, &SimulationRequest)| {
-            self.plan.simulations[*simulation].model
-        };
-        let simulate =
-            |instance: &mut sbmlsim_host::NativeInstance,
-             (_, request): &(usize, &SimulationRequest)| { instance.simulate(request) };
+        let model = |(simulation, _): &(usize, T)| self.plan.simulations[*simulation].model;
         if items.len() == 1 {
             workers.map_at_serial(items, model, simulate)
         } else {
@@ -1583,6 +1615,34 @@ mod execution_tests {
         assert_eq!(workers.threads(), 1);
         assert_eq!(workers.instances_made(), 1);
         assert_eq!(workers.instances_held(), 1);
+    }
+
+    #[test]
+    fn concurrent_first_use_binds_only_valid_points_and_keeps_one_off_requests_separate() {
+        let executor = executor(1);
+        let invalid = executor.simulate(&[f64::NAN]);
+        assert!(invalid[0].as_ref().unwrap_err().contains("NaN of k"));
+        assert!(executor.prepared[0].get().is_none());
+
+        std::thread::scope(|scope| {
+            let start = Arc::new(std::sync::Barrier::new(4));
+            for k in 1..=4 {
+                let (start, executor) = (Arc::clone(&start), &executor);
+                scope.spawn(move || {
+                    start.wait();
+                    let value = f64::from(k);
+                    assert_eq!(executor.evaluate(&[value]).simulated, [value]);
+                });
+            }
+        });
+        let Some(Some(handle)) = executor.prepared[0].get() else {
+            panic!("expected the worker to retain a prepared request");
+        };
+        assert_eq!(handle.n_values(), 1);
+        let request = executor.plan.request(0, &[7.0]);
+        let result = executor.run_requests(&[request]);
+        assert_eq!(executor.plan.evaluate(&[7.0], &result).simulated, [7.0]);
+        assert_eq!(executor.evaluate(&[3.0]).simulated, [3.0]);
     }
 
     #[test]

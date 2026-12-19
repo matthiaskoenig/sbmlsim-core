@@ -1,5 +1,6 @@
 //! Human-readable document projections of the same normalized equation plan.
 use super::*;
+use std::sync::LazyLock;
 #[path = "text_tables.rs"]
 mod text_tables;
 
@@ -7,7 +8,9 @@ struct DocumentContext<'a> {
     fmt: &'a str,
     dialect: Dialect,
     analysis: &'a Analysis<'a>,
-    symbols: HashMap<String, String>,
+    symbols: SymbolMap,
+    /// Reaction sides share one set of nonconstant stoichiometries.
+    changed: HashSet<&'a str>,
 }
 impl DocumentContext<'_> {
     fn text(&self, value: &str) -> String {
@@ -106,10 +109,13 @@ impl DocumentContext<'_> {
     }
     fn unit(&self, unit: Option<&str>) -> Option<String> {
         let unit = unit?;
-        let exponent = regex::Regex::new(r"\^(-?[0-9.]+)").unwrap();
+        static EXPONENT: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"\^(-?[0-9.]+)").unwrap());
+        static LIGATURE: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"f([fil])").unwrap());
         let mut out = String::new();
         let mut last = 0;
-        for capture in exponent.captures_iter(unit) {
+        for capture in EXPONENT.captures_iter(unit) {
             let whole = capture.get(0).unwrap();
             out.push_str(
                 &unit[last..whole.start()]
@@ -147,23 +153,15 @@ impl DocumentContext<'_> {
                 .join("·"),
         );
         if self.fmt == "latex" {
-            out = regex::Regex::new(r"f([fil])")
-                .unwrap()
-                .replace_all(&out, r"f\kern0pt{}$1")
-                .into_owned();
-        } else if self.fmt == "typst" && regex::Regex::new(r"f[fil]").unwrap().is_match(&out) {
+            out = LIGATURE.replace_all(&out, r"f\kern0pt{}$1").into_owned();
+        } else if self.fmt == "typst" && LIGATURE.is_match(&out) {
             out = format!("#text(ligatures: false)[{out}]");
         }
         Some(out)
     }
     fn row(&self, q: &Quantity) -> Value {
-        let info = self
-            .analysis
-            .metadata
-            .get(&q.sid)
-            .cloned()
-            .unwrap_or_default();
-        json!({"symbol":self.symbols[&q.sid],"id":self.code(&q.sid),"long_id":q.sid.chars().count()>12,"name":self.optional_text(info.name.as_deref()),"value":if self.analysis.assignments.contains_key(&q.sid){None}else{q.value.map(|v|self.dialect.number(v))},"unit":self.unit(info.unit.as_deref()),"constant":q.constant})
+        let info = self.analysis.metadata.get(&q.sid);
+        json!({"symbol":self.symbols[&q.sid],"id":self.code(&q.sid),"long_id":q.sid.chars().count()>12,"name":self.optional_text(info.and_then(|m| m.name.as_deref())),"value":if self.analysis.assignments.contains_key(&q.sid){None}else{q.value.map(|v|self.dialect.number(v))},"unit":self.unit(info.and_then(|m| m.unit.as_deref())),"constant":q.constant})
     }
     fn side(&self, references: &[sbmlsim_document::SpeciesReference]) -> String {
         if references.is_empty() {
@@ -174,35 +172,24 @@ impl DocumentContext<'_> {
             }
             .into();
         }
-        let changed = self
-            .analysis
-            .rates
-            .keys()
-            .chain(self.analysis.assignments.keys())
-            .chain(self.analysis.initial.keys())
-            .cloned()
-            .chain(
-                self.analysis
-                    .model
-                    .events
-                    .iter()
-                    .flat_map(|e| e.event_assignments.iter().map(|a| a.variable.clone())),
-            )
-            .collect::<HashSet<_>>();
         references
             .iter()
             .map(|r| {
-                let factor =
-                    if let Some(sid) = r.element.id.as_ref().filter(|id| changed.contains(*id)) {
-                        Some(self.symbols[sid].clone())
+                let factor = if let Some(sid) = r
+                    .element
+                    .id
+                    .as_ref()
+                    .filter(|id| self.changed.contains(id.as_str()))
+                {
+                    Some(self.symbols[sid].clone())
+                } else {
+                    let value = if r.stoichiometry_set {
+                        r.stoichiometry
                     } else {
-                        let value = if r.stoichiometry_set {
-                            r.stoichiometry
-                        } else {
-                            1.0
-                        };
-                        (value != 1.0).then(|| self.dialect.number(value))
+                        1.0
                     };
+                    (value != 1.0).then(|| self.dialect.number(value))
+                };
                 if let Some(factor) = factor {
                     format!(
                         "{factor} {} {}",
@@ -321,16 +308,30 @@ pub(super) fn build(
     } else {
         Dialect::Latex
     };
-    let (symbols, _) =
+    let model = analysis.model;
+    let (symbols, linked) =
         analysis.presentation_symbols(prepared, dialect, options.symbols == "name")?;
+    let mut system = analysis.typeset_prepared(prepared, dialect, (&symbols, &linked), false)?;
+    let changed = analysis
+        .rates
+        .keys()
+        .chain(analysis.assignments.keys())
+        .chain(analysis.initial.keys())
+        .chain(
+            model
+                .events
+                .iter()
+                .flat_map(|e| e.event_assignments.iter().map(|a| &a.variable)),
+        )
+        .map(String::as_str)
+        .collect();
     let ctx = DocumentContext {
         fmt,
         dialect,
         analysis,
         symbols,
+        changed,
     };
-    let system = analysis.typeset_prepared(prepared, dialect, options.symbols == "name", false)?;
-    let model = &analysis.model;
     let sid = model.element.id.as_deref();
     let title = model
         .element
@@ -361,15 +362,10 @@ pub(super) fn build(
     let species = analysis
         .quantities
         .values()
-        .filter(|q| q.species)
-        .map(|q| {
+        .filter_map(|q| q.species.map(|i| (q, &model.species[i])))
+        .map(|(q, s)| {
             let mut row = ctx.row(q);
             row["compartment"] = json!(q.compartment.as_ref().map(|c| &ctx.symbols[c]));
-            let s = model
-                .species
-                .iter()
-                .find(|s| s.element.id.as_deref() == Some(&q.sid))
-                .unwrap();
             let mut props = vec![if q.amount { "amount" } else { "concentration" }];
             if s.boundary_condition.unwrap_or(false) {
                 props.push("boundary");
@@ -393,12 +389,41 @@ pub(super) fn build(
         .map(|q| ctx.row(q))
         .collect::<Vec<_>>();
     let functions=model.function_definitions.iter().filter(|f|f.math.is_some()).zip(system["functions"].as_array().unwrap()).map(|(f,row)|json!({"id":ctx.code(&id(&f.element)),"name":ctx.optional_text(f.element.name.as_deref()),"lhs":row["lhs"],"rhs":row["lines"][0]})).collect::<Vec<_>>();
-    let reactions=analysis.reactions.iter().zip(&model.reactions).map(|(r,original)|{
-        let arrow=match(fmt,original.reversible.unwrap_or(true)){("typst",true)=>"harpoons.rtlb",("typst",false)=>"-->",(_,true)=>r"\rightleftharpoons",(_,false)=>r"\longrightarrow"};
-        let locals=analysis.quantities.values().filter(|q|analysis.metadata.get(&q.sid).is_some_and(|m|m.source.len()==2&&m.source[0]==r.sid)).map(|q|ctx.symbols[&q.sid].clone()).collect::<Vec<_>>().join(", ");
-        let modifiers=original.modifiers.iter().map(|m|ctx.symbols[&m.species].clone()).collect::<Vec<_>>().join(", ");
-        Ok(json!({"symbol":ctx.symbols[&r.sid],"id":ctx.code(&r.sid),"long_id":r.sid.chars().count()>12,"name":ctx.optional_text(original.element.name.as_deref()),"equation":format!("{} {arrow} {}",ctx.side(&original.reactants),ctx.side(&original.products)),"modifiers":(!modifiers.is_empty()).then_some(modifiers),"local_parameters":(!locals.is_empty()).then_some(locals),"lines":dialect.lines(&r.rate,&ctx.symbols)?}))
-    }).collect::<Result<Vec<_>,String>>()?;
+    // Group local parameters in quantity order, instead of scanning the full
+    // quantity table for every reaction. The rate lines are already typeset.
+    let mut locals: HashMap<&str, Vec<&str>> = HashMap::new();
+    for q in analysis.quantities.values() {
+        if let Some(info) = analysis.metadata.get(&q.sid)
+            && let [reaction, _] = info.source.as_slice()
+        {
+            locals
+                .entry(reaction)
+                .or_default()
+                .push(&ctx.symbols[&q.sid]);
+        }
+    }
+    let reactions = analysis.reactions.iter().zip(&model.reactions)
+        .zip(system["reactions"].as_array_mut().unwrap())
+        .map(|((r, original), row)| {
+            let arrow = match (fmt, original.reversible.unwrap_or(true)) {
+                ("typst", true) => "harpoons.rtlb",
+                ("typst", false) => "-->",
+                (_, true) => r"\rightleftharpoons",
+                (_, false) => r"\longrightarrow",
+            };
+            let parameters = locals.get(r.sid.as_str()).map(|v| v.join(", ")).filter(|s| !s.is_empty());
+            let modifiers = original.modifiers.iter().map(|m| ctx.symbols[&m.species].as_str()).collect::<Vec<_>>().join(", ");
+            let mut reaction = json!({
+                "symbol": ctx.symbols[&r.sid], "id": ctx.code(&r.sid),
+                "long_id": r.sid.chars().count() > 12,
+                "name": ctx.optional_text(original.element.name.as_deref()),
+                "equation": format!("{} {arrow} {}", ctx.side(&original.reactants), ctx.side(&original.products)),
+                "modifiers": (!modifiers.is_empty()).then_some(modifiers),
+                "local_parameters": parameters,
+            });
+            reaction["lines"] = row["lines"].take();
+            reaction
+        }).collect::<Vec<_>>();
     let events=prepared.events.iter().zip(system["events"].as_array().unwrap()).map(|(e,row)|{let raw=&model.events[e.index];json!({"id":ctx.code(&e.id),"name":ctx.optional_text(raw.element.name.as_deref()),"trigger":row["trigger"],"delay":row["delay"],"priority":row["priority"],"initial_value":row["initialValue"],"persistent":row["persistent"],"use_trigger_values":row["useValuesFromTriggerTime"],"assignments":row["assignments"].as_array().unwrap().iter().zip(analysis.event_assignments(e)).map(|(a,plan)|{let compartment=plan.divisor.as_ref().map(|cid|ctx.symbols[cid].clone());json!({"lhs":a["lhs"],"rhs":a["lines"][0],"conversion":compartment.as_ref().map(|_|"resized"),"compartment":compartment,"new":compartment.as_ref().map(|v|dialect.new_volume(v))})}).collect::<Vec<_>>()})}).collect::<Vec<_>>();
     let unsupported = analysis
         .unsupported
@@ -428,7 +453,21 @@ pub(super) fn build(
         metadata::unit(id.as_deref(), model).map(|u| json!({"kind":kind,"unit":ctx.unit(Some(&u))}))
     })
     .collect::<Vec<_>>();
-    Ok(
-        json!({"model":{"title":title,"plain_title":plain_title,"id":sid.map(|s|ctx.code(s)),"level":document.level,"version":document.version,"source":options.source.as_deref().map(|s|ctx.breakable(s)),"generator":env!("CARGO_PKG_VERSION"),"notes":notes(model.element.notes.as_deref()).iter().map(|n|ctx.text(n)).collect::<Vec<_>>()},"units":units,"compartments":compartments,"species":species,"parameters":parameters,"functions":functions,"initial":system["initial"],"assignments":system["assignments"],"reactions":reactions,"odes":system["odes"],"algebraic":system["algebraic"],"events":events,"unsupported":unsupported,"dilution":analysis.odes.iter().any(|o|o.size_rate.is_some()),"options":{"standalone":options.standalone,"symbols":options.symbols}}),
-    )
+    let mut context = json!({"model":{"title":title,"plain_title":plain_title,"id":sid.map(|s|ctx.code(s)),"level":document.level,"version":document.version,"source":options.source.as_deref().map(|s|ctx.breakable(s)),"generator":env!("CARGO_PKG_VERSION"),"notes":notes(model.element.notes.as_deref()).iter().map(|n|ctx.text(n)).collect::<Vec<_>>()},"dilution":analysis.odes.iter().any(|o|o.size_rate.is_some()),"options":{"standalone":options.standalone,"symbols":options.symbols }});
+    for (key, rows) in [
+        ("units", units),
+        ("compartments", compartments),
+        ("species", species),
+        ("parameters", parameters),
+        ("functions", functions),
+        ("reactions", reactions),
+        ("events", events),
+        ("unsupported", unsupported),
+    ] {
+        context[key] = Value::Array(rows);
+    }
+    for key in ["initial", "assignments", "odes", "algebraic"] {
+        context[key] = system[key].take();
+    }
+    Ok(context)
 }

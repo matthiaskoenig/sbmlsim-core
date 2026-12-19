@@ -854,14 +854,32 @@ mod native {
         }
     }
 
+    impl Cost<'_> {
+        fn linearize(&self, x: &[f64]) -> Result<(Vec<f64>, Vec<f64>), FitError> {
+            let linearized = self.problem.linearize(x)?;
+            let residuals = finite(linearized.residuals);
+            self.misfits.note(x, &residuals);
+            let gradient = gradient_of(linearized.jacobian, &residuals, x.len());
+            Ok((residuals, gradient))
+        }
+    }
+
     impl Gradient for Cost<'_> {
         type Gradient = Vec<f64>;
 
         fn gradient(&self, x: &Vec<f64>) -> Result<Vec<f64>, FitError> {
-            let linearized = self.problem.linearize(x)?;
-            let residuals = finite(linearized.residuals);
-            self.misfits.note(x, &residuals);
-            Ok(gradient_of(linearized.jacobian, &residuals, x.len()))
+            self.linearize(x).map(|(_, gradient)| gradient)
+        }
+
+        fn cost_and_gradient(&self, x: &Vec<f64>) -> Result<(f64, Vec<f64>), FitError> {
+            // The first trajectory of the differences is the ordinary cost evaluation.
+            // A sensitivity solve, however, can take different integration steps. Keep
+            // the objective of the original (state-only) solve for that case.
+            if self.problem.jacobian_of() == crate::JacobianChoice::Sensitivities {
+                return Ok((self.cost(x)?, self.gradient(x)?));
+            }
+            let (residuals, gradient) = self.linearize(x)?;
+            Ok((0.5 * crate::loss::dot(&residuals, &residuals), gradient))
         }
     }
 

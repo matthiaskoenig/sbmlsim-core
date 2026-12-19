@@ -1021,6 +1021,19 @@ fn columns_of(
     // the first column is always the time of the row (as sbmlsim's `output_columns`): a leading
     // `time` of the request is that column, else it is prepended; a later `time` is a copy of
     // it, unless the model has an entity `time` (SBML test case 01820), whose value it is
+    // With unique ids the description already holds the resolved indexes.
+    // Repeated ids must retain the first-match behavior of the name lookup.
+    if req.selections.is_empty() && selections.len() == desc.selections.len() {
+        let mut names = Vec::with_capacity(desc.selections.len() + 1);
+        let mut columns = Vec::with_capacity(names.capacity());
+        names.push("time".into());
+        columns.push(Column::Time);
+        for item in &desc.selections {
+            names.push(item.id.clone());
+            columns.push(Column::Selection(item.index as usize));
+        }
+        return Ok((names, columns));
+    }
     let rest: Vec<String> = match req.selections.split_first() {
         None => desc.selections.iter().map(|s| s.id.clone()).collect(),
         Some((first, rest)) if first == "time" => rest.to_vec(),
@@ -1251,30 +1264,38 @@ fn prepare(
         .map(|(target, _)| target[DRAW_U_PREFIX.len()..].to_string())
         .collect();
     preinit.extend(drawn);
-    let preinit = resolve_preinit(&metadata.changes, &preinit)?;
-    let targets = resolve_preinit(
-        &metadata.changes,
-        &varying
-            .iter()
-            .map(|id| (id.clone(), 0.0))
-            .collect::<Vec<_>>(),
-    )?;
-    let mut preinit = preinit;
-    let mut slots = Vec::with_capacity(targets.len());
-    for (target, _) in targets {
-        // Match the entity, retaining the template's quantity and position.
-        let slot = match preinit
-            .iter()
-            .position(|(existing, _)| existing.index() == target.index())
-        {
-            Some(slot) => slot,
-            None => {
-                preinit.push((target, 0.0));
-                preinit.len() - 1
-            }
-        };
-        slots.push(slot);
-    }
+    let mut preinit = resolve_preinit(&metadata.changes, &preinit)?;
+    // PEtab varies the request's entire pre-initialization in its original
+    // order. Resolution above already validated distinct, settable entities,
+    // including clashes with steady-state values. Keep their exact quantities
+    // and avoid a second resolution and quadratic search on each new worker.
+    let mut slots: Vec<usize> = if varying.iter().eq(req.preinit.iter().map(|(id, _)| id)) {
+        (0..varying.len()).collect()
+    } else {
+        let targets = resolve_preinit(
+            &metadata.changes,
+            &varying
+                .iter()
+                .map(|id| (id.clone(), 0.0))
+                .collect::<Vec<_>>(),
+        )?;
+        let mut slots = Vec::with_capacity(targets.len());
+        for (target, _) in targets {
+            // Match the entity, retaining the template's quantity and position.
+            let slot = match preinit
+                .iter()
+                .position(|(existing, _)| existing.index() == target.index())
+            {
+                Some(slot) => slot,
+                None => {
+                    preinit.push((target, 0.0));
+                    preinit.len() - 1
+                }
+            };
+            slots.push(slot);
+        }
+        slots
+    };
     let n_values = slots.len();
     let mut draws = Vec::with_capacity(drawn_ids.len());
     for (slot, id) in (first_draw..).zip(drawn_ids) {

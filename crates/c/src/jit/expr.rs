@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::FloatCC;
-use cranelift_codegen::ir::{FuncRef, InstBuilder, MemFlagsData, Value, types};
+use cranelift_codegen::ir::{
+    FuncRef, InstBuilder, MemFlagsData, StackSlot, StackSlotData, StackSlotKind, Value, types,
+};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
@@ -77,6 +79,26 @@ pub(super) enum Access {
     Mutating,
 }
 
+const LANES: usize = 32;
+
+/// One call across the JIT boundary per group of independent activations.
+/// Keep mathlib's precise scalar operations, including for nonfinite inputs.
+pub(super) unsafe extern "C" fn tanh_batch(data: *mut f64, len: u32) {
+    // SAFETY: emit_tanh writes the first len doubles in a private, aligned
+    // stack slot of LANES doubles and reloads them only after the call.
+    let values = unsafe { std::slice::from_raw_parts_mut(data, len as usize) };
+    for x in values {
+        *x = sbmlsim_mathlib::f::math_tanh(*x);
+    }
+}
+
+fn tanh_input(statement: &Statement) -> Option<(Symbol, &Expr)> {
+    let Statement::Let(target, Expr::Apply { op: Op::Tanh, args }) = statement else {
+        return None;
+    };
+    Some((*target, &args[0]))
+}
+
 /// The body of a function being built: the builder, the arguments `t`, `y` and `p`, and the
 /// lets of the program, which shadow the memory of their symbols.
 pub(super) struct Body<'f, 'a> {
@@ -89,6 +111,7 @@ pub(super) struct Body<'f, 'a> {
     p: Option<Value>,
     n_params: u32,
     lets: HashMap<Symbol, Value>,
+    activation_slot: Option<StackSlot>,
     saved: Vec<HashMap<Symbol, Value>>,
     load: MemFlagsData,
     /// The flags of a store into `y` or `p` (a [`Access::Mutating`] function).
@@ -153,6 +176,7 @@ impl<'f, 'a> Body<'f, 'a> {
             p,
             n_params,
             lets: HashMap::new(),
+            activation_slot: None,
             saved: Vec::new(),
             load,
             store_memory,
@@ -177,7 +201,16 @@ impl<'f, 'a> Body<'f, 'a> {
         mut output: impl FnMut(&mut Self, u32, &Expr) -> Result<(), CError>,
     ) -> Result<(), CError> {
         let mut k = 0;
-        for statement in &program.statements {
+        let mut statements = program.statements.as_slice();
+        while let Some((statement, rest)) = statements.split_first() {
+            if tanh_input(statement).is_some() {
+                let lanes = self.emit_tanh(statements)?;
+                if lanes > 0 {
+                    statements = &statements[lanes..];
+                    continue;
+                }
+            }
+            statements = rest;
             match statement {
                 Statement::Let(symbol, e) => {
                     let v = self.value(e)?;
@@ -190,6 +223,56 @@ impl<'f, 'a> Body<'f, 'a> {
             }
         }
         Ok(())
+    }
+
+    /// Batch adjacent tanh assignments without crossing a data dependency.
+    fn emit_tanh(&mut self, statements: &[Statement]) -> Result<usize, CError> {
+        let mut targets = Vec::new();
+        for statement in statements.iter().take(LANES) {
+            let Some((target, input)) = tanh_input(statement) else {
+                break;
+            };
+            let mut depends = false;
+            input.visit_symbols(&mut |s| depends |= targets.contains(&s));
+            if depends {
+                break;
+            }
+            targets.push(target);
+        }
+        let n = targets.len();
+        if n < 3 {
+            return Ok(0);
+        }
+        let slot = *self.activation_slot.get_or_insert_with(|| {
+            self.b.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                LANES as u32 * 8,
+                3,
+            ))
+        });
+        let ty = self.module.target_config().pointer_type();
+        for (i, statement) in statements[..n].iter().enumerate() {
+            let (_, input) = tanh_input(statement).unwrap();
+            let x = self.value(input)?;
+            self.b.ins().stack_store(ty, x, slot, 8 * i as i32);
+        }
+        let data = self.b.ins().stack_addr(ty, slot, 0);
+        let count = self.b.ins().iconst(types::I32, n as i64);
+        let f = self.math_function("tanh_batch");
+        self.b.ins().call(f, &[data, count]);
+        for (i, target) in targets.into_iter().enumerate() {
+            let result = self.b.ins().stack_load(ty, F64, slot, 8 * i as i32);
+            self.lets.insert(target, result);
+        }
+        Ok(n)
+    }
+
+    /// A let (in particular, an assignment rule) shadows its backing memory.
+    pub(super) fn direct_selection(&self, e: &Expr) -> Option<Symbol> {
+        match e {
+            Expr::Symbol(s) if !self.lets.contains_key(s) => Some(*s),
+            _ => None,
+        }
     }
 
     /// The memory of a state, a parameter or a constant: its base and offset.
@@ -247,8 +330,8 @@ impl<'f, 'a> Body<'f, 'a> {
         self.b.ins().f64const(x)
     }
 
-    fn call(&mut self, name: &'static str, args: &[Value]) -> Value {
-        let f = match self.math.get(name) {
+    fn math_function(&mut self, name: &'static str) -> FuncRef {
+        match self.math.get(name) {
             Some(f) => *f,
             None => {
                 let f = self
@@ -257,7 +340,11 @@ impl<'f, 'a> Body<'f, 'a> {
                 self.math.insert(name, f);
                 f
             }
-        };
+        }
+    }
+
+    fn call(&mut self, name: &'static str, args: &[Value]) -> Value {
+        let f = self.math_function(name);
         let inst = self.b.ins().call(f, args);
         self.b.inst_results(inst)[0]
     }

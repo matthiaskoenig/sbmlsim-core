@@ -1289,17 +1289,52 @@ impl Plan {
     /// For an `x` which is not one value per estimated parameter.
     #[must_use]
     pub fn values(&self, x: &[f64]) -> Vec<f64> {
-        let estimated = self.estimated();
-        assert_eq!(
-            x.len(),
-            estimated.len(),
+        self.values_with_capacity(x, 0)
+    }
+
+    fn values_with_capacity(&self, x: &[f64], extra: usize) -> Vec<f64> {
+        let mut estimated = x.iter().copied();
+        let mut values = Vec::with_capacity(self.parameters.len() + extra);
+        for p in &self.parameters {
+            values.push(if p.estimate {
+                estimated.next().expect("one value per estimated parameter")
+            } else {
+                p.nominal
+            });
+        }
+        assert!(
+            estimated.next().is_none(),
             "one value per estimated parameter"
         );
-        let mut values: Vec<f64> = self.parameters.iter().map(|p| p.nominal).collect();
-        for (value, k) in x.iter().zip(estimated) {
-            values[k] = *value;
+        values
+    }
+
+    /// The numeric columns shared by ordinary requests and prepared executions.
+    /// First-period formulas read the parameter table, never an earlier formula.
+    pub(crate) fn preinit_values(&self, simulation: usize, x: &[f64]) -> Vec<f64> {
+        let planned = &self.simulations[simulation];
+        let mut values = self.values_with_capacity(x, planned.initial.len());
+        let mut read = Vec::new();
+        for value in &planned.initial {
+            read.clear();
+            let parameters = &values[..self.parameters.len()];
+            read.extend(value.parameters.iter().map(|&k| parameters[k]));
+            values.push(value.formula.evaluate(&read, planned.request.start));
         }
         values
+    }
+
+    pub(crate) fn named_request(&self, simulation: usize, values: &[f64]) -> SimulationRequest {
+        let planned = &self.simulations[simulation];
+        let mut request = planned.request.clone();
+        let targets = self
+            .parameters
+            .iter()
+            .map(|p| &p.target)
+            .chain(planned.initial.iter().map(|p| &p.target));
+        debug_assert_eq!(self.parameters.len() + planned.initial.len(), values.len());
+        request.preinit = targets.cloned().zip(values.iter().copied()).collect();
+        request
     }
 
     /// The request of a simulation at the values of the estimated parameters.
@@ -1310,23 +1345,7 @@ impl Plan {
     /// parameter.
     #[must_use]
     pub fn request(&self, simulation: usize, x: &[f64]) -> SimulationRequest {
-        let values = self.values(x);
-        let planned = &self.simulations[simulation];
-        let mut request = planned.request.clone();
-        request.preinit = self
-            .parameters
-            .iter()
-            .zip(&values)
-            .map(|(parameter, value)| (parameter.target.clone(), *value))
-            .collect();
-        for value in &planned.initial {
-            let read: Vec<f64> = value.parameters.iter().map(|&k| values[k]).collect();
-            request.preinit.push((
-                value.target.clone(),
-                value.formula.evaluate(&read, request.start),
-            ));
-        }
-        request
+        self.named_request(simulation, &self.preinit_values(simulation, x))
     }
 
     /// The requests of every simulation at the values of the estimated parameters.

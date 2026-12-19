@@ -87,6 +87,23 @@ fn a_fit_which_starts_next_to_the_zero_of_its_search_space_finds_the_same_optimu
 }
 
 #[test]
+fn the_cost_and_forward_difference_share_the_base_trajectory() {
+    let mut definition = definition(0.5, Scale::Lin);
+    definition.jacobian = JacobianChoice::DifferenceQuotient;
+    let problem = Problem::new(definition, model(), 1).unwrap();
+    let fit = problem
+        .optimize(&Settings {
+            algorithm: Algorithm::Lbfgsb(Default::default()),
+            max_iterations: 5,
+            ..Settings::default()
+        })
+        .unwrap();
+    assert!(fit.evaluations > 1);
+    // One point and one perturbation per evaluation, plus final residuals.
+    assert_eq!(problem.simulations(), fit.evaluations + fit.jacobians + 1);
+}
+
+#[test]
 fn the_threads_of_the_batch_do_not_reach_the_residuals() {
     let one = problem(0.5, Scale::Log10, 1);
     let many = problem(0.5, Scale::Log10, 8);

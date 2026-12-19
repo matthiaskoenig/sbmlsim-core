@@ -648,6 +648,10 @@ impl Gradient for Minimized {
     /// The gradient out of the residuals and the jacobian of the differences of a point,
     /// asked for together as the residuals and the jacobian of the Levenberg-Marquardt are.
     fn gradient(&self, x: &Vec<f64>) -> Result<Vec<f64>, Pending> {
+        self.cost_and_gradient(x).map(|(_, gradient)| gradient)
+    }
+
+    fn cost_and_gradient(&self, x: &Vec<f64>) -> Result<(f64, Vec<f64>), Pending> {
         let (residuals, jacobian) = {
             let k = key(x);
             let mut evaluations = lock(&self.told.evaluations);
@@ -661,7 +665,11 @@ impl Gradient for Minimized {
             }
         };
         let residuals = crate::solvers::finite(residuals);
-        Ok(crate::solvers::gradient_of(jacobian, &residuals, x.len()))
+        let cost = 0.5 * crate::loss::dot(&residuals, &residuals);
+        Ok((
+            cost,
+            crate::solvers::gradient_of(jacobian, &residuals, x.len()),
+        ))
     }
 }
 

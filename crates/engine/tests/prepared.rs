@@ -3,7 +3,7 @@ use sbmlsim_abi::{
     Change, IntegratorSettings, JacobianChoice, LinearSolver, Output, SIMULATION_CONTRACT,
     SimulationRequest, SimulationResult, SimulationStats, SteadyState, Tolerance,
 };
-use sbmlsim_engine::model::{Compartmental, Decay, EventModel, Target, TestEvent};
+use sbmlsim_engine::model::{Compartmental, Decay, EventModel, Robertson, Target, TestEvent};
 use sbmlsim_engine::{Engine, EngineError};
 
 fn request() -> SimulationRequest {
@@ -47,6 +47,58 @@ fn equal(actual: &SimulationResult, expected: &SimulationResult) {
             .map(|v| v.to_bits())
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn scalar_and_uniform_per_state_weights_give_identical_ode_steps() {
+    let mut req = request();
+    req.output = Output::IntegratorSteps;
+    req.settings.stiff = true;
+    for solver in [LinearSolver::Dense, LinearSolver::Sparse] {
+        req.settings.linear_solver = solver;
+        let mut engine = Engine::new(Box::new(Robertson), Robertson.description()).unwrap();
+        req.settings.absolute_tolerance = Tolerance::Scalar(1e-12);
+        let scalar = engine.simulate(&req).unwrap();
+        req.settings.absolute_tolerance = Tolerance::PerState(vec![1e-12; 3]);
+        let plan = engine.prepare(&req, &[]).unwrap();
+        equal(&engine.simulate_prepared(&plan, &[]).unwrap(), &scalar);
+        // The middle state starts at zero. Its error weight cannot be inverted.
+        req.settings.absolute_tolerance = Tolerance::PerState(vec![1e-12, 0.0, 1e-12]);
+        assert!(engine.simulate(&req).is_err());
+        equal(&engine.simulate_prepared(&plan, &[]).unwrap(), &scalar);
+    }
+}
+
+#[test]
+fn complete_rows_and_reordered_or_repeated_columns_keep_their_bits() {
+    let mut engine = decay();
+    let mut req = request();
+    let all = engine.simulate(&req).unwrap();
+    assert_eq!(all.columns, ["time", "y", "t_half"]);
+    req.selections = ["t_half", "y", "time", "y"].map(String::from).to_vec();
+    let plan = engine.prepare(&req, &[]).unwrap();
+    let reordered = engine.simulate_prepared(&plan, &[]).unwrap();
+    assert_eq!(reordered.columns, ["time", "t_half", "y", "time", "y"]);
+    assert_eq!(reordered.n_rows, all.n_rows);
+    for (row, selected) in all
+        .values
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(reordered.values.as_chunks::<5>().0)
+    {
+        for (index, &value) in [0, 2, 1, 0, 1].iter().zip(selected) {
+            assert_eq!(value.to_bits(), row[*index].to_bits());
+        }
+    }
+    // A description can list the output slots in a different order.
+    let model = Decay { k: 0.5 };
+    let mut desc = model.description();
+    desc.selections.reverse();
+    let mut engine = Engine::new(Box::new(model), desc).unwrap();
+    let implicit = engine.simulate(&request()).unwrap();
+    req.selections = vec!["t_half".into(), "y".into()];
+    equal(&implicit, &engine.simulate(&req).unwrap());
 }
 
 #[test]

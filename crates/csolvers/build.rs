@@ -19,8 +19,8 @@
 //! the segment up to the stop time instead of the first output ([`INITIAL_STEP_PATCH`],
 //! [`IDA_INITIAL_STEP_PATCH`]), `cvodes.c` with the weights of the
 //! forward sensitivities patched as well ([`SENSITIVITY_WEIGHTS_PATCH`]), its prediction fused
-//! into one pass over the Nordsieck array ([`PREDICT_PATCH`]) and the weights of a vector of
-//! absolute tolerances in two passes ([`WEIGHTS_PATCH`]), and `cvodes_nls.c` with the residual
+//! into one pass over the Nordsieck array ([`PREDICT_PATCH`]) and the error weights in one pass for
+//! positive absolute tolerances ([`weights_patch`]), and `cvodes_nls.c` with the residual
 //! of the Newton iteration in one pass ([`RESIDUAL_PATCH`]); the last three give the bits of
 //! the original.
 //!
@@ -484,43 +484,53 @@ const PREDICT_PATCH: (&str, &str) = (
 ",
 );
 
-/// The weights of CVODES for a vector of absolute tolerances (`cvEwtSetSV`), which it sets at
-/// every step: `|y|`, `rtol |y| + atol`, the minimum of that and its reciprocal, four passes
-/// over the vectors and four calls of the vector operations, and their replacement for the
-/// serial vectors of the engine: one pass for `rtol |y| + atol` (the operations of `N_VAbs` and
-/// of `N_VLinearSum`, whose special cases of a coefficient 1 give the same bits), the minimum
-/// as `N_VMin` takes it, and one pass for the reciprocals, so every weight has its bits.
-/// Another vector keeps the original.
-const WEIGHTS_PATCH: (&str, &str) = (
-    "static int cvEwtSetSV(CVodeMem cv_mem, N_Vector ycur, N_Vector weight)
-{
-  N_VAbs(ycur, cv_mem->cv_tempv);",
-    "static int cvEwtSetSV(CVodeMem cv_mem, N_Vector ycur, N_Vector weight)
-{
-  /* sbmlsim-core: two passes over the arrays (WEIGHTS_PATCH of build.rs) */
-  sunrealtype* yd = N_VGetArrayPointer(ycur);
-  sunrealtype* td = N_VGetArrayPointer(cv_mem->cv_tempv);
-  sunrealtype* ad = N_VGetArrayPointer(cv_mem->cv_Vabstol);
-  sunrealtype* wd = N_VGetArrayPointer(weight);
-  if (yd != NULL && td != NULL && ad != NULL && wd != NULL)
-  {
-    sunindextype n    = N_VGetLength(ycur);
-    sunrealtype rtol = cv_mem->cv_reltol;
-    for (sunindextype i = 0; i < n; i++) { td[i] = rtol * SUNRabs(yd[i]) + ad[i]; }
-    if (cv_mem->cv_atolmin0)
-    {
-      sunrealtype min = td[0];
-      for (sunindextype i = 1; i < n; i++)
-      {
-        if (td[i] < min) { min = td[i]; }
-      }
-      if (min <= ZERO) { return (-1); }
-    }
-    for (sunindextype i = 0; i < n; i++) { wd[i] = ONE / td[i]; }
-    return (0);
-  }
-  N_VAbs(ycur, cv_mem->cv_tempv);",
-);
+/// CVODES computes the error weights at every step. For strictly positive
+/// tolerances the minimum check is redundant. Fuse abs, scaling, addition
+/// and reciprocal without changing their order or contracting the multiply.
+/// Keep the original operations for a zero tolerance (check before dividing)
+/// and for vectors without direct array access.
+fn weights_patch(vector: bool) -> (String, String, &'static str) {
+    let (kind, tolerance, check) = if vector {
+        ("SV", "ad[i]", " && ad != NULL")
+    } else {
+        ("SS", "cv_mem->cv_Sabstol", "")
+    };
+    let array = if vector {
+        "sunrealtype* ad = N_VGetArrayPointer(cv_mem->cv_Vabstol);"
+    } else {
+        ""
+    };
+    let signature =
+        format!("static int cvEwtSet{kind}(CVodeMem cv_mem, N_Vector ycur, N_Vector weight)\n{{");
+    let original = "  N_VAbs(ycur, cv_mem->cv_tempv);";
+    let replacement = format!(
+        "{signature}
+  /* sbmlsim-core: one pass over serial vectors (weights_patch of build.rs) */
+  if (!cv_mem->cv_atolmin0)
+  {{
+    sunrealtype* yd = N_VGetArrayPointer(ycur);
+    sunrealtype* wd = N_VGetArrayPointer(weight);
+    {array}
+    if (yd != NULL && wd != NULL{check})
+    {{
+      sunindextype n = N_VGetLength(ycur);
+      sunrealtype rtol = cv_mem->cv_reltol;
+      for (sunindextype i = 0; i < n; i++)
+      {{
+        sunrealtype denominator = rtol * SUNRabs(yd[i]) + {tolerance};
+        wd[i] = ONE / denominator;
+      }}
+      return (0);
+    }}
+  }}
+{original}"
+    );
+    (
+        format!("{signature}\n{original}"),
+        replacement,
+        "the error weights: check weights_patch",
+    )
+}
 
 /// The residual of the Newton iteration of CVODES (`cvNlsResidual`), `rl1 zn[1] + ycor` and then
 /// `- gamma ftemp` added, two passes and two calls of `N_VLinearSum`, and its replacement for the
@@ -673,11 +683,8 @@ fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
             PREDICT_PATCH.1.to_string(),
             "the prediction: check PREDICT_PATCH",
         ));
-        patches.push((
-            WEIGHTS_PATCH.0.to_string(),
-            WEIGHTS_PATCH.1.to_string(),
-            "the weights of a vector of absolute tolerances: check WEIGHTS_PATCH",
-        ));
+        patches.push(weights_patch(false));
+        patches.push(weights_patch(true));
         patches.push((
             "static void cvPredict(CVodeMem cv_mem)\n{".to_string(),
             PREDICT_KERNEL.to_string(),
