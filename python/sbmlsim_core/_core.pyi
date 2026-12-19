@@ -1154,9 +1154,12 @@ def compile_sbml(
     """
 
 def validate_sbml(
-    sbml: str, *, sources: dict[str, str] | None = None
+    sbml: str,
+    *,
+    sources: dict[str, str] | None = None,
+    options: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
-    """Run partial Level 3 Core checks. Use libSBML for comprehensive validation."""
+    """Run selected Level 3 Core checks. Use libSBML for comprehensive validation."""
 
 def model_info(
     sbml: str, *, sources: Callable[[str], str] | None = None

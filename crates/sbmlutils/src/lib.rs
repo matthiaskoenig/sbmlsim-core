@@ -1,4 +1,5 @@
 //! Portable SBML authoring and editing. Full validation belongs to the host.
+pub mod annotation;
 pub mod build;
 pub mod decode;
 pub mod edit;
@@ -7,8 +8,10 @@ pub mod extensions;
 pub mod formula;
 pub mod inspect;
 pub mod merge;
+pub mod promote;
 pub mod unit_expression;
 pub mod validate;
+pub use validate::flatten;
 
 /// Failures at the document boundary.
 #[derive(Debug, thiserror::Error)]

@@ -26,6 +26,7 @@ struct Definition<'a> {
 pub(super) struct Dependencies<'a> {
     positions: HashMap<(Kind, &'a str), usize>,
     definitions: Vec<Definition<'a>>,
+    algebraic: HashSet<&'a str>,
 }
 
 fn target<'a>(owner: Element<'a>) -> Option<(Kind, &'a str)> {
@@ -39,7 +40,7 @@ fn target<'a>(owner: Element<'a>) -> Option<(Kind, &'a str)> {
     }
 }
 
-fn lambda(math: Element) -> Option<Element> {
+pub(super) fn lambda(math: Element) -> Option<Element> {
     let root = math.first_element_child()?;
     let body = if root.has_tag_name((MATHML_NS, "semantics")) {
         root.first_element_child()?
@@ -57,6 +58,27 @@ fn rate_of(ci: Node) -> bool {
                     && attr(op, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/rateOf")
             })
     })
+}
+
+// Skip the opaque payload of MathML semantic annotations, including nested
+// examples using the same namespace as the actual expression.
+fn content(math: Element) -> impl Iterator<Item = Element> {
+    let mut end = 0;
+    math.descendants().filter(move |n| {
+        if !n.is_element() || n.range().start < end {
+            return false;
+        }
+        if n.tag_name().namespace() != Some(MATHML_NS)
+            || matches!(n.tag_name().name(), "annotation" | "annotation-xml")
+        {
+            end = n.range().end;
+            return false;
+        }
+        true
+    })
+}
+pub(super) fn identifiers(math: Element) -> impl Iterator<Item = Element> {
+    content(math).filter(|n| n.has_tag_name("ci"))
 }
 
 impl<'a> Dependencies<'a> {
@@ -89,7 +111,84 @@ impl<'a> Dependencies<'a> {
                 edges: Vec::new(),
             });
         }
+        // A species derivative depends on all fluxes that change it. Use one
+        // synthetic derivative vertex per species to avoid connecting every
+        // rateOf call to every participating reaction.
+        if maths.iter().any(|m| {
+            m.descendants().any(|n| {
+                n.has_tag_name((MATHML_NS, "csymbol"))
+                    && attr(n, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/rateOf")
+            })
+        }) {
+            graph.index_rates(maths);
+        }
         graph
+    }
+
+    fn index_rates(&mut self, maths: &[Element<'a>]) {
+        for &math in maths {
+            let Some(owner) = math.parent_element() else {
+                continue;
+            };
+            if owner.has_tag_name("algebraicRule") {
+                for ci in identifiers(math) {
+                    if let Some(name) = ci.text() {
+                        self.algebraic.insert(name.trim());
+                    }
+                }
+            }
+        }
+        let length = self.definitions.len();
+        for flux in 0..length {
+            let law = self.definitions[flux].owner;
+            if !law.has_tag_name("kineticLaw") {
+                continue;
+            }
+            let Some(reaction) = law.parent_element() else {
+                continue;
+            };
+            let ns = law.tag_name().namespace();
+            for participant in reaction
+                .children()
+                .filter(|n| {
+                    n.tag_name().namespace() == ns
+                        && matches!(n.tag_name().name(), "listOfReactants" | "listOfProducts")
+                })
+                .flat_map(|list| list.children())
+                .filter(|n| n.has_tag_name("speciesReference") && n.tag_name().namespace() == ns)
+            {
+                let Some(name) = attr(participant, "species") else {
+                    continue;
+                };
+                let id = *self.positions.entry((Kind::Rate, name)).or_insert_with(|| {
+                    let i = self.definitions.len();
+                    self.definitions.push(Definition {
+                        kind: Kind::Rate,
+                        name,
+                        owner: participant,
+                        arity: None,
+                        edges: Vec::new(),
+                    });
+                    i
+                });
+                if self.definitions[id].owner.has_tag_name("speciesReference") {
+                    self.definitions[id].edges.push(flux);
+                }
+            }
+        }
+    }
+
+    fn algebraic_target(&self, name: &str, index: &super::symbols::Index) -> bool {
+        self.algebraic.contains(name)
+            && !self.positions.contains_key(&(Kind::Rate, name))
+            && !self
+                .positions
+                .get(&(Kind::Value, name))
+                .is_some_and(|&i| self.definitions[i].owner.has_tag_name("assignmentRule"))
+            && index
+                .global
+                .get(name)
+                .is_some_and(|n| matches!(attr(*n, "constant"), Some("false" | "0")))
     }
 
     pub(super) fn check_math(
@@ -122,10 +221,7 @@ impl<'a> Dependencies<'a> {
             }
         }
         let law = owner.has_tag_name("kineticLaw").then_some(owner);
-        for ci in math
-            .descendants()
-            .filter(|n| n.has_tag_name((MATHML_NS, "ci")))
-        {
+        for ci in identifiers(math) {
             let Some(name) = ci.text().map(str::trim).filter(|s| !s.is_empty()) else {
                 continue;
             };
@@ -136,8 +232,7 @@ impl<'a> Dependencies<'a> {
                 let function = self.positions.get(&(Kind::Function, name)).copied();
                 if !index.is_function(name) {
                     out.error(ci, 10214, format!("Unknown function '{name}'."));
-                } else if !in_function
-                    && let Some(arity) = function.and_then(|i| self.definitions[i].arity)
+                } else if let Some(arity) = function.and_then(|i| self.definitions[i].arity)
                     && call.children().filter(Node::is_element).count() != arity + 1
                 {
                     out.error(
@@ -167,7 +262,27 @@ impl<'a> Dependencies<'a> {
                     continue;
                 }
                 let value = self.positions.get(&(Kind::Value, name)).copied();
+                let species = index
+                    .global
+                    .get(name)
+                    .copied()
+                    .filter(|n| n.has_tag_name("species"));
+                let compartment = species
+                    .filter(|n| matches!(attr(*n, "hasOnlySubstanceUnits"), Some("false" | "0")))
+                    .and_then(|n| attr(n, "compartment"));
                 if derivative {
+                    if !v1 && self.algebraic_target(name, index) {
+                        out.error(
+                            ci,
+                            10224,
+                            format!("rateOf cannot target algebraically determined '{name}'."),
+                        );
+                        continue;
+                    }
+                    if !v1 && compartment.is_some_and(|c| self.algebraic_target(c, index)) {
+                        out.error(ci,10225,format!("rateOf cannot target '{name}' in an algebraically determined compartment."));
+                        continue;
+                    }
                     if !v1
                         && value.is_some_and(|i| {
                             self.definitions[i].owner.has_tag_name("assignmentRule")
@@ -181,8 +296,26 @@ impl<'a> Dependencies<'a> {
                         );
                         continue;
                     }
-                    self.positions.get(&(Kind::Rate, name)).copied().or(value)
+                    self.positions
+                        .get(&(Kind::Rate, name))
+                        .copied()
+                        .filter(|&i| {
+                            !self.definitions[i].owner.has_tag_name("speciesReference")
+                                || species.is_some_and(|s| {
+                                    matches!(attr(s, "boundaryCondition"), Some("false" | "0"))
+                                })
+                        })
+                        .or(value)
                 } else {
+                    // A species read as a concentration depends on the
+                    // compartment size when calculated from its amount.
+                    if let (Some(from), Some(c)) = (source, compartment)
+                        && value.is_none()
+                        && species.is_some_and(|s| attr(s, "initialConcentration").is_none())
+                        && let Some(&size) = self.positions.get(&(Kind::Value, c))
+                    {
+                        self.definitions[from].edges.push(size);
+                    }
                     // A plain reference to a rate-rule variable reads the state,
                     // not its derivative. Feedback between ODEs is legal.
                     value

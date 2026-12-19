@@ -3,11 +3,15 @@ mod dependencies;
 mod equations;
 mod hierarchy;
 mod numeric;
+mod options;
+pub use options::ValidationOptions;
 mod packages;
+pub use packages::NAMESPACES as PACKAGE_NAMESPACES;
 mod sbo;
 mod schema;
 mod symbols;
 mod units;
+mod xml_id;
 use crate::{Error, Result, parse_xml};
 pub use hierarchy::Hierarchy;
 use roxmltree::Node;
@@ -24,6 +28,8 @@ pub struct Finding {
     offset: usize,
     #[serde(skip)]
     strict_unit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<&'static str>,
     pub code: u32,
     pub severity: &'static str,
     pub line: u32,
@@ -36,6 +42,8 @@ pub struct Finding {
 /// Empty findings never certify a document. Inspect coverage and truncation.
 #[derive(Debug, Serialize)]
 pub struct Report {
+    #[serde(skip)]
+    options: ValidationOptions,
     pub profile: &'static str,
     pub complete: bool,
     pub findings: Vec<Finding>,
@@ -49,6 +57,9 @@ pub struct Report {
 
 impl Report {
     fn push(&mut self, node: Node, code: u32, severity: &'static str, message: String) {
+        if !self.options.enabled(code) {
+            return;
+        }
         // Preserve room for errors found after a large number of warnings.
         let buffer = if severity == "warning" {
             &mut self.warnings
@@ -61,6 +72,19 @@ impl Report {
         }
 
         buffer.push(Finding {
+            package: match code {
+                1_200_000..=1_299_999 => Some("spatial"),
+                1_400_000..=1_499_999 => Some("l3v2extendedmath"),
+                1_300_000..=1_399_999 => Some("render"),
+                3_000_000..=3_099_999 => Some("qual"),
+                4_000_000..=4_099_999 => Some("groups"),
+                6_000_000..=6_099_999 => Some("layout"),
+                7_000_000..=7_099_999 => Some("multi"),
+                1_000_000..=1_099_999 => Some("comp"),
+                1_500_000..=1_599_999 => Some("distrib"),
+                2_000_000..=2_099_999 => Some("fbc"),
+                _ => None,
+            },
             code,
             severity,
             offset: node.range().start,
@@ -104,6 +128,36 @@ impl Report {
         self.push(node, code, "error", message.into());
     }
 
+    // Identifier strings survive parsing even when they violate SId or ID
+    // syntax. The same defect is visible to both validation phases.
+    fn persistent_id_error(&mut self, node: Node, code: u32, message: impl Into<String>) {
+        let message = message.into();
+        if self.options.internal_consistency {
+            self.error(node, code, format!("Internal consistency: {message}"));
+        }
+        self.error(node, code, message);
+    }
+
+    // A normalized model can only retain set attributes. Empty strings,
+    // rejected numeric values and unknown unit kinds can disappear on
+    // serialization, even though the attribute was present in the input.
+    fn unset(&mut self, node: Node, field: &str, code: u32, reader_error: bool) {
+        if reader_error {
+            self.error(
+                node,
+                code,
+                format!("Missing or invalid required attribute '{field}'."),
+            );
+        }
+        if self.options.internal_consistency {
+            self.error(
+                node,
+                code,
+                format!("Required field '{field}' is unset in the model."),
+            );
+        }
+    }
+
     fn warning(&mut self, node: Node, code: u32, message: impl Into<String>) {
         self.push(node, code, "warning", message.into());
     }
@@ -117,6 +171,20 @@ pub fn validate(xml: &str) -> Result<Report> {
 /// Check a composition using only explicitly provided source names and XML.
 /// Nested references use the containing document's directory.
 pub fn validate_with_sources(xml: &str, sources: &HashMap<String, String>) -> Result<Report> {
+    validate_with_options(xml, sources, ValidationOptions::full())
+}
+
+/// Run the requested consistency passes on both source and instantiated models.
+pub fn validate_with_options(
+    xml: &str,
+    sources: &HashMap<String, String>,
+    options: ValidationOptions,
+) -> Result<Report> {
+    check_sources(xml, sources)?;
+    document(xml, Some(sources), options)
+}
+
+fn check_sources(xml: &str, sources: &HashMap<String, String>) -> Result<()> {
     let mut bytes = xml.len();
     if sources.len() > 4096
         || sources.iter().any(|(path, text)| {
@@ -128,7 +196,26 @@ pub fn validate_with_sources(xml: &str, sources: &HashMap<String, String>) -> Re
             "composition exceeds 4096 sources or 64 MiB".into(),
         ));
     }
-    document(xml, Some(sources))
+    Ok(())
+}
+
+/// Instantiate the top-level model from caller-supplied documents, without I/O.
+/// Uses the same expansion and input limits as hierarchical validation.
+pub fn flatten(xml: &str, sources: &HashMap<String, String>) -> Result<String> {
+    check_sources(xml, sources)?;
+    let doc = parse_xml(xml)?;
+    let root = doc.root_element();
+    core_namespace(root)?;
+    if !root.namespaces().any(|ns| ns.uri() == packages::COMP) {
+        return Ok(xml.into());
+    }
+    let missing = std::cell::RefCell::new(None);
+    hierarchy::flatten(root, sources, &missing).map_err(|message| {
+        Error::Invalid(match missing.into_inner() {
+            Some(path) => format!("external model source not supplied: {path}"),
+            None => message,
+        })
+    })
 }
 
 fn core_namespace(root: Node) -> Result<&'static str> {
@@ -147,31 +234,70 @@ fn core_namespace(root: Node) -> Result<&'static str> {
     Ok(ns)
 }
 
-fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Report> {
+fn document(
+    xml: &str,
+    sources: Option<&HashMap<String, String>>,
+    options: ValidationOptions,
+) -> Result<Report> {
     let doc = parse_xml(xml)?;
     let root = doc.root_element();
-    let ns = core_namespace(root)?;
-    let mut report = Report {
-        profile: "sbml-core/1",
-        complete: false,
-        findings: Vec::new(),
-        warnings: Vec::new(),
-        truncated: false,
-        hierarchy: None,
-        skipped: vec![
-            "full package semantics and external document consistency",
-            "full XML schema and MathML checks",
-            "unresolved dimensions and non-positive unit multipliers",
-            "complete modeling practice and package ontology checks",
-            "general algebraic dependencies and MathML type inference",
-        ],
+    let mut report = Report::new(options);
+    let ns = match core_namespace(root) {
+        Ok(ns) => ns,
+        Err(_)
+            if options.specification
+                && root.has_tag_name("sbml")
+                && (attr(root, "level") == Some("3")
+                    || root
+                        .tag_name()
+                        .namespace()
+                        .is_some_and(|ns| ns.starts_with("http://www.sbml.org/sbml/level3/"))) =>
+        {
+            report.error(
+                root,
+                20101,
+                "SBML namespace and declared Level or Version disagree.",
+            );
+            if attr(root, "level") != Some("3") {
+                report.error(root, 20102, "Missing or inconsistent Level.");
+            }
+            if !matches!(attr(root, "version"), Some("1" | "2"))
+                || root
+                    .tag_name()
+                    .namespace()
+                    .is_some_and(|ns| ns.ends_with("/core"))
+            {
+                report.error(root, 20103, "Missing or inconsistent Version.");
+            }
+            for (name, code) in [("level", 20105), ("version", 20106)] {
+                if attr(root, name).is_some_and(|x| !x.parse::<u32>().is_ok_and(|v| v > 0)) {
+                    report.error(root, code, format!("{name} must be a positive integer."));
+                }
+            }
+            report.locate(xml);
+            return Ok(report);
+        }
+        Err(e) => return Err(e),
     };
+    schema::header(root, xml, &mut report);
     let mut models = root.children().filter(|n| n.has_tag_name((ns, "model")));
-    let model = models
-        .next()
-        .ok_or_else(|| Error::Unsupported("expected a model".into()))?;
-    if models.next().is_some() {
-        return Err(Error::Invalid("multiple models".into()));
+    let Some(model) = models.next() else {
+        schema::check_root(root, &mut report);
+        numeric::root(root, &mut report);
+        packages::check(root, None, sources, &mut report);
+        if attr(root, "version") == Some("1") {
+            report.error(root, 20201, "Level 3 Version 1 requires a model.");
+        } else {
+            sbo::check(root, &mut report);
+        }
+        report.locate(xml);
+        return Ok(report);
+    };
+    if let Some(extra) = models.next() {
+        report.error(extra, 20201, "Multiple models in the Core namespace.");
+        if attr(root, "version") == Some("1") {
+            report.error(extra, 10103, "Level 3 Version 1 permits exactly one model.");
+        }
     }
     for attr in root.attributes() {
         if attr.namespace().is_some()
@@ -182,21 +308,56 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
             break;
         }
     }
-    packages::check(root, model, &mut report);
+    packages::check(root, Some(model), sources, &mut report);
     let comp_errors = report
         .findings
         .iter()
         .any(|f| (1010301..=1090105).contains(&f.code));
     schema::check(root, model, &mut report);
     numeric::check(root, model, &mut report);
-    symbols::check(root, model, &mut report);
-    // A participant-free L3V1 reaction fails structural consistency before
-    // libSBML runs the MathML consistency pass. Keep XML reader errors.
-    if report.findings.iter().any(|f| f.code == 21101) {
+    if !report.findings.iter().any(|f| f.code == 20205) {
+        symbols::check(root, model, &mut report);
+    }
+    // Level 3 Version 1 reaction structure, trigger and constraint errors
+    // stop the later MathML consistency pass. Keep XML reader errors.
+    if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 21101 | 21001 | 21202))
+    {
         report.findings.retain(|f| !matches!(f.code, 10208..=10218));
+    }
+    // A reader failure can leave an incomplete model. Do not report
+    // recommendations about initial values on that incomplete view.
+    if report.findings.iter().any(|f| {
+        matches!(
+            f.code,
+            20307 | 20419 | 20421 | 20517 | 20614 | 20623 | 20706 | 20805 | 20908 | 20909 | 21214
+        ) || (!options.specification
+            && matches!(f.package, Some("groups" | "qual"))
+            && f.severity == "error"
+            && !matches!(
+                f.code,
+                4010301 | 4020313 | 4020405 | 4020406 | 3010301 | 4020403
+            ))
+    }) {
+        report
+            .warnings
+            .retain(|f| !matches!(f.code, 80501 | 80601 | 80702));
     }
     let first_unit = report.findings.len();
     if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 10103 | 10310 | 20205))
+    {
+        report
+            .skipped
+            .push("unit analysis after invalid identifiers or repeated model lists");
+    } else if !options.units_consistency {
+        // Unit identifiers and MathML cn references have independent switches.
+        units::check_definition(model, &mut report);
+    } else if report
         .findings
         .iter()
         .any(|f| matches!(f.code, 1016 | 10207 | 99220..=99223))
@@ -215,14 +376,15 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
         .iter()
         .any(|f| matches!(f.code, 10601 | 20610 | 20611))
     {
+        if options.specification {
+            units::check_definition(model, &mut report);
+        }
         report
             .skipped
             .push("unit analysis after conflicting equations");
-    } else if report
-        .findings
-        .iter()
-        .any(|f| matches!(f.code, 10213 | 10223..=10225 | 20705 | 21101 | 21121))
-    {
+    } else if report.findings.iter().any(
+        |f| matches!(f.code, 10209..=10217 | 10223..=10225 | 20705 | 21001 | 21101 | 21121 | 21202),
+    ) {
         report
             .skipped
             .push("unit analysis after invalid math or symbol use");
@@ -238,23 +400,30 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
         units::check(model, &mut report);
     }
     for f in &mut report.findings[first_unit..] {
-        f.strict_unit = !matches!(f.code, 10302 | 10311 | 10313 | 20401 | 20410 | 10221);
+        f.strict_unit = !matches!(
+            f.code,
+            10302 | 10311 | 10313 | 20401 | 20410 | 20421 | 10221
+        );
     }
     // libSBML stops before dimensional analysis when a referenced unit is
     // undeclared. Keep errors from the unit identifier checks in this case.
-    if report.findings[first_unit..]
-        .iter()
-        .any(|f| f.code == 10313)
+    if !options.specification
+        && report.findings[first_unit..]
+            .iter()
+            .any(|f| f.code == 10313)
     {
         report.findings.retain(|f| !f.strict_unit);
         report
             .skipped
             .push("unit analysis after unresolved unit references");
     }
-    if report.findings.len() > first_unit
-        && report.findings[..first_unit]
-            .iter()
-            .any(|f| (2020000..2030000).contains(&f.code) || (1010301..1090105).contains(&f.code))
+    if !options.specification
+        && report.findings.len() > first_unit
+        && report.findings[..first_unit].iter().any(|f| {
+            (2020000..2030000).contains(&f.code)
+                || (1010301..1090105).contains(&f.code)
+                || (f.package.is_some() && f.severity == "error")
+        })
     {
         report.findings.retain(|f| !f.strict_unit);
         report
@@ -266,4 +435,29 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
     }
     report.locate(xml);
     Ok(report)
+}
+
+impl Report {
+    fn new(options: ValidationOptions) -> Self {
+        Self {
+            options,
+            profile: if options.specification {
+                "sbml-specification/1"
+            } else {
+                "sbml-core/1"
+            },
+            complete: false,
+            findings: Vec::new(),
+            warnings: Vec::new(),
+            truncated: false,
+            hierarchy: None,
+            skipped: vec![
+                "full package semantics and external document consistency",
+                "full XML schema and MathML checks",
+                "unresolved dimensions and non-positive unit multipliers",
+                "complete modeling practice and package ontology checks",
+                "general algebraic dependencies and MathML type inference",
+            ],
+        }
+    }
 }

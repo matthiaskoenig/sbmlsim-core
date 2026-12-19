@@ -12,7 +12,7 @@ The partial validator covers Level 3 Core Versions 1 and 2. Checks use the unqua
 | speciesReference | stoichiometry | 1016 |
 | unit | multiplier, exponent, scale | 1016, 20421 |
 | Core metadata | sboTerm | 10308 |
-| Core metadata | metaid | 10103 for empty text, 10309 for invalid ASCII characters |
+| Core metadata | metaid | 10103 for empty text, 10309 for invalid XML ID characters, including non-ASCII names |
 
 The real-number parser follows observations from libSBML 5.22.0 on Linux x86-64. It accepts signed decimal numbers, scientific notation, NaN and infinity spellings, and C-style hexadecimal numbers. It rejects trailing junk, overflow and very small nonzero values outside the XML reader's interval. Explicit zero with a large exponent remains zero. Hexadecimal checks use the leading bit and exponent and do not model rounding at the range endpoints. Unit scale uses a signed 64-bit decimal parser to match the reference host's long integer range. Optional blank attributes do not produce a type mismatch. Missing-value warnings from the reference can differ for these attributes.
 

@@ -33,9 +33,15 @@ try {
 
 Use `inspect(xml)` to query a document and pass the original XML to `edit(xml, edits)` for targeted changes. For supported Level 3 Core models, `decode(xml)` returns a buildable definition with MathML preserved. Content outside that subset, including document notes or package extensions, can cause decoding to throw `SbmlError` with kind `unsupported`. Keep the original XML for those models.
 
+Use `validate(xml, {}, { units_consistency: false })` to omit dimensional analysis. The second argument supplies external model sources and the third selects validation checks. All checks default to enabled.
+
 Use `validate(xml)` for a partial check of Level 3 Core Versions 1 and 2. The `sbml-core/1` profile returns findings with numeric rule codes, severity, source locations and messages. For example, duplicate global parameter IDs produce code 10301. Inspect `skipped` for omitted checks and `truncated` for a capped findings list. Dependency, unit and selected FBC, comp and distrib checks run on the supplied XML. A report contains up to 1,024 findings, with errors taking priority over warnings. The report always has `complete: false`. An empty list cannot establish validity. Run full libSBML validation on the final XML in the host. Malformed XML and unsupported SBML versions throw `SbmlError` with kind `invalid` and `unsupported`, respectively.
 
 For hierarchical models use `validate(xml, { "child.xml": childXml })`. Only the supplied names can resolve. A nested source is relative to the containing document. Inspect `result.hierarchy?.status`. A `flattened` result includes a separate `report` with coordinates in the generated XML. An `unresolved` result identifies the missing `source`. A `failed` result includes a diagnostic `message`. The module never fetches a model.
+
+Use `flatten(xml, sources)` to return the expanded XML without ports. Supply every dependency explicitly. The flattener can rewrite metadata and formulas, so check the result before replacing a source document. Use `promoteLocalVariables(xml, suffix)` for plain Core models. The default model ID suffix is `_promoted`. Unsupported references and name conflicts raise an error.
+
+Use `parseFactoryEquation(text)` for factory syntax, `sbml.formatUnit(sbml.parseUnit(text))` for common units and `mathmlFormula(xml)` for editable formula text. Keep the original MathML for lossless writes. `annotationTerms(xml, meta_id)` extracts flat RDF terms from a complete annotation with a matching target.
 
 Use `merge(models)` with one or more definitions of the same SBML version. The last definition supplies the model ID and other scalar fields. Lists concatenate in order, except for unit definitions, where the last definition of an ID replaces the first at its original position. Check for other conflicting IDs before merging.
 
@@ -48,3 +54,5 @@ After initialization, calls are synchronous. For large models, create the instan
 ## Buffer ABI v1
 
 Check `sbml_abi_version()` and `sbml_request_limit()`. Call `sbml_alloc(len)` and write exactly that many bytes to the returned address in exported memory. Then call `sbml_run()` once to obtain the response length and read that many bytes starting at `sbml_output()`. Refresh the memory view after allocation and execution. Zero from allocation or execution signals failure. The JSON response envelope contains either `ok: true` and `result`, or `ok: false` and `error`. Call `sbml_release()` after copying the response. Another allocation, execution or release invalidates prior buffers.
+
+Use `decodeAnnotation(xml, meta_id)` and `buildAnnotation(annotation, meta_id, version)` to edit creator history, CV terms and FBC key-value pairs. Preserve the returned `extra` field to retain unrelated XML. Use `decodeFbcV2(xml)` for a v2 projection of supported legacy FBC flux bounds or `decodeDocument(xml)` to retain the package version.

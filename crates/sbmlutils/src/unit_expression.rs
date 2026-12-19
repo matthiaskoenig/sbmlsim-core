@@ -118,12 +118,8 @@ impl Parser<'_> {
                     return Err(invalid());
                 }
                 value
-            } else if self.take("²") {
-                2.0
-            } else if self.take("³") {
-                3.0
             } else {
-                1.0
+                self.superscript()?
             };
             result.multiply(term, if divide { -exponent } else { exponent })?;
             self.0 = self.0.trim_start();
@@ -144,6 +140,22 @@ impl Parser<'_> {
             {
                 return Err(invalid());
             }
+        }
+    }
+
+    fn superscript(&mut self) -> Result<f64> {
+        let negative = self.take("⁻");
+        let mut exponent = None;
+        while let Some(c) = self.0.chars().next()
+            && let Some(digit) = "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|v| v == c)
+        {
+            exponent = Some(exponent.unwrap_or(0.0) * 10.0 + digit as f64);
+            self.0 = &self.0[c.len_utf8()..];
+        }
+        if negative {
+            Ok(-exponent.ok_or_else(invalid)?)
+        } else {
+            Ok(exponent.unwrap_or(1.0))
         }
     }
 
@@ -169,7 +181,14 @@ impl Parser<'_> {
                 let (kind, multiplier) = resolve(name)
                     .or_else(|| name.strip_suffix('s').and_then(resolve))
                     .ok_or_else(|| Error::Unsupported(format!("unit '{name}'")))?;
-                result.factors.push(factor(kind, multiplier));
+                if kind == "molar" {
+                    result.factors.push(factor("mole", multiplier));
+                    let mut volume = factor("litre", 1.0);
+                    volume.exponent = -1.0;
+                    result.factors.push(volume);
+                } else {
+                    result.factors.push(factor(kind, multiplier));
+                }
             }
         }
         Ok(result)
@@ -200,6 +219,8 @@ impl Parser<'_> {
 }
 
 const PREFIXES: &[(&str, &str, f64)] = &[
+    ("quecto", "q", 1e-30),
+    ("ronto", "r", 1e-27),
     ("yocto", "y", 1e-24),
     ("zepto", "z", 1e-21),
     ("atto", "a", 1e-18),
@@ -221,6 +242,8 @@ const PREFIXES: &[(&str, &str, f64)] = &[
     ("exa", "E", 1e18),
     ("zetta", "Z", 1e21),
     ("yotta", "Y", 1e24),
+    ("ronna", "R", 1e27),
+    ("quetta", "Q", 1e30),
 ];
 
 fn resolve(name: &str) -> Option<(&'static str, f64)> {
@@ -239,38 +262,211 @@ fn resolve(name: &str) -> Option<(&'static str, f64)> {
     None
 }
 
+// Canonical SBML spelling and printable symbol. The kilogram is
+// represented by a prefixed gram, preserving the factory factor layout.
+const SYMBOLS: &[(&str, &str)] = &[
+    ("ampere", "A"),
+    ("avogadro", "avogadro"),
+    ("becquerel", "Bq"),
+    ("candela", "cd"),
+    ("coulomb", "C"),
+    ("farad", "F"),
+    ("gram", "g"),
+    ("gray", "Gy"),
+    ("henry", "H"),
+    ("hertz", "Hz"),
+    ("item", "item"),
+    ("joule", "J"),
+    ("katal", "kat"),
+    ("kelvin", "K"),
+    ("litre", "l"),
+    ("lumen", "lm"),
+    ("lux", "lx"),
+    ("metre", "m"),
+    ("mole", "mol"),
+    ("newton", "N"),
+    ("ohm", "Ω"),
+    ("pascal", "Pa"),
+    ("radian", "rad"),
+    ("second", "s"),
+    ("siemens", "S"),
+    ("sievert", "Sv"),
+    ("steradian", "sr"),
+    ("tesla", "T"),
+    ("volt", "V"),
+    ("watt", "W"),
+    ("weber", "Wb"),
+];
+
 fn base(name: &str) -> Option<(&'static str, f64)> {
-    let kind = match name {
-        "m" | "meter" | "metre" => "metre",
-        "g" | "gram" => "gram",
-        "L" | "l" | "liter" | "litre" => "litre",
-        "mol" | "mole" => "mole",
-        "item" => "item",
-        "s" | "sec" | "second" => "second",
-        "min" | "minute" => return Some(("second", 60.0)),
-        "h" | "hr" | "hour" => return Some(("second", 3600.0)),
-        "d" | "day" => return Some(("second", 86400.0)),
-        "week" => return Some(("second", 604800.0)),
-        "month" => return Some(("second", 2629800.0)),
-        "yr" | "year" => return Some(("second", 31557600.0)),
-        "%" | "percent" => return Some(("dimensionless", 0.01)),
-        "A" | "ampere" => "ampere",
-        "cd" | "candela" => "candela",
-        "C" | "coulomb" => "coulomb",
-        "F" | "farad" => "farad",
-        "Gy" | "gray" => "gray",
-        "H" | "henry" => "henry",
-        "Hz" | "hertz" => "hertz",
-        "J" | "joule" => "joule",
-        "K" | "kelvin" => "kelvin",
-        "N" | "newton" => "newton",
-        "Ω" | "ohm" => "ohm",
-        "Pa" | "pascal" => "pascal",
-        "S" | "siemens" => "siemens",
-        "Sv" | "sievert" => "sievert",
-        "V" | "volt" => "volt",
-        "W" | "watt" => "watt",
-        _ => return None,
+    Some(match name {
+        "meter" => ("metre", 1.0),
+        "L" | "liter" => ("litre", 1.0),
+        "M" | "molar" => ("molar", 1.0),
+        "sec" => ("second", 1.0),
+        "min" | "minute" => ("second", 60.0),
+        "h" | "hr" | "hour" => ("second", 3600.0),
+        "d" | "day" => ("second", 86400.0),
+        "week" => ("second", 604800.0),
+        "month" => ("second", 2629800.0),
+        "yr" | "year" => ("second", 31557600.0),
+        "%" | "percent" => ("dimensionless", 0.01),
+        "in" | "inch" | "inches" => ("metre", 0.0254),
+        "ft" | "foot" | "feet" => ("metre", 0.3048),
+        "bar" => ("pascal", 1e5),
+        "mmHg" => ("pascal", 133.322387415),
+        "torr" => ("pascal", 101325.0 / 760.0),
+        "atm" | "atmosphere" => ("pascal", 101325.0),
+        _ => {
+            let &(kind, _) = SYMBOLS
+                .iter()
+                .find(|&&(kind, symbol)| name == kind || name == symbol)?;
+            (kind, 1.0)
+        }
+    })
+}
+
+// Match the six significant digits of Python's general format, including
+// the switch to scientific notation after rounding.
+fn number(value: f64) -> String {
+    if value == 0.0 {
+        return value.to_string();
+    }
+    let rounded = format!("{value:.5e}");
+    let (mantissa, power) = rounded.split_once('e').unwrap();
+    let power = power.parse::<i32>().unwrap();
+    if (-4..6).contains(&power) {
+        rounded.parse::<f64>().unwrap().to_string()
+    } else {
+        format!(
+            "{}e{power:+03}",
+            mantissa.trim_end_matches('0').trim_end_matches('.')
+        )
+    }
+}
+
+fn term(unit: &Factor) -> Result<String> {
+    let mut value = unit.multiplier * 10_f64.powi(unit.scale);
+    let kind = match unit.kind.as_str() {
+        "kilogram" => {
+            value *= 1000.;
+            "gram"
+        }
+        "meter" => "metre",
+        "liter" => "litre",
+        other => other,
     };
-    Some((kind, 1.0))
+    if !value.is_finite() || !unit.exponent.is_finite() {
+        return Err(invalid());
+    }
+    for (name, factor, label) in [
+        ("second", 60., "min"),
+        ("second", 3600., "hr"),
+        ("second", 86400., "day"),
+        ("metre", 0.01, "cm"),
+    ] {
+        if unit.kind == name && (value - factor).abs() <= 1e-5 * value.abs().max(factor) {
+            return Ok(label.into());
+        }
+    }
+    let symbol = if kind == "dimensionless" {
+        ""
+    } else {
+        SYMBOLS
+            .iter()
+            .find(|&&(name, _)| name == kind)
+            .ok_or_else(|| Error::Unsupported(format!("unit kind '{kind}'")))?
+            .1
+    };
+    let mut prefix = "";
+    if !matches!(kind, "dimensionless" | "item" | "avogadro") && value != 0. {
+        let exponent = ((value.abs().log10() / 3.).floor() as i32).clamp(-10, 10) * 3;
+        let scale = 10_f64.powi(exponent);
+        if exponent != 0 {
+            prefix = if exponent == -6 {
+                "μ"
+            } else {
+                PREFIXES
+                    .iter()
+                    .find(|(_, _, m)| (m / scale - 1.).abs() < 1e-12)
+                    .ok_or_else(invalid)?
+                    .1
+            };
+            value /= scale;
+        }
+    }
+    if (value - 1.).abs() <= 1e-5 * value.abs().max(1.) {
+        Ok(format!("{prefix}{symbol}"))
+    } else if symbol.is_empty() {
+        Ok(number(value))
+    } else {
+        Ok(format!("{} {prefix}{symbol}", number(value)))
+    }
+}
+
+/// Render ordered SBML factors using the factory's plain or LaTeX notation.
+pub fn format(factors: &[Factor], format: &str) -> Result<String> {
+    let latex = match format {
+        "latex" => true,
+        "str" => false,
+        _ => {
+            return Err(Error::Request(
+                "expected 'str' or 'latex' for unit format".into(),
+            ));
+        }
+    };
+    let mut numerator = Vec::new();
+    let mut denominator = Vec::new();
+    for factor in factors {
+        let exponent = factor.exponent;
+        if exponent == 0. {
+            continue;
+        }
+        let mut label = term(factor)?;
+        if label.is_empty() {
+            continue;
+        }
+        if exponent.abs() != 1. {
+            if label.contains(' ') {
+                label = format!("({label})");
+            }
+            label.push('^');
+            label.push_str(&number(exponent.abs()));
+        }
+        if exponent > 0. {
+            numerator.push(label);
+        } else {
+            denominator.push(label);
+        }
+    }
+    let product = if latex { " \\cdot " } else { "*" };
+    let fraction = !denominator.is_empty();
+    for terms in [&mut numerator, &mut denominator] {
+        if terms.len() > 1 || (!latex && fraction) {
+            for label in terms {
+                if label.contains(' ') && !label.starts_with('(') {
+                    *label = if latex {
+                        format!("\\left({label}\\right)")
+                    } else {
+                        format!("({label})")
+                    };
+                }
+            }
+        }
+    }
+    let top = numerator.join(product);
+    if !fraction {
+        return Ok(if top.is_empty() || top == "1" {
+            "-".to_owned()
+        } else {
+            top
+        });
+    }
+    let top = if top.is_empty() { "1" } else { &top };
+    let bottom = denominator.join(if latex { product } else { "/" });
+    Ok(if latex {
+        format!("\\frac{{{top}}}{{{bottom}}}")
+    } else {
+        format!("{top}/{bottom}")
+    })
 }

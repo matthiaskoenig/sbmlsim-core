@@ -7,6 +7,9 @@ mod terms;
 use terms::*;
 
 pub(super) fn check(n: Node, out: &mut Report) {
+    if !out.options.sbo_consistency {
+        return;
+    }
     let Some(text) = attr(n, "sboTerm").and_then(|s| s.strip_prefix("SBO:")) else {
         return;
     };
@@ -58,4 +61,10 @@ pub(super) fn check(n: Node, out: &mut Report) {
             format!("SBO:{text} is outside the expected branch for {tag}."),
         );
     }
+}
+
+/// Known ontology branches used to detect conflicting group classifications.
+/// Ignore term status and avoid inferring incompatibility for unclassified terms.
+pub(super) fn branch(id: usize) -> Option<u16> {
+    TERMS.get(id).map(|v| v & !(KNOWN | OBSOLETE))
 }

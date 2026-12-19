@@ -144,3 +144,109 @@ def test_package_document_and_expressions():
         core.decode(xml)
     assert "urn:test:k" in definition["parameters"][0]["extensions"]["annotation"]
     assert core.decode_document(core.build(definition)) == definition
+
+
+def test_validation_options():
+    """Python and the byte contract reject mistakes and honor the same flags."""
+    xml = core.build({"id": "m", "parameters": [{"id": "p", "value": 2}]})
+    assert core.validate(xml)["findings"]
+    options = {"units_consistency": False}
+    report = core.validate(xml, options=options)
+    assert not report["findings"]
+    assert request("validate", xml=xml, options=options) == {
+        "ok": True,
+        "result": report,
+    }
+    with pytest.raises(ValueError, match="unknown field"):
+        core.validate(xml, options={"unit_consistency": False})
+    with pytest.raises(TypeError):
+        core.validate(xml, options={"units_consistency": "no"})
+    assert not request("validate", xml=xml, options={"unknown": True})["ok"]
+
+
+def test_factory_operations():
+    """Verify direct bindings, including empty local lists after L3V2 promotion."""
+    factors = core.parse_unit("mM")
+    assert (
+        core.format_unit(factors) == request("format_unit", factors=factors)["result"]
+    )
+    equation = "2 A -> B"
+    assert (
+        core.parse_factory_equation(equation)
+        == request("parse_factory_equation", text=equation)["result"]
+    )
+    terms = [{"qualifier": "bqmodel:is", "resources": ["urn:test:a"]}]
+    xml = core.build(
+        {
+            "id": "m",
+            "version": 2,
+            "meta_id": "meta_m",
+            "extensions": {"cv_terms": terms},
+            "reactions": [
+                {"id": "R", "math": "k", "local_parameters": [{"id": "k", "value": 2}]}
+            ],
+        }
+    )
+    promoted = core.promote_local_variables(xml.encode())
+    assert promoted == request("promote_local_variables", xml=xml)["result"]
+    data = core.decode_document(promoted)
+    assert data == core.decode_document(core.build(data))
+    assert data["parameters"][0]["id"] == "R_k"
+    math = data["reactions"][0]["math"]
+    assert (
+        core.mathml_formula(math)
+        == request("mathml_formula", xml=math)["result"]
+        == "R_k"
+    )
+    annotation = data["extensions"]["annotation"]
+    assert core.annotation_terms(annotation, "meta_m") == terms
+    assert (
+        request("annotation_terms", xml=annotation, meta_id="meta_m")["result"] == terms
+    )
+    assert core.flatten(xml) == request("flatten", xml=xml)["result"]
+
+
+def test_mixed_annotation():
+    """History and qualifiers use the same schema in Python and the byte contract."""
+    metadata = {
+        "history": {
+            "creators": [
+                {
+                    "family_name": "A",
+                    "given_name": "B",
+                    "organization": "Lab & Co",
+                    "email": "",
+                }
+            ],
+            "created": "2021-08-03T01:02:03+01:00",
+            "modified": [],
+        },
+        "key_value_pairs": [{"key": "x", "value": "1", "uri": None}],
+        "cv_terms": [{"qualifier": "bqmodel:is", "resources": ["urn:a"]}],
+        "extra": '<annotation><tool xmlns="urn:tool"/></annotation>',
+    }
+    for version in [1, 2]:
+        xml = core.build_annotation(metadata, "meta", version=version)
+        assert (
+            xml
+            == request(
+                "build_annotation", annotation=metadata, meta_id="meta", version=version
+            )["result"]
+        )
+        assert core.decode_annotation(xml, "meta") == metadata
+        assert (
+            request("decode_annotation", xml=xml, meta_id="meta")["result"] == metadata
+        )
+        model = core.build(
+            {
+                "id": "m",
+                "meta_id": "meta",
+                "extensions": {"annotation": xml},
+                "version": version,
+            }
+        )
+        assert (
+            core.decode_fbc_v2(model) == request("decode_fbc_v2", xml=model)["result"]
+        )
+    with pytest.raises(ValueError):
+        core.build_annotation(metadata, "")

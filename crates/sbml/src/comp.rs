@@ -886,6 +886,12 @@ fn join(base: &str, source: &str) -> String {
     parts.join("/")
 }
 
+/// Resolve an external model name relative to its containing document.
+/// This is a purely lexical operation on keys in a caller-supplied source map.
+pub fn comp_source_path(document: &str, source: &str) -> String {
+    join(&directory(document), source)
+}
+
 fn directory(path: &str) -> String {
     match path.rfind('/') {
         Some(k) => path[..=k].to_string(),

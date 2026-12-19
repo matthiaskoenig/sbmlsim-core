@@ -29,7 +29,7 @@ fn scope(node: Node, kind: &str) -> Option<NodeId> {
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
-    global: HashMap<&'a str, Element<'a>>,
+    pub(super) global: HashMap<&'a str, Element<'a>>,
     locals: HashSet<(NodeId, &'a str)>,
     participants: HashSet<(NodeId, &'a str)>,
     local_names: HashSet<&'a str>,
@@ -44,8 +44,10 @@ fn required(node: Node, v1: bool, report: &mut Report) {
         "compartment" => (20517, &["id", "constant"]),
         "parameter" => (20706, &["id", "constant"]),
         "species" => {
-            if attr(node, "compartment").is_none() {
-                report.error(node, 20614, "Species requires a compartment.");
+            match attr(node, "compartment") {
+                None => report.unset(node, "compartment", 20614, true),
+                Some("") => report.unset(node, "compartment", 20614, false),
+                _ => {}
             }
             (
                 20623,
@@ -72,12 +74,17 @@ fn required(node: Node, v1: bool, report: &mut Report) {
     };
     for &field in fields {
         match attr(node, field) {
-            None => report.error(node, code, format!("Missing required attribute '{field}'.")),
+            None => report.unset(node, field, code, true),
+            Some("") if field == "id" => {
+                report.error(node, 10103, "Empty identifier.");
+                report.unset(node, field, code, false);
+            }
             Some(value)
                 if !matches!(field, "id" | "species" | "symbol" | "variable")
                     && !matches!(value.trim(), "true" | "false" | "0" | "1") =>
             {
-                report.error(node, 1016, format!("Expected a Boolean for '{field}'."))
+                report.error(node, 1016, format!("Expected a Boolean for '{field}'."));
+                report.unset(node, field, code, true);
             }
             _ => {}
         }
@@ -87,14 +94,28 @@ fn required(node: Node, v1: bool, report: &mut Report) {
 impl<'a> Index<'a> {
     fn record(&mut self, n: Element<'a>, out: &mut Report) {
         let kind = n.tag_name().name();
+        // Invalid SIdRef syntax is a reader error, independent of resolution.
+        let key = match kind {
+            "initialAssignment" => "symbol",
+            "rateRule" | "assignmentRule" | "eventAssignment" => "variable",
+            "speciesReference" | "modifierSpeciesReference" => "species",
+            "reaction" | "species" => "compartment",
+            _ => "",
+        };
+        if !key.is_empty()
+            && let Some(id) = nonempty(n, key)
+            && !valid_sid(id)
+        {
+            out.persistent_id_error(n, 10310, format!("Invalid identifier reference '{id}'."));
+        }
         if let Some(meta) = attr(n, "metaid")
             && !self.meta.insert(meta)
         {
             out.error(n, 10307, format!("Repeated metaid '{meta}'."));
         }
-        if let Some(id) = attr(n, "id") {
+        if let Some(id) = attr(n, "id").filter(|s| !s.is_empty()) {
             if !valid_sid(id) {
-                out.error(
+                out.persistent_id_error(
                     n,
                     if kind == "unitDefinition" {
                         10311
@@ -227,7 +248,8 @@ impl<'a> Index<'a> {
 
     fn check(&self, n: Node, v1: bool, definition: bool, out: &mut Report) {
         let kind = n.tag_name().name();
-        if matches!(kind, "parameter" | "species" | "compartment")
+        if out.options.modeling_practice
+            && matches!(kind, "parameter" | "species" | "compartment")
             && let Some(id) = attr(n, "id")
             && !self.initial.contains_key(id)
             && !self
@@ -257,6 +279,14 @@ impl<'a> Index<'a> {
                     out.warning(n, 80601, "Species has no initial quantity.")
                 }
                 _ => {}
+            }
+        }
+        if kind == "localParameter" && out.options.specification && out.options.modeling_practice {
+            if nonempty(n, "value").is_none() {
+                out.warning(n, 80702, "Local parameter has no initial value.");
+            }
+            if nonempty(n, "units").is_none() {
+                out.warning(n, 80701, "Local parameter has no units.");
             }
         }
         match kind {
@@ -434,6 +464,14 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     {
         out.error(model, 20204, "A model with species requires a compartment.");
     }
+    // A malformed identifier prevents reliable resolution. Avoid emitting
+    // cascades of unknown symbols and missing initial values.
+    if out.findings[before.0..]
+        .iter()
+        .any(|f| matches!(f.code, 10103 | 10310))
+    {
+        return;
+    }
     // Kinetic laws and local shadowing both need the participants of the
     // enclosing reaction. Flux-only models can skip this index.
     if core.iter().any(|n| n.has_tag_name("kineticLaw")) {
@@ -451,10 +489,21 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     for &n in &core {
         index.check(n, v1, model.has_tag_name("modelDefinition"), out);
     }
-    let mut dependencies = Dependencies::new(&maths);
-    for math in maths {
-        dependencies.check_math(math, &index, v1, out);
+    if out.options.general_consistency || out.options.mathml_consistency {
+        let mut dependencies = Dependencies::new(&maths);
+        for math in maths {
+            dependencies.check_math(math, &index, v1, out);
+        }
+        if out.options.general_consistency {
+            dependencies.check_cycles(out);
+        }
     }
-    dependencies.check_cycles(out);
+    if out
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 20901..=20904 | 21001 | 21202 | 10214..=10217))
+    {
+        out.warnings.truncate(before.1);
+    }
     super::equations::check(model, &core, &index.global, &index.rules, before, out);
 }

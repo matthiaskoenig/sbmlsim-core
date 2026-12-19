@@ -43,19 +43,16 @@ pub(super) fn check(
         symbols::check(root, def, out);
         units::check_definition(def, out);
     }
+    if !out.options.comp_flat_model {
+        out.skipped.push("flattened model validation disabled");
+        if comp_errors || before != (out.findings.len(), out.warnings.len()) {
+            location_warning(root, out);
+        }
+        return;
+    }
     let missing = RefCell::new(None);
-    let resolve = |path: &str| {
-        let Some(xml) = sources.get(path) else {
-            *missing.borrow_mut() = Some(path.to_owned());
-            return Err("source was not supplied".into());
-        };
-        let doc = crate::parse_xml(xml).map_err(|e| e.to_string())?;
-        super::core_namespace(doc.root_element()).map_err(|e| e.to_string())?;
-        Ok(xml.clone())
-    };
-    let flat = sbmlsim_sbml::flatten_comp_bounded(root.document(), &resolve, crate::MAX_INPUT)
-        .map_err(|e| e.to_string())
-        .and_then(|xml| document(&xml, None).map_err(|e| e.to_string()));
+    let flat = flatten(root, sources, &missing)
+        .and_then(|xml| document(&xml, None, out.options).map_err(|e| e.to_string()));
     out.hierarchy = Some(match flat {
         Ok(report) => {
             // The comp pass validates the instantiated model after structural
@@ -109,4 +106,22 @@ fn location_warning(root: Node, out: &mut Report) {
         1090106,
         "Locations for instantiated elements may differ from the original source.",
     );
+}
+
+pub(super) fn flatten(
+    root: Node,
+    sources: &HashMap<String, String>,
+    missing: &RefCell<Option<String>>,
+) -> Result<String, String> {
+    let resolve = |path: &str| {
+        let Some(xml) = sources.get(path) else {
+            *missing.borrow_mut() = Some(path.to_owned());
+            return Err("source was not supplied".into());
+        };
+        let doc = crate::parse_xml(xml).map_err(|e| e.to_string())?;
+        super::core_namespace(doc.root_element()).map_err(|e| e.to_string())?;
+        Ok(xml.clone())
+    };
+    sbmlsim_sbml::flatten_comp_bounded(root.document(), &resolve, crate::MAX_INPUT)
+        .map_err(|e| e.to_string())
 }

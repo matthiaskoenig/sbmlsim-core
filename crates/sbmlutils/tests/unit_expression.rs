@@ -61,7 +61,6 @@ fn cancellation_and_order() {
 fn rejects_unsupported_or_malformed_input() {
     for text in [
         "",
-        "mM",
         "notAUnit",
         "-1/m**2",
         "0 m",
@@ -100,4 +99,74 @@ fn build_writes_inverse_minute_with_magnitude() {
     assert_eq!(unit.attribute("multiplier"), Some("60000"));
     assert_eq!(unit.attribute("exponent"), Some("-1"));
     assert_eq!(unit.attribute("scale"), Some("0"));
+}
+
+#[test]
+fn compound_units_expand_before_cancellation_and_powers() {
+    check("mM", &[("mole", 1e-3, 1.), ("litre", 1., -1.)]);
+    check("µM * L", &[("mole", 1e-6, 1.)]);
+    check(
+        "(millimolar)² s⁻¹",
+        &[("mole", 1e-3, 2.), ("litre", 1., -2.), ("second", 1., -1.)],
+    );
+    check("inch", &[("metre", 0.0254, 1.)]);
+    check("mmHg", &[("pascal", 133.322387415, 1.)]);
+    check("mbar", &[("pascal", 100., 1.)]);
+    check("1/ft", &[("metre", 0.3048, -1.)]);
+    assert!(parse("second⁻").is_err());
+}
+
+#[test]
+fn sbml_symbols_and_si_extremes() {
+    for (symbol, kind) in [
+        ("Bq", "becquerel"),
+        ("kat", "katal"),
+        ("lm", "lumen"),
+        ("lx", "lux"),
+        ("rad", "radian"),
+        ("sr", "steradian"),
+        ("T", "tesla"),
+        ("Wb", "weber"),
+        ("avogadro", "avogadro"),
+    ] {
+        check(symbol, &[(kind, 1., 1.)]);
+        assert_eq!(
+            sbmlsim_utils::unit_expression::format(&parse(kind).unwrap(), "str").unwrap(),
+            symbol
+        );
+    }
+    check("qmol", &[("mole", 1e-30, 1.)]);
+    check("Qmol", &[("mole", 1e30, 1.)]);
+}
+
+#[test]
+fn native_rendering_preserves_factor_grouping_and_exponents() {
+    use sbmlsim_utils::unit_expression::format;
+    for (expr, plain, latex) in [
+        ("dimensionless", "-", "-"),
+        ("160 s", "160 s", "160 s"),
+        ("1/(160 s)", "1/(160 s)", r"\frac{1}{160 s}"),
+        ("mM", "mmol/l", r"\frac{mmol}{l}"),
+        ("(2.1 g)^2/min", "(2.1 g)^2/min", r"\frac{(2.1 g)^2}{min}"),
+        ("s^-1.5", "1/s^1.5", r"\frac{1}{s^1.5}"),
+        ("uM * L", "μmol", "μmol"),
+        ("1e-9", "1e-09", "1e-09"),
+    ] {
+        let factors = parse(expr).unwrap();
+        assert_eq!(format(&factors, "str").unwrap(), plain, "{expr}");
+        assert_eq!(format(&factors, "latex").unwrap(), latex, "{expr}");
+    }
+    let mut factors = parse("mmol/s/g").unwrap();
+    factors[1].multiplier = 160.0;
+    assert_eq!(format(&factors, "str").unwrap(), "mmol/(160 s)/g");
+    assert_eq!(
+        format(&factors, "latex").unwrap(),
+        r"\frac{mmol}{\left(160 s\right) \cdot g}"
+    );
+    let mut factors = parse("m").unwrap();
+    factors[0].scale = -2;
+    assert_eq!(format(&factors, "str").unwrap(), "cm");
+    factors[0].scale = i32::MAX;
+    assert!(format(&factors, "str").is_err());
+    assert!(format(&[], "unknown").is_err());
 }

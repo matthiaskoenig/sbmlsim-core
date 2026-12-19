@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "autocfg"
+version = "1.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
 name = "block-buffer"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16,6 +22,15 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "chrono"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
+dependencies = [
+ "num-traits",
+]
 
 [[package]]
 name = "const-oid"
@@ -84,6 +99,15 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "num-traits"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+dependencies = [
+ "autocfg",
+]
 
 [[package]]
 name = "once_cell"
@@ -183,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-document"
-version = "0.97.0"
+version = "0.98.0"
 dependencies = [
  "serde_json",
  "thiserror",
@@ -191,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-reader"
-version = "0.97.0"
+version = "0.98.0"
 dependencies = [
  "roxmltree",
  "sbmlsim-document",
@@ -201,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sbml"
-version = "0.97.0"
+version = "0.98.0"
 dependencies = [
  "roxmltree",
  "thiserror",
@@ -209,8 +233,9 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-utils"
-version = "0.97.0"
+version = "0.98.0"
 dependencies = [
+ "chrono",
  "roxmltree",
  "sbmlsim-document",
  "sbmlsim-reader",
@@ -222,14 +247,14 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "sbmlutils-core",
 ]
 
 [[package]]
 name = "sbmlutils-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pyo3",
  "sbmlsim-utils",
@@ -238,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-python"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pyo3",
  "sbmlutils-core",
@@ -246,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "sbmlutils-core",
 ]

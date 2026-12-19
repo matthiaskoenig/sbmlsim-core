@@ -77,13 +77,11 @@ pub(super) fn real(text: &str) -> bool {
 }
 
 pub(super) fn valid_metaid(text: &str) -> bool {
-    !text.is_empty()
-        && !text.bytes().enumerate().any(|(i, b)| {
-            b.is_ascii()
-                && !(b.is_ascii_alphabetic()
-                    || matches!(b, b'_' | b':')
-                    || i != 0 && (b.is_ascii_digit() || matches!(b, b'.' | b'-')))
-        })
+    super::xml_id::valid(text)
+}
+
+pub(super) fn root(node: Node, report: &mut Report) {
+    record(node, report);
 }
 
 fn record(node: Node, report: &mut Report) {
@@ -107,7 +105,15 @@ fn record(node: Node, report: &mut Report) {
                 if text.is_empty() {
                     report.error(node, 10103, "Empty metaid.");
                 } else if !valid_metaid(text) {
-                    report.error(node, 10309, "Invalid XML ID syntax for metaid.");
+                    if node.has_tag_name("modelDefinition") {
+                        report.error(node, 10309, "Invalid XML ID syntax for metaid.");
+                    } else {
+                        report.persistent_id_error(
+                            node,
+                            10309,
+                            "Invalid XML ID syntax for metaid.",
+                        );
+                    }
                 }
             }
             name => {
@@ -127,7 +133,7 @@ fn record(node: Node, report: &mut Report) {
                         report.error(node, 1016, format!("Invalid numeric attribute '{name}'."));
                     }
                     if kind == "unit" {
-                        report.error(node, 20421, format!("Unit requires a valid '{name}'."));
+                        report.unset(node, name, 20421, true);
                     }
                 }
             }

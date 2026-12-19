@@ -1,9 +1,144 @@
 //! Structural comp rules, with independent symbol tables for each definition.
-//! Follow modelRef edges by index. Never expand an instance or access a source.
+//! Follow modelRef edges by index, using only caller-supplied source text.
 use super::{COMP, Element, Report, attr, children, elements, items, reference, unique_list};
 use crate::valid_sid;
 use roxmltree::{Node, NodeId};
 use std::collections::{HashMap, HashSet};
+
+mod external;
+use super::super::units::{self, Dim};
+
+fn structure(n: Node, out: &mut Report) {
+    let (attrs, items, child, empty) = match n.tag_name().name() {
+        "listOfReplacedElements" => (1020103, 1020102, "replacedElement", 1020104),
+        "listOfModelDefinitions" => (1020209, 1020207, "modelDefinition", 1020206),
+        "listOfExternalModelDefinitions" => (1020210, 1020208, "externalModelDefinition", 1020206),
+        "listOfSubmodels" => (1020505, 1020503, "submodel", 1020502),
+        "listOfPorts" => (1020506, 1020504, "port", 1020502),
+        "listOfDeletions" => (1020606, 1020605, "deletion", 1020604),
+        "externalModelDefinition" => (1020301, 1020302, "", 0),
+        "submodel" => (1020601, 1020602, "listOfDeletions", 0),
+        "sbaseRef" => {
+            out.warning(n, 1020711, "Use sBaseRef instead of deprecated sbaseRef.");
+            return;
+        }
+        _ => return,
+    };
+    let core = n.document().root_element().tag_name().namespace();
+    let v2 = attr(n.document().root_element(), "version") == Some("2");
+    let list = empty != 0;
+    for a in n.attributes() {
+        if a.namespace().is_none() || a.namespace() == core {
+            if !matches!(a.name(), "metaid" | "sboTerm")
+                && !(v2 && matches!(a.name(), "id" | "name"))
+            {
+                out.error(n, attrs, format!("Unexpected Core attribute {}.", a.name()));
+            }
+        } else if a.namespace() == Some(COMP) {
+            let allowed = match n.tag_name().name() {
+                "externalModelDefinition" => {
+                    matches!(a.name(), "id" | "name" | "source" | "modelRef" | "md5")
+                }
+                "submodel" => matches!(
+                    a.name(),
+                    "id" | "name" | "modelRef" | "timeConversionFactor" | "extentConversionFactor"
+                ),
+                _ => false,
+            };
+            if !allowed {
+                out.error(
+                    n,
+                    if list {
+                        attrs
+                    } else if attrs == 1020301 {
+                        1020303
+                    } else {
+                        1020607
+                    },
+                    format!("Unexpected comp attribute {}.", a.name()),
+                );
+            }
+        }
+    }
+    let mut found = false;
+    for c in n.children().filter(Node::is_element) {
+        if c.has_tag_name((COMP, child)) {
+            found = true;
+        } else if c.tag_name().namespace() == Some(COMP)
+            || (c.tag_name().namespace() == core
+                && !matches!(c.tag_name().name(), "annotation" | "notes"))
+        {
+            out.error(c, items, "Unexpected child of comp element.");
+        }
+    }
+    if list && !found {
+        out.error(n, empty, "Empty comp list.");
+    }
+}
+
+fn replacement(n: Node, source: Node, target: Node, s: &Scope, t: &Scope, out: &mut Report) {
+    let by = n.has_tag_name((COMP, "replacedBy"));
+    let (old, new) = if by {
+        (source, target)
+    } else {
+        (target, source)
+    };
+    if (different_class(new, old) && !old.has_tag_name("parameter"))
+        || (out.options.specification
+            && old.has_tag_name((COMP, "deletion")) != new.has_tag_name((COMP, "deletion")))
+    {
+        out.error(n, 1021201, "Incompatible replacement class.");
+    }
+    if !out.options.specification {
+        return;
+    }
+    for a in old.attributes() {
+        let code = match (a.namespace(), a.name()) {
+            (None, "id") => 1021202,
+            (None, "metaid") => 1021203,
+            (Some(ns), "id") if ns != COMP => 1021204,
+            _ => continue,
+        };
+        if !new
+            .attributes()
+            .any(|b| b.name() == a.name() && b.namespace() == a.namespace())
+        {
+            out.error(
+                n,
+                code,
+                "Replacement must preserve the corresponding identifier attribute.",
+            );
+        }
+    }
+    if !out.options.units_consistency {
+        return;
+    }
+    let mut mismatch = source.has_tag_name("compartment")
+        && target.has_tag_name("compartment")
+        && attr(source, "spatialDimensions")
+            .and_then(|v| v.parse::<f64>().ok())
+            .zip(attr(target, "spatialDimensions").and_then(|v| v.parse::<f64>().ok()))
+            .is_some_and(|(x, y)| x != y);
+    if let Some(&left) = attr(source, "id").and_then(|id| s.dimensions.get(id))
+        && let Some(&right) = attr(target, "id").and_then(|id| t.dimensions.get(id))
+    {
+        let converted = match field(n, "conversionFactor") {
+            None => Some(right),
+            Some(id) => s
+                .dimensions
+                .get(id)
+                .and_then(|factor| right.combine(*factor, 1)),
+        };
+        mismatch = converted.is_some_and(|value| !left.compatible(value));
+    }
+    if mismatch {
+        out.warning(
+            n,
+            1010501,
+            "Incompatible units on a replacement after conversion.",
+        );
+    }
+}
 
 fn field<'a>(n: Element<'a>, key: &str) -> Option<&'a str> {
     n.attribute((COMP, key))
@@ -51,6 +186,8 @@ type Table<'a> = HashMap<&'a str, Element<'a>>;
 
 #[derive(Default)]
 struct Scope<'a> {
+    unknown: bool,
+    dimensions: HashMap<&'a str, Dim>,
     objects: Table<'a>,
     metas: Table<'a>,
     units: Table<'a>,
@@ -65,18 +202,35 @@ struct Scope<'a> {
 impl<'a> Scope<'a> {
     fn index(m: Element<'a>, core: &str, out: &mut Report) -> Self {
         let mut scope = Self::default();
+        if out.options.specification {
+            scope.unknown = m.document().root_element().attributes().any(|a| {
+                a.name() == "required"
+                    && a.namespace()
+                        .is_some_and(|ns| !super::NAMESPACES.contains(&ns))
+            });
+            if out.options.units_consistency {
+                scope.dimensions = units::replacement_units(m, out.options);
+            }
+        }
         for tag in ["listOfPorts", "listOfSubmodels"] {
             unique_list(m, COMP, tag, 1020501, out);
         }
         let mut replacement_lists = HashSet::new();
         let mut replaced_parents = HashSet::new();
         for n in elements(m).skip(1) {
-            if let Some(id) = attr(n, "metaid") {
+            if let Some(id) = attr(n, "metaid").or_else(|| {
+                n.attributes()
+                    .find(|a| a.name() == "metaid")
+                    .map(|a| a.value())
+            }) {
                 scope.metas.insert(id, n);
             }
             let tag = n.tag_name();
             if tag.namespace() == Some(COMP) {
                 syntax(n, out);
+                if out.options.specification {
+                    structure(n, out);
+                }
                 match tag.name() {
                     "listOfReplacedElements" => {
                         if let Some(parent) = n.parent_element()
@@ -170,12 +324,14 @@ fn grandparent(n: Element) -> Option<Element> {
 
 struct Hierarchy<'a> {
     scopes: Vec<Scope<'a>>,
-    models: HashMap<&'a str, usize>,
+    models: HashMap<(Element<'a>, &'a str), usize>,
 }
 
 impl<'a> Hierarchy<'a> {
-    fn target(&self, sub: Element) -> Option<usize> {
-        self.models.get(field(sub, "modelRef")?).copied()
+    fn target(&self, sub: Element<'a>) -> Option<usize> {
+        self.models
+            .get(&(sub.document().root_element(), field(sub, "modelRef")?))
+            .copied()
     }
 
     fn check(&self, index: usize, out: &mut Report) {
@@ -230,7 +386,11 @@ impl<'a> Hierarchy<'a> {
                     (
                         sub.and_then(|sub| self.target(sub)),
                         base,
-                        if by { None } else { grandparent(n) },
+                        if by {
+                            n.parent_element()
+                        } else {
+                            grandparent(n)
+                        },
                     )
                 }
             };
@@ -238,14 +398,17 @@ impl<'a> Hierarchy<'a> {
             let mut code = base;
             loop {
                 let target = self.resolve(owner, step, code, out);
-                let mut nested = children(step, COMP, "sBaseRef");
+                let mut nested =
+                    children(step, COMP, "sBaseRef").chain(children(step, COMP, "sbaseRef"));
                 let Some(next) = nested.next() else {
                     if let Some(target) = target {
                         if tag == "port" && step == n && !exported.insert(target.id()) {
                             out.error(n, 1020804, "Multiple ports expose the same object.");
                         }
                         if let Some(source) = source {
-                            if step == n && !replaced.insert((field(n, "submodelRef"), target.id()))
+                            if tag == "replacedElement"
+                                && step == n
+                                && !replaced.insert((field(n, "submodelRef"), target.id()))
                             {
                                 out.error(
                                     n,
@@ -253,12 +416,8 @@ impl<'a> Hierarchy<'a> {
                                     "Several replacements reference the same object.",
                                 );
                             }
-                            if different_class(source, target) {
-                                out.error(
-                                    n,
-                                    1021201,
-                                    "Replacement must reference the same SBML class.",
-                                );
+                            if let Some(index) = owner {
+                                replacement(n, source, target, s, &self.scopes[index], out);
                             }
                         }
                     }
@@ -329,7 +488,21 @@ impl<'a> Hierarchy<'a> {
             {
                 target = Some(*object);
             }
-            if target.is_none() {
+            if s.unknown
+                && matches!(key, "idRef" | "metaIdRef")
+                && target.is_none_or(|t| {
+                    t.tag_name().namespace().is_some_and(|ns| {
+                        Some(ns) != t.document().root_element().tag_name().namespace()
+                            && !super::NAMESPACES.contains(&ns)
+                    })
+                })
+            {
+                out.warning(
+                    step,
+                    if key == "idRef" { 1090115 } else { 1090116 },
+                    "Reference may point into an unsupported package.",
+                );
+            } else if target.is_none() {
                 out.error(
                     step,
                     code,
@@ -359,7 +532,23 @@ fn different_class(a: Node, b: Node) -> bool {
     plain(a) && plain(b) && a.tag_name() != b.tag_name()
 }
 
-pub(super) fn check(root: Node, model: Node, report: &mut Report) {
+pub(super) fn check(
+    root: Node,
+    model: Option<Node>,
+    sources: Option<&HashMap<String, String>>,
+    report: &mut Report,
+) {
+    let docs = if report.options.specification {
+        for n in root
+            .children()
+            .filter(|n| n.tag_name().namespace() == Some(COMP))
+        {
+            structure(n, report);
+        }
+        external::load(root, sources)
+    } else {
+        HashMap::new()
+    };
     unique_list(root, COMP, "listOfModelDefinitions", 1020205, report);
     unique_list(
         root,
@@ -373,7 +562,7 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
         models: HashMap::new(),
         scopes: Vec::new(),
     };
-    for m in std::iter::once(model).chain(items(
+    for m in model.into_iter().chain(items(
         root,
         COMP,
         "listOfModelDefinitions",
@@ -382,7 +571,7 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
         if let Some(id) = attr(m, "id")
             && hierarchy
                 .models
-                .insert(id, hierarchy.scopes.len())
+                .insert((root, id), hierarchy.scopes.len())
                 .is_some()
         {
             report.error(m, 1010302, format!("Duplicate model id: {id}"));
@@ -397,17 +586,38 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
         "externalModelDefinition",
     ) {
         syntax(n, report);
+        if report.options.specification {
+            structure(n, report);
+            if field(n, "source").is_some_and(|v| !external::uri(v)) {
+                report.error(n, 1020307, "Invalid comp:source URI.");
+            }
+            if field(n, "md5")
+                .is_some_and(|v| v.len() != 32 || !v.bytes().all(|c| c.is_ascii_hexdigit()))
+            {
+                report.error(n, 1020309, "Invalid MD5 syntax.");
+            }
+        }
         required(n, "id", 1020303, report);
         required(n, "source", 1020303, report);
         if let Some(id) = field(n, "id")
-            && (!external.insert(id) || hierarchy.models.contains_key(id))
+            && (!external.insert(id) || hierarchy.models.contains_key(&(root, id)))
         {
             report.error(n, 1010302, format!("Duplicate model id: {id}"));
         }
     }
+    let local = hierarchy.scopes.len();
+    if report.options.specification {
+        external::link(root, &docs, sources, &mut hierarchy, report);
+    }
     let mut edges = vec![Vec::new(); hierarchy.scopes.len()];
     for (i, s) in hierarchy.scopes.iter().enumerate() {
         for &sub in &s.submodels {
+            if i >= local {
+                if let Some(j) = hierarchy.target(sub) {
+                    edges[i].push((j, root));
+                }
+                continue;
+            }
             if let Some(id) = field(sub, "modelRef") {
                 match hierarchy.target(sub) {
                     Some(j) if i == j => report.error(
@@ -429,7 +639,9 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
                 reference(sub, COMP, key, code, |id| s.params.contains(id), report);
             }
         }
-        hierarchy.check(i, report);
+        if i < local {
+            hierarchy.check(i, report);
+        }
     }
     cycles(&edges, report);
 }

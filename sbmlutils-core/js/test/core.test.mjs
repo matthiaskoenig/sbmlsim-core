@@ -121,6 +121,10 @@ test("validation returns partial findings and distinguishes input errors", async
   const report = sbml.validate(xml);
   assert.deepEqual(sbml.run({ op: "validate", xml }), report);
   assert.equal(report.profile, "sbml-core/1");
+  const spec = sbml.validate(xml, {}, { specification: true });
+  assert.equal(spec.profile, "sbml-specification/1");
+  assert.ok(spec.findings.some(f => f.code === 10301));
+  assert.equal(spec.complete, false);
   assert.equal(report.complete, false);
   assert.equal(report.truncated, false);
   assert.ok(Array.isArray(report.skipped));
@@ -186,4 +190,49 @@ test("package definitions and Level 3 expressions work without a host parser", a
   assert.deepEqual(sbml.decodeDocument(sbml.build(doc)), doc);
   assert.throws(() => sbml.parseEquation("not an equation"), SbmlError);
   assert.throws(() => sbml.parseUnit("invalid_unit"), SbmlError);
+});
+
+test("apply validation options before collecting findings", async () => {
+  const sbml = await createSbmlUtils(module);
+  const xml = sbml.build({ id: "m", parameters: [{ id: "k", value: 1 }] });
+  assert.ok(sbml.validate(xml).findings.length);
+  assert.deepEqual(sbml.validate(xml, {}, { units_consistency: false }).findings, []);
+  assert.throws(() => sbml.validate(xml, {}, { typo: true }), { name: "SbmlError" });
+});
+
+test("shared factory operations work without a Python host", async () => {
+  const sbml = await createSbmlUtils(module);
+  const equation = sbml.parseFactoryEquation("2 A -> B");
+  assert.equal(equation.reactants[0].stoichiometry, 2);
+  assert.equal(sbml.formatUnit(sbml.parseUnit("mM")), "mmol/l");
+  assert.equal(sbml.mathmlFormula(sbml.formulaMathML("k")), "k");
+  const terms = [{ qualifier: "bqbiol:is", resources: ["urn:test:a"] }];
+  const xml = sbml.build({
+    id: "m", version: 2, meta_id: "meta_m", extensions: { cv_terms: terms },
+    reactions: [{ id: "R", math: "k", local_parameters: [{ id: "k", value: 1 }] }],
+  });
+  const promoted = sbml.decodeDocument(sbml.promoteLocalVariables(xml));
+  assert.equal(promoted.parameters[0].id, "R_k");
+  assert.equal(sbml.mathmlFormula(promoted.reactions[0].math), "R_k");
+  assert.deepEqual(sbml.annotationTerms(promoted.extensions.annotation, "meta_m"), terms);
+  assert.equal(sbml.decode(sbml.flatten(sbml.build(model))).id, "m");
+});
+
+test("edit structured history and retain application XML", async () => {
+  const sbml = await createSbmlUtils(module);
+  const history = {
+    creators: [{ family_name: "Müller", given_name: "Ana", email: "", organization: "A & B" }],
+    created: "2024-02-29T01:02:03Z", modified: [],
+  };
+  const extra = '<annotation><x xmlns="urn:test">keep</x></annotation>';
+  const terms = [{ qualifier: "bqmodel:is", resources: ["urn:id"] }];
+  for (const version of [1, 2]) {
+    const annotation = sbml.buildAnnotation({ history, cv_terms: terms, extra }, "meta", version);
+    const xml = sbml.build({ id: "m", version, meta_id: "meta", extensions: { annotation } });
+    const parsed = sbml.decodeAnnotation(sbml.decodeFbcV2(xml).extensions.annotation, "meta");
+    assert.deepEqual(parsed.history, history);
+    assert.deepEqual(parsed.cv_terms, terms);
+    assert.equal(parsed.extra, extra);
+  }
+  assert.throws(() => sbml.buildAnnotation({ history }, ""), SbmlError);
 });

@@ -73,7 +73,7 @@ fn ignores_packages_and_qualifiers_without_claiming_completeness() {
         r#"<listOfParameters xmlns:x="urn:x"><x:parameter id="k"/>
 <parameter id="k" value="1" x:constant="true" units="second"/></listOfParameters>"#,
     );
-    assert_eq!(errors(&xml), [20706]);
+    assert_eq!(errors(&xml), [20706, 20706]);
     let xml = model("").replace(
         "level=\"3\"",
         r#"xmlns:x="urn:x" x:required="true" level="3""#,

@@ -32,10 +32,15 @@ fn enumeration(
 }
 
 fn chemistry(n: Node, ns: &str, out: &mut Report) {
-    if let Some(charge) = n.attribute((ns, "charge"))
-        && charge.trim().parse::<i32>().is_err()
-    {
-        out.error(n, 2020302, "FBC charge must be an integer.");
+    attributes(n, ns, &["charge", "chemicalFormula"], 2020301, out);
+    if let Some(charge) = n.attribute((ns, "charge")) {
+        if ns == FBC3 {
+            if !real(charge.trim()) {
+                out.error(n, 2020304, "FBC v3 charge must be a double.");
+            }
+        } else if charge.trim().parse::<i32>().is_err() {
+            out.error(n, 2020302, "FBC charge must be an integer.");
+        }
     }
     if let Some(formula) = n.attribute((ns, "chemicalFormula")) {
         let mut start = true;
@@ -143,7 +148,7 @@ fn association(n: Node, ns: &str, out: &mut Report) {
 
 fn attributes(node: Node, ns: &str, allowed: &[&str], code: u32, report: &mut Report) {
     for a in node.attributes().filter(|a| a.namespace() == Some(ns)) {
-        if !matches!(a.name(), "id" | "name") && !allowed.contains(&a.name()) {
+        if !allowed.contains(&a.name()) {
             report.error(
                 node,
                 code,
@@ -153,7 +158,153 @@ fn attributes(node: Node, ns: &str, allowed: &[&str], code: u32, report: &mut Re
     }
 }
 
+// Level 3 Version 2 moved id and name onto SBase. In particular, an
+// objective can carry an unqualified id in addition to its fbc:id.
+fn core_attributes(n: Node, v2: bool, code: u32, out: &mut Report) {
+    for a in n.attributes().filter(|a| a.namespace().is_none()) {
+        match a.name() {
+            "metaid" | "sboTerm" => (),
+            "id" | "name" if v2 => (),
+            key => out.error(
+                n,
+                code,
+                format!(
+                    "Unexpected Core attribute {key} on {}.",
+                    n.tag_name().name()
+                ),
+            ),
+        }
+    }
+}
+
+fn structure(model: Node, ns: &str, out: &mut Report) {
+    // Core and FBC share the SId space. Index Core first so forward references
+    // and collisions are handled the same way regardless of document order.
+    let mut ids = super::global_ids(model, ns);
+    let v2 = model.document().root_element().attribute("version") == Some("2");
+    let associations = &["geneProductRef", "and", "or"];
+    for n in elements(model).filter(|n| n.tag_name().namespace() == Some(ns)) {
+        let tag = n.tag_name().name();
+        let list = match tag {
+            "listOfObjectives" => Some(("objective", 2020204, 2020206, 2020202)),
+            "listOfGeneProducts" => Some(("geneProduct", 2020211, 2020212, 2020202)),
+            "listOfFluxBounds" => Some(("fluxBound", 2020203, 2020205, 2020202)),
+            "listOfUserDefinedConstraints" => {
+                Some(("userDefinedConstraint", 2020213, 2020214, 2020202))
+            }
+            "listOfFluxObjectives" | "listOfFluxes" => {
+                Some(("fluxObjective", 2020508, 2020509, 2020507))
+            }
+            "listOfUserDefinedConstraintComponents" => {
+                Some(("userDefinedConstraintComponent", 2021408, 2021409, 2021404))
+            }
+            _ => None,
+        };
+        if let Some((item, child_code, attr_code, empty_code)) = list {
+            let allowed: &[&str] = if tag == "listOfObjectives" {
+                &["activeObjective"]
+            } else {
+                &[]
+            };
+            core_attributes(n, v2, attr_code, out);
+            attributes(n, ns, allowed, attr_code, out);
+            super::package_children(n, ns, &[item], child_code, child_code, out);
+            if children(n, ns, item).next().is_none() {
+                out.error(
+                    n,
+                    empty_code,
+                    format!("{tag} requires at least one {item}."),
+                );
+            }
+            continue;
+        }
+        let (base, attrs, nested, nested_code): (u32, &[&str], &[&str], u32) = match tag {
+            "fluxBound" => (
+                2020400,
+                &["id", "name", "reaction", "operation", "value"],
+                &[],
+                2020402,
+            ),
+            "objective" => (
+                2020500,
+                &["id", "name", "type"],
+                &["listOfFluxObjectives", "listOfFluxes"],
+                2020506,
+            ),
+            "fluxObjective" if ns == FBC3 => (
+                2020600,
+                &[
+                    "id",
+                    "name",
+                    "reaction",
+                    "coefficient",
+                    "variableType",
+                    "reaction2",
+                ],
+                &[],
+                2020602,
+            ),
+            "fluxObjective" => (
+                2020600,
+                &["id", "name", "reaction", "coefficient"],
+                &[],
+                2020602,
+            ),
+            "geneProductAssociation" => (2020800, &["id", "name"], associations, 2020805),
+            "geneProductRef" => (2020900, &["id", "geneProduct"], &[], 2020902),
+            "and" => (2021000, &[], associations, 2021003),
+            "or" => (2021100, &[], associations, 2021103),
+            "geneProduct" => (
+                2021200,
+                &["id", "name", "label", "associatedSpecies"],
+                &[],
+                2021202,
+            ),
+            "userDefinedConstraintComponent" => (
+                2021300,
+                &[
+                    "id",
+                    "name",
+                    "coefficient",
+                    "variable",
+                    "variable2",
+                    "variableType",
+                ],
+                &[],
+                2021302,
+            ),
+            "userDefinedConstraint" => (
+                2021400,
+                &["id", "name", "lowerBound", "upperBound"],
+                &["listOfUserDefinedConstraintComponents"],
+                2021404,
+            ),
+            _ => continue,
+        };
+        core_attributes(n, v2, base + 1, out);
+        attributes(n, ns, attrs, base + 3, out);
+        super::package_children(n, ns, nested, base + 2, nested_code, out);
+        if let Some(id) = n.attribute((ns, "id")) {
+            identifier(
+                n,
+                ns,
+                "id",
+                if tag == "geneProductAssociation" {
+                    2020804
+                } else {
+                    2010302
+                },
+                out,
+            );
+            if ids.insert(id, n).is_some() {
+                out.error(n, 2010301, format!("Duplicate FBC identifier: {id}"));
+            }
+        }
+    }
+}
+
 pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
+    structure(model, ns, report);
     let parameters: HashMap<_, _> = items(model, core, "listOfParameters", "parameter")
         .filter_map(|n| Some((attr(n, "id")?, n)))
         .collect();
@@ -176,7 +327,12 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
             report,
         );
     }
-    for tag in ["listOfObjectives", "listOfGeneProducts", "listOfFluxBounds"] {
+    for tag in [
+        "listOfObjectives",
+        "listOfGeneProducts",
+        "listOfFluxBounds",
+        "listOfUserDefinedConstraints",
+    ] {
         unique_list(model, ns, tag, 2020201, report);
     }
     for n in items(model, core, "listOfSpecies", "species") {
@@ -185,10 +341,9 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
     let mut labels = HashSet::new();
     let mut genes = HashSet::new();
     for gene in items(model, ns, "listOfGeneProducts", "geneProduct") {
-        attributes(gene, ns, &["label", "associatedSpecies"], 2021203, report);
         required(gene, ns, "id", 2021203, report);
         required(gene, ns, "label", 2021203, report);
-        identifier(gene, ns, "id", 10310, report);
+
         genes.extend(gene.attribute((ns, "id")));
         if let Some(label) = gene.attribute((ns, "label"))
             && !labels.insert(label)
@@ -208,9 +363,8 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
             report,
         );
     }
-    let mut objective_ids = HashSet::new();
+
     for list in children(model, ns, "listOfObjectives") {
-        attributes(list, ns, &["activeObjective"], 2020206, report);
         required(list, ns, "activeObjective", 2020207, report);
         identifier(list, ns, "activeObjective", 2020207, report);
         reference(
@@ -222,21 +376,7 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
             report,
         );
         for objective in children(list, ns, "objective") {
-            attributes(objective, ns, &["type"], 2020503, report);
             required(objective, ns, "id", 2020503, report);
-            identifier(objective, ns, "id", 2010302, report);
-            if let Some(id) = objective.attribute((ns, "id"))
-                && (!objective_ids.insert(id)
-                    || parameters.contains_key(id)
-                    || species.contains(id)
-                    || reactions.contains(id))
-            {
-                report.error(
-                    objective,
-                    2010301,
-                    format!("Duplicate objective identifier: {id}"),
-                );
-            }
             enumeration(
                 objective,
                 ns,
@@ -245,75 +385,75 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
                 (2020505, 2020503),
                 report,
             );
-            if children(objective, ns, "listOfFluxObjectives").count() != 1
-                || items(objective, ns, "listOfFluxObjectives", "fluxObjective")
-                    .next()
-                    .is_none()
-            {
-                report.error(
-                    objective,
-                    2020506,
-                    "Expected one nonempty list of flux objectives.",
-                );
-            }
-            for flux in items(objective, ns, "listOfFluxObjectives", "fluxObjective") {
-                let allowed: &[&str] = if ns == FBC3 {
-                    &["reaction", "coefficient", "variableType", "reaction2"]
-                } else {
-                    &["reaction", "coefficient"]
-                };
-                attributes(flux, ns, allowed, 2020603, report);
-                required(flux, ns, "reaction", 2020603, report);
-                identifier(flux, ns, "reaction", 2020605, report);
-                required(flux, ns, "coefficient", 2020603, report);
-                if let Some(text) = flux.attribute((ns, "coefficient"))
-                    && !text.is_empty()
-                {
-                    if !real(text.trim()) {
-                        report.error(flux, 2020607, "Invalid objective coefficient.");
-                        report.error(flux, 2020603, "Missing valid coefficient.");
-                    } else if matches!(model.attribute((ns, "strict")), Some("true" | "1"))
-                        && text
-                            .trim()
-                            .parse::<f64>()
-                            .is_ok_and(|value| !value.is_finite())
+            // libSBML also accepts the early FBC spelling listOfFluxes.
+            let flux_lists = children(objective, ns, "listOfFluxObjectives").chain(children(
+                objective,
+                ns,
+                "listOfFluxes",
+            ));
+            let mut list_count = 0;
+            for list in flux_lists {
+                list_count += 1;
+                for flux in children(list, ns, "fluxObjective") {
+                    required(flux, ns, "reaction", 2020603, report);
+                    identifier(flux, ns, "reaction", 2020605, report);
+                    required(flux, ns, "coefficient", 2020603, report);
+                    if let Some(text) = flux.attribute((ns, "coefficient"))
+                        && !text.is_empty()
                     {
-                        report.error(
-                            flux,
-                            2020608,
-                            "Strict flux objective coefficient must be finite.",
-                        );
+                        if !real(text.trim()) {
+                            report.error(flux, 2020607, "Invalid objective coefficient.");
+                            report.error(flux, 2020603, "Missing valid coefficient.");
+                        } else if matches!(model.attribute((ns, "strict")), Some("true" | "1"))
+                            && text
+                                .trim()
+                                .parse::<f64>()
+                                .is_ok_and(|value| !value.is_finite())
+                        {
+                            report.error(
+                                flux,
+                                2020608,
+                                "Strict flux objective coefficient must be finite.",
+                            );
+                        }
                     }
-                }
-                if ns == FBC3 {
-                    enumeration(
-                        flux,
-                        ns,
-                        "variableType",
-                        &["linear", "quadratic"],
-                        (2020609, 2020601),
-                        report,
-                    );
-                    identifier(flux, ns, "reaction2", 2020610, report);
-                }
-                reference(
-                    flux,
-                    ns,
-                    "reaction",
-                    2020606,
-                    |id| reactions.contains(id),
-                    report,
-                );
-                if ns == FBC3 {
+                    if ns == FBC3 {
+                        enumeration(
+                            flux,
+                            ns,
+                            "variableType",
+                            &["linear", "quadratic"],
+                            (2020609, 2020601),
+                            report,
+                        );
+                        identifier(flux, ns, "reaction2", 2020610, report);
+                    }
                     reference(
                         flux,
                         ns,
-                        "reaction2",
-                        2020611,
+                        "reaction",
+                        2020606,
                         |id| reactions.contains(id),
                         report,
                     );
+                    if ns == FBC3 {
+                        reference(
+                            flux,
+                            ns,
+                            "reaction2",
+                            2020611,
+                            |id| reactions.contains(id),
+                            report,
+                        );
+                    }
                 }
+            }
+            if list_count != 1 {
+                report.error(
+                    objective,
+                    2020506,
+                    "Expected exactly one list of flux objectives.",
+                );
             }
         }
     }
@@ -324,6 +464,13 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
             "listOfUserDefinedConstraints",
             "userDefinedConstraint",
         ) {
+            if children(constraint, ns, "listOfUserDefinedConstraintComponents").count() != 1 {
+                report.error(
+                    constraint,
+                    2021404,
+                    "Expected exactly one list of constraint components.",
+                );
+            }
             for (key, code) in [("lowerBound", 2021405), ("upperBound", 2021406)] {
                 required(constraint, ns, key, 2021403, report);
                 reference(
@@ -386,13 +533,12 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
         );
         unique_list(reaction, ns, "geneProductAssociation", 2020701, report);
         for tree in children(reaction, ns, "geneProductAssociation") {
-            attributes(tree, ns, &[], 2020803, report);
             for gene in elements(tree).filter(|n| n.tag_name().namespace() == Some(ns)) {
                 association(gene, ns, report);
                 if !gene.has_tag_name((ns, "geneProductRef")) {
                     continue;
                 }
-                attributes(gene, ns, &["geneProduct"], 2020903, report);
+
                 required(gene, ns, "geneProduct", 2020903, report);
                 identifier(gene, ns, "geneProduct", 2020904, report);
                 reference(
@@ -411,6 +557,13 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
         if strict {
             for side in ["listOfReactants", "listOfProducts"] {
                 for part in items(reaction, core, side, "speciesReference") {
+                    if attr(part, "id").is_some_and(|id| assigned.contains(id)) {
+                        report.error(
+                            part,
+                            2020716,
+                            "Strict FBC species references cannot have initial assignments.",
+                        );
+                    }
                     if matches!(attr(part, "constant"), Some("false" | "0")) {
                         report.error(
                             part,

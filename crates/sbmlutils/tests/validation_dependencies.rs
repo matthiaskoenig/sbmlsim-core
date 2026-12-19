@@ -98,11 +98,13 @@ fn late_errors_survive_a_flood_of_warnings() {
     let parameters: Vec<_> = (0..MAX_FINDINGS + 7)
         .map(|i| json!({"id":format!("x{i}"),"units":"second"}))
         .collect();
-    let found = codes(
-        json!({"parameters":parameters,"rules":[{"kind":"assignment","variable":"bad","math":"x0"}]}),
-    );
+    // A structural error stops the practice pass. An unresolved unit is
+    // diagnosed later, after the bounded warning buffer has filled.
+    let mut parameters = parameters;
+    parameters.push(json!({"id":"last", "units":"missing", "value":1}));
+    let found = codes(json!({"parameters":parameters}));
     assert_eq!(found.len(), MAX_FINDINGS);
-    assert!(found.contains(&20901));
+    assert!(found.contains(&10313));
 }
 
 #[test]
