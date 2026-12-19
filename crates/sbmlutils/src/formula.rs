@@ -607,3 +607,15 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 }
+
+/// Format a MathML expression for editing. Keep the original fragment for
+/// serialization since display strings do not preserve every numeric type.
+pub fn infix(xml: &str) -> Result<String> {
+    if xml.len() > crate::MAX_INPUT {
+        return Err(Error::Limit("MathML exceeds input limit".into()));
+    }
+    let ast = sbmlsim_reader::read_math(xml)
+        .map_err(|e| Error::Invalid(e.to_string()))?
+        .ok_or_else(|| Error::Invalid("empty MathML expression".into()))?;
+    sbmlsim_document::formatting::formula(&ast).map_err(|e| Error::Unsupported(e.to_string()))
+}

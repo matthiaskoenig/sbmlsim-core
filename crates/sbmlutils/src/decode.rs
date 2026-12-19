@@ -287,7 +287,7 @@ impl<'a> Decoder<'a> {
             } else {
                 attribute(name, raw)?
             };
-            if name == "fast" {
+            if name == "fast" && (self.packages.is_none() || value == false) {
                 if value != false {
                     return Err(unsupported("fast reaction"));
                 }
@@ -526,7 +526,9 @@ impl<'a> Decoder<'a> {
                 }
                 values.push(Value::Object(self.object(node)?));
             }
-            if values.is_empty() {
+            if values.is_empty()
+                && (self.packages.is_none() || self.version != 2 || item != "localParameter")
+            {
                 return Err(unsupported("empty list"));
             }
         }
@@ -560,15 +562,17 @@ impl<'a> Decoder<'a> {
             if tag == "unitDefinition" && list.is_none() {
                 return Err(unsupported(tag));
             }
+            let values = self.list(list, item)?;
             if let Some(list) = list
                 && self.packages.is_some()
             {
                 let info = self.attributes(list)?;
-                if !info.is_empty() {
+                // An explicit empty list in L3V2 must survive rebuilding.
+                if !info.is_empty() || values.as_array().is_some_and(Vec::is_empty) {
                     list_metadata.insert(name.into(), Value::Object(info));
                 }
             }
-            obj.insert(field.into(), self.list(list, item)?);
+            obj.insert(field.into(), values);
         }
         if !list_metadata.is_empty() {
             let ext = if tag == "kineticLaw" {
@@ -596,22 +600,31 @@ impl<'a> Decoder<'a> {
                 for part in ["trigger", "delay", "priority"] {
                     if let Some(child) = children.remove(part) {
                         let mut nested = self.object(child)?;
-                        obj.insert(
-                            part.into(),
-                            nested.remove("math").ok_or_else(|| unsupported(part))?,
-                        );
+                        if let Some(math) = nested.remove("math") {
+                            obj.insert(part.into(), math);
+                        } else {
+                            obj.entry("empty_math")
+                                .or_insert_with(|| Value::Array(Vec::new()))
+                                .as_array_mut()
+                                .unwrap()
+                                .push(part.into());
+                        }
                         obj.extend(nested);
-                    } else if part == "trigger" {
+                    } else if part == "trigger" && (self.version == 1 || self.packages.is_none()) {
                         return Err(unsupported("event without trigger"));
                     }
                 }
             }
             "initialAssignment" | "assignmentRule" | "rateRule" | "algebraicRule"
-            | "eventAssignment"
+            | "eventAssignment" | "trigger" | "delay" | "priority" | "constraint"
+            | "functionDefinition" | "kineticLaw"
                 if self.packages.is_some()
                     && self.version == 2
                     && !children.contains_key("math") =>
             {
+                if tag == "kineticLaw" {
+                    obj.insert("empty_kinetic_law".into(), true.into());
+                }
                 if let Some(kind) = tag.strip_suffix("Rule") {
                     obj.insert("kind".into(), kind.into());
                 }
@@ -712,6 +725,17 @@ fn project(xml: &str, extended: bool) -> Result<Value> {
         if let Some(packages) = decoder.packages
             && !packages.is_empty()
         {
+            if packages.contains_key("qual")
+                && matches!(
+                    root.attribute((
+                        "http://www.sbml.org/sbml/level3/version1/qual/version1",
+                        "required"
+                    )),
+                    Some("false" | "0")
+                )
+            {
+                definition.insert("qual_optional".into(), true.into());
+            }
             definition.insert("packages".into(), serde_json::json!(packages));
         }
     }

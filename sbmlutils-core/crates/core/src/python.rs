@@ -52,6 +52,30 @@ fn merge(py: Python<'_>, models: &Bound<'_, PyAny>) -> PyResult<String> {
         .map_err(failure)
 }
 
+/// Preserve factory equation syntax and diagnostics separately from strict authoring.
+#[pyfunction]
+fn parse_factory_equation<'py>(
+    py: Python<'py>,
+    text: &Bound<'_, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    query(py, "parse_factory_equation", text)
+}
+
+/// Format SBML unit factors as text or LaTeX.
+#[pyfunction(signature=(factors,format="str"))]
+fn format_unit(py: Python<'_>, factors: &Bound<'_, PyAny>, format: &str) -> PyResult<String> {
+    let data = encode(factors)?;
+    py.detach(|| {
+        if data.len() > core::MAX_INPUT {
+            return Err(core::Error::Limit("unit factors exceed input limit".into()));
+        }
+        let factors: Vec<core::build::Factor> =
+            serde_json::from_str(&data).map_err(core::request_error)?;
+        core::unit_expression::format(&factors, format)
+    })
+    .map_err(failure)
+}
+
 /// Apply a batch of edits to one XML string or UTF-8 byte buffer.
 #[pyfunction]
 fn edit(py: Python<'_>, source: &Bound<'_, PyAny>, edits: &Bound<'_, PyAny>) -> PyResult<String> {
@@ -109,6 +133,48 @@ fn summary<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'p
     query(py, "summary", source)
 }
 
+/// Render Content MathML using the shared document formatter.
+#[pyfunction]
+fn mathml_formula(py: Python<'_>, xml: &str) -> PyResult<String> {
+    py.detach(|| core::formula::infix(xml)).map_err(failure)
+}
+
+/// Read flat biological and model qualifiers from a complete annotation.
+#[pyfunction]
+fn annotation_terms<'py>(py: Python<'py>, xml: &str, meta_id: &str) -> PyResult<Bound<'py, PyAny>> {
+    let data = py
+        .detach(|| {
+            let terms = core::extensions::annotation_terms(xml, meta_id)?;
+            serde_json::to_vec(&terms).map_err(core::request_error)
+        })
+        .map_err(failure)?;
+    decode_json(py, data)
+}
+
+/// Move local parameters into the model, rewriting each kinetic law in scope.
+#[pyfunction(signature=(source,*,suffix="_promoted"))]
+fn promote_local_variables(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    suffix: &str,
+) -> PyResult<String> {
+    let text = xml(source)?;
+    py.detach(|| core::promote::promote_local_variables(text, suffix))
+        .map_err(failure)
+}
+
+/// Flatten a composition using an explicit map of XML sources.
+#[pyfunction(signature=(source,*,sources=None))]
+fn flatten(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    sources: Option<HashMap<String, String>>,
+) -> PyResult<String> {
+    let text = xml(source)?;
+    py.detach(|| core::flatten(text, &sources.unwrap_or_default()))
+        .map_err(failure)
+}
+
 /// Run selected Core checks using only an explicit map of dependencies.
 #[pyfunction(signature = (source, *, sources=None, options=None))]
 pub fn validate<'py>(
@@ -152,12 +218,18 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     module.add_function(wrap_pyfunction!(build, module)?)?;
     module.add_function(wrap_pyfunction!(merge, module)?)?;
+    module.add_function(wrap_pyfunction!(promote_local_variables, module)?)?;
+    module.add_function(wrap_pyfunction!(flatten, module)?)?;
+    module.add_function(wrap_pyfunction!(mathml_formula, module)?)?;
+    module.add_function(wrap_pyfunction!(annotation_terms, module)?)?;
     module.add_function(wrap_pyfunction!(edit, module)?)?;
     module.add_function(wrap_pyfunction!(inspect, module)?)?;
     module.add_function(wrap_pyfunction!(summary, module)?)?;
     module.add_function(wrap_pyfunction!(decode, module)?)?;
     module.add_function(wrap_pyfunction!(decode_document, module)?)?;
     module.add_function(wrap_pyfunction!(parse_equation, module)?)?;
+    module.add_function(wrap_pyfunction!(parse_factory_equation, module)?)?;
+    module.add_function(wrap_pyfunction!(format_unit, module)?)?;
     module.add_function(wrap_pyfunction!(parse_unit, module)?)?;
     module.add_function(wrap_pyfunction!(formula_mathml, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)?;

@@ -162,3 +162,45 @@ def test_validation_options():
     with pytest.raises(TypeError):
         core.validate(xml, options={"units_consistency": "no"})
     assert not request("validate", xml=xml, options={"unknown": True})["ok"]
+
+
+def test_factory_operations():
+    """Verify direct bindings, including empty local lists after L3V2 promotion."""
+    factors = core.parse_unit("mM")
+    assert (
+        core.format_unit(factors) == request("format_unit", factors=factors)["result"]
+    )
+    equation = "2 A -> B"
+    assert (
+        core.parse_factory_equation(equation)
+        == request("parse_factory_equation", text=equation)["result"]
+    )
+    terms = [{"qualifier": "bqmodel:is", "resources": ["urn:test:a"]}]
+    xml = core.build(
+        {
+            "id": "m",
+            "version": 2,
+            "meta_id": "meta_m",
+            "extensions": {"cv_terms": terms},
+            "reactions": [
+                {"id": "R", "math": "k", "local_parameters": [{"id": "k", "value": 2}]}
+            ],
+        }
+    )
+    promoted = core.promote_local_variables(xml.encode())
+    assert promoted == request("promote_local_variables", xml=xml)["result"]
+    data = core.decode_document(promoted)
+    assert data == core.decode_document(core.build(data))
+    assert data["parameters"][0]["id"] == "R_k"
+    math = data["reactions"][0]["math"]
+    assert (
+        core.mathml_formula(math)
+        == request("mathml_formula", xml=math)["result"]
+        == "R_k"
+    )
+    annotation = data["extensions"]["annotation"]
+    assert core.annotation_terms(annotation, "meta_m") == terms
+    assert (
+        request("annotation_terms", xml=annotation, meta_id="meta_m")["result"] == terms
+    )
+    assert core.flatten(xml) == request("flatten", xml=xml)["result"]

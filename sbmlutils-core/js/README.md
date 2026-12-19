@@ -39,6 +39,10 @@ Use `validate(xml)` for a partial check of Level 3 Core Versions 1 and 2. The `s
 
 For hierarchical models use `validate(xml, { "child.xml": childXml })`. Only the supplied names can resolve. A nested source is relative to the containing document. Inspect `result.hierarchy?.status`. A `flattened` result includes a separate `report` with coordinates in the generated XML. An `unresolved` result identifies the missing `source`. A `failed` result includes a diagnostic `message`. The module never fetches a model.
 
+Use `flatten(xml, sources)` to return the expanded XML without ports. Supply every dependency explicitly. The flattener can rewrite metadata and formulas, so check the result before replacing a source document. Use `promoteLocalVariables(xml, suffix)` for plain Core models. The default model ID suffix is `_promoted`. Unsupported references and name conflicts raise an error.
+
+Use `parseFactoryEquation(text)` for factory syntax, `sbml.formatUnit(sbml.parseUnit(text))` for common units and `mathmlFormula(xml)` for editable formula text. Keep the original MathML for lossless writes. `annotationTerms(xml, meta_id)` extracts flat RDF terms from a complete annotation with a matching target.
+
 Use `merge(models)` with one or more definitions of the same SBML version. The last definition supplies the model ID and other scalar fields. Lists concatenate in order, except for unit definitions, where the last definition of an ID replaces the first at its original position. Check for other conflicting IDs before merging.
 
 Event IDs are optional. Attach nested metadata using `kinetic_law_metadata`, `trigger_metadata`, `delay_metadata` or `priority_metadata`. Each accepts `meta_id` and `sbo_term`, plus `id` and `name` in Level 3 Version 2. Use function syntax such as `gt(p, 1)` for a trigger.

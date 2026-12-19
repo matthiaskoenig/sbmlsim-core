@@ -1,4 +1,4 @@
-use sbmlsim_utils::equation::parse;
+use sbmlsim_utils::equation::{parse, parse_factory};
 
 #[test]
 fn sides_modifiers_and_coefficients() {
@@ -80,4 +80,51 @@ fn build_preserves_unset_stoichiometry_for_symbolic_coefficients() {
             .any(|n| n.tag_name().name() == "modifierSpeciesReference"
                 && n.attribute("species") == Some("E"))
     );
+}
+
+#[test]
+fn factory_defers_identifier_validation_but_keeps_coefficients() {
+    let text = "2*A + 1e-3 2B + nu? * a  label <=> 3C [M 1; M?]";
+    assert!(parse(text).is_err());
+    let eq = parse_factory(text).unwrap();
+    assert!(eq.reversible);
+    assert_eq!(eq.reactants[0].species, "A");
+    assert_eq!(eq.reactants[0].stoichiometry, Some(2.0));
+    assert_eq!(eq.reactants[1].species, "2B");
+    assert_eq!(eq.reactants[1].stoichiometry, Some(0.001));
+    assert_eq!(eq.reactants[2].id.as_deref(), Some("nu?"));
+    assert_eq!(eq.reactants[2].species, "a label");
+    assert!(!eq.reactants[2].constant);
+    assert_eq!(eq.products[0].species, "3C");
+    assert_eq!(eq.modifiers[0].species, "M 1");
+    assert_eq!(eq.modifiers[1].species, "M?");
+    assert!(parse_factory("").unwrap().reversible);
+}
+
+#[test]
+fn factory_reports_structural_errors_and_rejects_nonfinite_stoichiometry() {
+    for (text, detail) in [
+        ("A => B [M][N]", "Modifier list"),
+        ("A => B [M[Z]]", "Modifier list"),
+        ("A => B ]", "Modifier list"),
+        ("A => B -> C", "left and right side"),
+        ("A + => B", "must separate two species"),
+        ("A => -2 B", "negative stoichiometries"),
+        ("NaN A => B", "finite nonnegative"),
+        ("1e999 A => B", "finite nonnegative"),
+        ("A => INF*B", "finite nonnegative"),
+    ] {
+        let error = parse_factory(text).unwrap_err().to_string();
+        assert!(error.contains(detail), "{text}: {error}");
+    }
+    assert!(parse_factory(&"A".repeat(65_537)).is_err());
+}
+
+#[test]
+fn factory_distinguishes_numeric_separators_from_identifiers() {
+    let eq = parse_factory("S1e+1_2e+3 Y => _12 Z").unwrap();
+    assert_eq!(eq.reactants[0].species, "S1e");
+    assert_eq!(eq.reactants[1].stoichiometry, Some(12_000.0));
+    assert_eq!(eq.products[0].id.as_deref(), Some("_12"));
+    assert!(parse("1_000 Y => Z").is_err());
 }

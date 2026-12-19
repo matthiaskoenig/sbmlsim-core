@@ -62,6 +62,7 @@ macro_rules! named {
 named!(Model, Option<String>,
     #[serde(default="latest")] pub version: u8,
     #[serde(default)] pub packages: extensions::Packages,
+    #[serde(default)] pub qual_optional: bool,
     pub document: Option<Metadata>,
     #[serde(default)] pub level3_formulas: bool,
     pub document_notes: Option<String>,
@@ -144,7 +145,7 @@ named!(LocalParameter, String,
 );
 named!(Function, String,
     #[serde(default)] pub arguments: Vec<String>,
-    pub math: String,
+    pub math: Option<String>,
 );
 // These types inherit id and name from SBase only in L3V2.
 macro_rules! math_object {
@@ -173,8 +174,10 @@ pub enum Rule {
     Rate(VariableMath),
     Algebraic(AlgebraicRule),
 }
-math_object!(Constraint, pub math:String,pub message:Option<String>,);
+math_object!(Constraint, pub math:Option<String>,pub message:Option<String>,);
 named!(Reaction, String,
+    #[serde(default)] pub fast: bool,
+    #[serde(default)] pub empty_kinetic_law: bool,
     pub compartment: Option<String>,
     pub reversible: Option<bool>,
     pub equation: Option<String>,
@@ -191,11 +194,20 @@ named!(Reference, Option<String>,
     #[serde(default="yes")] pub constant: bool,
 );
 named!(Modifier, Option<String>, pub species: String,);
+/// A present element with no MathML is distinct from an absent element in V2.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum EventPart {
+    Trigger,
+    Delay,
+    Priority,
+}
 named!(Event, Option<String>,
+    #[serde(default)] pub empty_math: Vec<EventPart>,
     pub trigger_metadata: Option<Metadata>,
     pub delay_metadata: Option<Metadata>,
     pub priority_metadata: Option<Metadata>,
-    pub trigger: String,
+    pub trigger: Option<String>,
     #[serde(default="yes")] pub initial_value: bool,
     #[serde(default="yes")] pub persistent: bool,
     #[serde(default="yes")] pub use_values_from_trigger_time: bool,
@@ -328,7 +340,9 @@ impl Xml {
         mut emit: impl FnMut(&mut Self, &T) -> Result<()>,
     ) -> Result<()> {
         let meta = extensions.and_then(|e| e.lists.get(tag));
-        if !items.is_empty() {
+        if !items.is_empty()
+            || (self.version == 2 && tag == "listOfLocalParameters" && meta.is_some())
+        {
             if let Some(meta) = meta {
                 meta.start_math(self, tag)?;
                 self.content();
@@ -454,7 +468,11 @@ fn reaction(x: &mut Xml, r: &Reaction, eq: Option<&equation::Equation>) -> Resul
     };
     x.flag("reversible", reversible);
     if x.version == 1 {
-        x.flag("fast", false);
+        x.flag("fast", r.fast);
+    } else if r.fast {
+        return Err(Error::Request(
+            "fast is only available in Level 3 Version 1".into(),
+        ));
     }
     x.content();
     x.list(
@@ -480,7 +498,12 @@ fn reaction(x: &mut Xml, r: &Reaction, eq: Option<&equation::Equation>) -> Resul
             Ok(())
         },
     )?;
-    if let Some(math) = &r.math {
+    if r.empty_kinetic_law && (r.math.is_some() || x.version != 2) {
+        return Err(Error::Request(
+            "empty_kinetic_law requires Level 3 Version 2 and absent math".into(),
+        ));
+    }
+    if r.math.is_some() || r.empty_kinetic_law {
         x.open_math("kineticLaw", &r.kinetic_law_metadata)?;
         x.content();
         let locals = if x.scope.is_some() {
@@ -488,7 +511,9 @@ fn reaction(x: &mut Xml, r: &Reaction, eq: Option<&equation::Equation>) -> Resul
         } else {
             Vec::new()
         };
-        x.scoped_math(math, None, &locals)?;
+        if let Some(math) = &r.math {
+            x.scoped_math(math, None, &locals)?;
+        }
         x.list(
             "listOfLocalParameters",
             r.kinetic_law_metadata
@@ -518,19 +543,34 @@ fn event(x: &mut Xml, e: &Event) -> Result<()> {
     e.start(x, "event")?;
     x.flag("useValuesFromTriggerTime", e.use_values_from_trigger_time);
     x.content();
-    x.open_math("trigger", &e.trigger_metadata)?;
-    x.flag("initialValue", e.initial_value);
-    x.flag("persistent", e.persistent);
-    x.finish_math("trigger", &e.trigger)?;
-    for (tag, expr, metadata) in [
-        ("priority", &e.priority, &e.priority_metadata),
-        ("delay", &e.delay, &e.delay_metadata),
+    for (tag, part, expr, metadata) in [
+        (
+            "trigger",
+            EventPart::Trigger,
+            &e.trigger,
+            &e.trigger_metadata,
+        ),
+        (
+            "priority",
+            EventPart::Priority,
+            &e.priority,
+            &e.priority_metadata,
+        ),
+        ("delay", EventPart::Delay, &e.delay, &e.delay_metadata),
     ] {
-        if let Some(expression) = expr {
+        let empty = e.empty_math.contains(&part);
+        if empty && expr.is_some() {
+            return Err(Error::Request(format!("conflicting math for {tag}")));
+        }
+        if empty || expr.is_some() {
             x.open_math(tag, metadata)?;
-            x.finish_math(tag, expression)?;
-        } else if metadata.is_some() {
-            return Err(Error::Request(format!("{tag}_metadata requires {tag}")));
+            if part == EventPart::Trigger {
+                x.flag("initialValue", e.initial_value);
+                x.flag("persistent", e.persistent);
+            }
+            x.optional_math(tag, expr)?;
+        } else if metadata.is_some() || (part == EventPart::Trigger && x.version == 1) {
+            return Err(Error::Request(format!("missing {tag}")));
         }
     }
     x.list(
@@ -607,7 +647,7 @@ pub fn write(model: &Model) -> Result<String> {
         r#" xmlns="http://www.sbml.org/sbml/level3/version{v}/core" level="3" version="{v}""#
     )
     .unwrap();
-    extensions::declarations(&model.packages, &mut x.out)?;
+    extensions::declarations(&model.packages, model.qual_optional, &mut x.out)?;
     x.content();
     x.out.push('\n');
     if model.document_notes.is_some()
@@ -642,7 +682,11 @@ pub fn write(model: &Model) -> Result<String> {
         |x, f| {
             f.start(x, "functionDefinition")?;
             x.content();
-            x.math(&f.math, Some(&f.arguments))?;
+            if let Some(math) = &f.math {
+                x.math(math, Some(&f.arguments))?;
+            } else if x.version == 1 || !f.arguments.is_empty() {
+                return Err(Error::Request("missing function math".into()));
+            }
             x.close("functionDefinition");
             Ok(())
         },
@@ -769,7 +813,11 @@ pub fn write(model: &Model) -> Result<String> {
         |x, c| {
             c.start_math(x, "constraint")?;
             x.content();
-            x.math(&c.math, None)?;
+            if let Some(math) = &c.math {
+                x.math(math, None)?;
+            } else if x.version == 1 {
+                return Err(Error::Request("missing constraint math".into()));
+            }
             if let Some(message) = &c.message {
                 x.out
                     .push_str("<message><p xmlns=\"http://www.w3.org/1999/xhtml\">");

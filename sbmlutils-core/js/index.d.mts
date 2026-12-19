@@ -1,15 +1,16 @@
 export interface PackageElement {
   tag: string;
+  text?: string;
   attributes?: Readonly<Record<string, string>>;
   children?: readonly PackageElement[];
   math?: string;
   notes?: string;
   annotation?: string;
+  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
 }
 
-export interface Extensions extends Omit<PackageElement, "tag" | "math"> {
+export interface Extensions extends Omit<PackageElement, "tag" | "math" | "text"> {
   lists?: Readonly<Record<string, Metadata>>;
-  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
 }
 
 export interface Metadata {
@@ -67,6 +68,8 @@ export interface ParsedEquation {
 }
 
 export interface Reaction extends Named {
+  fast?: boolean;
+  empty_kinetic_law?: boolean;
   equation?: string;
   compartment?: string;
   reversible?: boolean;
@@ -82,7 +85,8 @@ export interface Event extends Metadata {
   trigger_metadata?: Metadata;
   delay_metadata?: Metadata;
   priority_metadata?: Metadata;
-  trigger: string;
+  trigger?: string;
+  empty_math?: readonly ("trigger" | "delay" | "priority")[];
   initial_value?: boolean;
   persistent?: boolean;
   use_values_from_trigger_time?: boolean;
@@ -105,7 +109,9 @@ export type Rule = Metadata & (
 
 export interface Model extends Metadata {
   version?: 1 | 2;
-  packages?: { comp?: 1; groups?: 1; distrib?: 1; fbc?: 1 | 2 | 3 };
+  packages?: { comp?: 1; groups?: 1; distrib?: 1; fbc?: 1 | 2 | 3; layout?: 1;
+    render?: 1; spatial?: 1; multi?: 1; qual?: 1; l3v2extendedmath?: 1 };
+  qual_optional?: boolean;
   document?: Metadata;
   level3_formulas?: boolean;
   document_notes?: string;
@@ -120,10 +126,10 @@ export interface Model extends Metadata {
   compartments?: readonly Compartment[];
   species?: readonly Species[];
   parameters?: readonly Parameter[];
-  functions?: readonly (Named & { arguments?: readonly string[]; math: string })[];
+  functions?: readonly (Named & { arguments?: readonly string[]; math?: string })[];
   assignments?: readonly (Metadata & { symbol: string; math?: string })[];
   rules?: readonly Rule[];
-  constraints?: readonly (Metadata & { math: string; message?: string })[];
+  constraints?: readonly (Metadata & { math?: string; message?: string })[];
   reactions?: readonly Reaction[];
   events?: readonly Event[];
 }
@@ -186,8 +192,13 @@ export type Request = { contract?: "sbmlutils/1" } & (
   | { op: "edit"; xml: string; edits: readonly Edit[] }
   | { op: "inspect"; xml: string }
   | { op: "decode" | "decode_document"; xml: string }
-  | { op: "parse_equation" | "parse_unit"; text: string }
+  | { op: "format_unit"; factors: readonly UnitFactor[]; format?: "str" | "latex" }
+  | { op: "parse_equation" | "parse_factory_equation" | "parse_unit"; text: string }
   | { op: "formula_mathml"; text: string; symbols?: readonly string[] }
+  | { op: "mathml_formula"; xml: string }
+  | { op: "annotation_terms"; xml: string; meta_id: string }
+  | { op: "promote_local_variables"; xml: string; suffix?: string }
+  | { op: "flatten"; xml: string; sources?: Readonly<Record<string, string>> }
   | { op: "validate"; xml: string; sources?: Readonly<Record<string, string>>; options?: ValidationOptions }
   | { op: "summary"; xml: string }
 );
@@ -195,8 +206,9 @@ export type Request = { contract?: "sbmlutils/1" } & (
 export type Result<T extends Request> = T extends { op: "summary" } ? Summary :
   T extends { op: "validate" } ? ValidationReport :
   T extends { op: "decode" | "decode_document" } ? DecodedModel :
-  T extends { op: "parse_equation" } ? ParsedEquation :
+  T extends { op: "parse_equation" | "parse_factory_equation" } ? ParsedEquation :
   T extends { op: "parse_unit" } ? UnitFactor[] :
+  T extends { op: "annotation_terms" } ? NonNullable<Extensions["cv_terms"]> :
   T extends { op: "inspect" } ? Inspection : string;
 
 export interface SbmlUtils {
@@ -206,6 +218,12 @@ export interface SbmlUtils {
   inspect(xml: string): Inspection;
   decode(xml: string): DecodedModel;
   decodeDocument(xml: string): DecodedModel;
+  annotationTerms(xml: string, meta_id: string): NonNullable<Extensions["cv_terms"]>;
+  mathmlFormula(xml: string): string;
+  promoteLocalVariables(xml: string, suffix?: string): string;
+  flatten(xml: string, sources?: Readonly<Record<string, string>>): string;
+  formatUnit(factors: readonly UnitFactor[], format?: "str" | "latex"): string;
+  parseFactoryEquation(text: string): ParsedEquation;
   parseEquation(text: string): ParsedEquation;
   parseUnit(text: string): UnitFactor[];
   formulaMathML(text: string, symbols?: readonly string[]): string;
@@ -236,6 +254,7 @@ interface InspectedElement {
   sbo_term?: string;
   notes?: string;
   annotation?: string;
+  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
   package_attributes?: { namespace: string | null; name: string; value: string }[];
 }
 

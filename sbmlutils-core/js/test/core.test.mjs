@@ -199,3 +199,21 @@ test("apply validation options before collecting findings", async () => {
   assert.deepEqual(sbml.validate(xml, {}, { units_consistency: false }).findings, []);
   assert.throws(() => sbml.validate(xml, {}, { typo: true }), { name: "SbmlError" });
 });
+
+test("shared factory operations work without a Python host", async () => {
+  const sbml = await createSbmlUtils(module);
+  const equation = sbml.parseFactoryEquation("2 A -> B");
+  assert.equal(equation.reactants[0].stoichiometry, 2);
+  assert.equal(sbml.formatUnit(sbml.parseUnit("mM")), "mmol/l");
+  assert.equal(sbml.mathmlFormula(sbml.formulaMathML("k")), "k");
+  const terms = [{ qualifier: "bqbiol:is", resources: ["urn:test:a"] }];
+  const xml = sbml.build({
+    id: "m", version: 2, meta_id: "meta_m", extensions: { cv_terms: terms },
+    reactions: [{ id: "R", math: "k", local_parameters: [{ id: "k", value: 1 }] }],
+  });
+  const promoted = sbml.decodeDocument(sbml.promoteLocalVariables(xml));
+  assert.equal(promoted.parameters[0].id, "R_k");
+  assert.equal(sbml.mathmlFormula(promoted.reactions[0].math), "R_k");
+  assert.deepEqual(sbml.annotationTerms(promoted.extensions.annotation, "meta_m"), terms);
+  assert.equal(sbml.decode(sbml.flatten(sbml.build(model))).id, "m");
+});

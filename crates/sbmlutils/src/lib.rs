@@ -7,8 +7,10 @@ pub mod extensions;
 pub mod formula;
 pub mod inspect;
 pub mod merge;
+pub mod promote;
 pub mod unit_expression;
 pub mod validate;
+pub use validate::flatten;
 
 /// Failures at the document boundary.
 #[derive(Debug, thiserror::Error)]

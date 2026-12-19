@@ -1,7 +1,7 @@
 //! Versioned byte interface shared by the Python, CLI and WebAssembly hosts.
 pub use sbmlsim_utils::{
-    Error, MAX_INPUT, Result, build, decode, edit, equation, extensions, formula, inspect, merge,
-    unit_expression, validate,
+    Error, MAX_INPUT, Result, build, decode, edit, equation, extensions, flatten, formula, inspect,
+    merge, promote, unit_expression, validate,
 };
 use serde_json::{Value, json};
 
@@ -56,7 +56,7 @@ fn execute(input: &[u8]) -> Result<Value> {
         .ok_or_else(|| Error::Request("missing op".into()))?;
     let result = if matches!(
         op.as_str(),
-        Some("parse_equation" | "parse_unit" | "formula_mathml")
+        Some("parse_equation" | "parse_factory_equation" | "parse_unit" | "formula_mathml")
     ) {
         let Some(Value::String(text)) = fields.remove("text") else {
             return Err(Error::Request("expected text string".into()));
@@ -64,6 +64,9 @@ fn execute(input: &[u8]) -> Result<Value> {
         match op.as_str() {
             Some("parse_equation") => {
                 serde_json::to_value(equation::parse(&text)?).map_err(request_error)?
+            }
+            Some("parse_factory_equation") => {
+                serde_json::to_value(equation::parse_factory(&text)?).map_err(request_error)?
             }
             Some("parse_unit") => {
                 serde_json::to_value(unit_expression::parse(&text)?).map_err(request_error)?
@@ -78,6 +81,17 @@ fn execute(input: &[u8]) -> Result<Value> {
                 Value::String(formula::mathml(&text, &symbols)?)
             }
         }
+    } else if op == "format_unit" {
+        let factors: Vec<build::Factor> =
+            serde_json::from_value(fields.remove("factors").unwrap_or(Value::Null))
+                .map_err(request_error)?;
+        let format = fields.remove("format").unwrap_or_else(|| json!("str"));
+        Value::String(unit_expression::format(
+            &factors,
+            format
+                .as_str()
+                .ok_or_else(|| Error::Request("expected format string".into()))?,
+        )?)
     } else if op == "build" {
         let model = fields
             .remove("model")
@@ -96,6 +110,31 @@ fn execute(input: &[u8]) -> Result<Value> {
             return Err(Error::Request("expected xml string".into()));
         };
         match op.as_str() {
+            Some("mathml_formula") => Value::String(formula::infix(&xml)?),
+            Some("annotation_terms") => {
+                let Some(Value::String(meta)) = fields.remove("meta_id") else {
+                    return Err(Error::Request("expected meta_id".into()));
+                };
+                serde_json::to_value(extensions::annotation_terms(&xml, &meta)?)
+                    .map_err(request_error)?
+            }
+            Some("promote_local_variables") => {
+                let suffix = match fields.remove("suffix") {
+                    None => "_promoted".to_string(),
+                    Some(Value::String(s)) => s,
+                    _ => return Err(Error::Request("expected suffix string".into())),
+                };
+                Value::String(promote::promote_local_variables(&xml, &suffix)?)
+            }
+            Some("flatten") => {
+                let sources = fields
+                    .remove("sources")
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(request_error)?
+                    .unwrap_or_default();
+                Value::String(flatten(&xml, &sources)?)
+            }
             Some("validate") => {
                 let sources = fields
                     .remove("sources")
@@ -178,6 +217,9 @@ pub fn query(operation: &str, xml: &str) -> Result<Vec<u8>> {
         "decode_document" => decode::document(xml)?,
         "parse_equation" => {
             return serde_json::to_vec(&equation::parse(xml)?).map_err(request_error);
+        }
+        "parse_factory_equation" => {
+            return serde_json::to_vec(&equation::parse_factory(xml)?).map_err(request_error);
         }
         "parse_unit" => {
             return serde_json::to_vec(&unit_expression::parse(xml)?).map_err(request_error);

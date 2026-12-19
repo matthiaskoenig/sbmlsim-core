@@ -180,6 +180,11 @@ pub fn validate_with_options(
     sources: &HashMap<String, String>,
     options: ValidationOptions,
 ) -> Result<Report> {
+    check_sources(xml, sources)?;
+    document(xml, Some(sources), options)
+}
+
+fn check_sources(xml: &str, sources: &HashMap<String, String>) -> Result<()> {
     let mut bytes = xml.len();
     if sources.len() > 4096
         || sources.iter().any(|(path, text)| {
@@ -191,7 +196,26 @@ pub fn validate_with_options(
             "composition exceeds 4096 sources or 64 MiB".into(),
         ));
     }
-    document(xml, Some(sources), options)
+    Ok(())
+}
+
+/// Instantiate the top-level model from caller-supplied documents, without I/O.
+/// Uses the same expansion and input limits as hierarchical validation.
+pub fn flatten(xml: &str, sources: &HashMap<String, String>) -> Result<String> {
+    check_sources(xml, sources)?;
+    let doc = parse_xml(xml)?;
+    let root = doc.root_element();
+    core_namespace(root)?;
+    if !root.namespaces().any(|ns| ns.uri() == packages::COMP) {
+        return Ok(xml.into());
+    }
+    let missing = std::cell::RefCell::new(None);
+    hierarchy::flatten(root, sources, &missing).map_err(|message| {
+        Error::Invalid(match missing.into_inner() {
+            Some(path) => format!("external model source not supplied: {path}"),
+            None => message,
+        })
+    })
 }
 
 fn core_namespace(root: Node) -> Result<&'static str> {

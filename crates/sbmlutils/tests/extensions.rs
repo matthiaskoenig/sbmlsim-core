@@ -109,3 +109,73 @@ fn reject_ambiguous_or_unrepresentable_content() {
             .unwrap();
     assert!(definitions(models).is_err());
 }
+
+#[test]
+fn package_text_and_qualified_types_survive_prefix_changes() {
+    let source = build(json!({
+        "id":"m","packages":{"layout":1,"render":1,"spatial":1,"qual":1,"multi":1,"l3v2extendedmath":1},
+        "qual_optional":true,
+        "extensions":{"children":[
+            {"tag":"layout:curveSegment","attributes":{"xsi:type":"layout:LineSegment"}},
+            {"tag":"render:text","text":" α & β ]]> "},
+            {"tag":"spatial:sampledField","text":"0 1 4 2"}
+        ]}
+    }));
+    let xml = source
+        .replace("layout:", "l:")
+        .replace("xmlns:layout=", "xmlns:l=");
+    let model = document(&xml).unwrap();
+    assert_eq!(model["qual_optional"], true);
+    let children = &model["extensions"]["children"];
+    assert_eq!(children[0]["attributes"]["xsi:type"], "layout:LineSegment");
+    assert_eq!(children[1]["text"], " α & β ]]> ");
+    assert_eq!(children[2]["text"], "0 1 4 2");
+    assert_eq!(document(&build(model.clone())).unwrap(), model);
+    assert!(document(&xml.replace("l:LineSegment", "bogus:LineSegment")).is_err());
+}
+
+#[test]
+fn empty_math_distinguishes_an_absent_element() {
+    let data = json!({
+        "id":"m","version":2,
+        "functions":[{"id":"f"}],
+        "constraints":[{}],
+        "reactions":[{"id":"r","empty_kinetic_law":true},{"id":"r2"}],
+        "events":[{"id":"e","empty_math":["trigger","delay","priority"]},{"id":"e2"}]
+    });
+    let model = document(&build(data)).unwrap();
+    assert_eq!(
+        model["events"][0]["empty_math"].as_array().unwrap().len(),
+        3
+    );
+    assert!(model["events"][1].get("empty_math").is_none());
+    assert_eq!(model["reactions"][0]["empty_kinetic_law"], true);
+    assert!(model["reactions"][1].get("empty_kinetic_law").is_none());
+    assert_eq!(document(&build(model.clone())).unwrap(), model);
+    let fast = build(json!({"id":"m","version":1,"reactions":[{"id":"r","fast":true}]}));
+    assert!(decode(&fast).is_err());
+    assert_eq!(document(&fast).unwrap()["reactions"][0]["fast"], true);
+}
+
+#[test]
+fn cv_terms_require_a_matching_target_and_flat_resource_bags() {
+    use sbmlsim_utils::extensions::annotation_terms;
+    let data = json!({"id":"m","meta_id":"meta_m","extensions":{"cv_terms":[
+        {"qualifier":"bqmodel:isDescribedBy","resources":["urn:a","urn:b"]}
+    ]}});
+    let parsed = document(&build(data.clone())).unwrap();
+    let xml = parsed["extensions"]["annotation"].as_str().unwrap();
+    assert_eq!(
+        serde_json::to_value(annotation_terms(xml, "meta_m").unwrap()).unwrap(),
+        data["extensions"]["cv_terms"]
+    );
+    assert!(annotation_terms(xml, "other").is_err());
+    assert!(
+        annotation_terms(
+            &xml.replace("</annotation>", "<extra/></annotation>"),
+            "meta_m"
+        )
+        .is_err()
+    );
+    assert!(annotation_terms(&xml.replace("rdf:resource", "rdf:about"), "meta_m").is_err());
+}

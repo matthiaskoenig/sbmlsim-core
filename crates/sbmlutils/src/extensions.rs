@@ -1,4 +1,4 @@
-//! Namespace-aware comp, FBC and distrib data. Metadata stays XML so arbitrary
+//! Namespace-aware Level 3 package data. Metadata stays XML so arbitrary
 //! RDF graphs, XHTML and application-specific annotations survive round trips.
 use crate::{Error, Result, parse_xml, valid_sid};
 use roxmltree::Node;
@@ -43,6 +43,9 @@ pub struct Extensions {
 #[serde(deny_unknown_fields)]
 pub struct Element {
     pub tag: String,
+    /// Text content of sampled arrays and Render text nodes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub attributes: Attributes,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -53,6 +56,8 @@ pub struct Element {
     pub annotation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub math: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cv_terms: Vec<CvTerm>,
 }
 
 fn invalid(name: &str) -> Error {
@@ -62,7 +67,18 @@ fn invalid(name: &str) -> Error {
 fn supported(package: &str, version: u8) -> bool {
     matches!(
         (package, version),
-        ("comp" | "distrib" | "groups", 1) | ("fbc", 1..=3)
+        (
+            "comp"
+                | "distrib"
+                | "groups"
+                | "qual"
+                | "multi"
+                | "spatial"
+                | "layout"
+                | "render"
+                | "l3v2extendedmath",
+            1
+        ) | ("fbc", 1..=3)
     )
 }
 
@@ -77,7 +93,24 @@ fn package_uri(uri: &str) -> Option<(&str, u8)> {
     supported(prefix, v).then_some((prefix, v))
 }
 
-pub(crate) fn declarations(packages: &Packages, out: &mut String) -> Result<()> {
+const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
+fn required(p: &str) -> bool {
+    matches!(
+        p,
+        "comp" | "distrib" | "multi" | "qual" | "spatial" | "l3v2extendedmath"
+    )
+}
+pub(crate) fn declarations(
+    packages: &Packages,
+    qual_optional: bool,
+    out: &mut String,
+) -> Result<()> {
+    if qual_optional && !packages.contains_key("qual") {
+        return Err(invalid("qual_optional requires Qual"));
+    }
+    if packages.contains_key("layout") || packages.contains_key("render") {
+        write!(out, r#" xmlns:xsi="{XSI}""#).unwrap();
+    }
     for (name, &version) in packages {
         if !supported(name, version) {
             return Err(invalid(name));
@@ -85,7 +118,7 @@ pub(crate) fn declarations(packages: &Packages, out: &mut String) -> Result<()> 
         write!(
             out,
             r#" xmlns:{name}="{BASE}{name}/version{version}" {name}:required="{}""#,
-            matches!(name.as_str(), "comp" | "distrib")
+            required(name) && !(name == "qual" && qual_optional)
         )
         .unwrap();
     }
@@ -97,13 +130,13 @@ pub(crate) fn packages(root: Node) -> Result<Packages> {
     for a in root.attributes() {
         let Some(ns) = a.namespace() else { continue };
         let (p, v) = package_uri(ns).ok_or_else(|| invalid(ns))?;
-        let required = match a.value() {
+        let flag = match a.value() {
             "true" | "1" => true,
             "false" | "0" => false,
             _ => return Err(invalid(a.name())),
         };
         if a.name() != "required"
-            || required != matches!(p, "comp" | "distrib")
+            || (p != "qual" && flag != required(p))
             || result.insert(p.to_owned(), v).is_some()
         {
             return Err(invalid(ns));
@@ -120,6 +153,12 @@ pub(crate) fn packages(root: Node) -> Result<Packages> {
 }
 
 fn qualified(ns: &str, name: &str, packages: &Packages) -> Result<String> {
+    if ns == XSI
+        && name == "type"
+        && (packages.contains_key("layout") || packages.contains_key("render"))
+    {
+        return Ok("xsi:type".into());
+    }
     let (p, v) = package_uri(ns).ok_or_else(|| invalid(ns))?;
     if packages.get(p) != Some(&v) {
         return Err(invalid(ns));
@@ -138,6 +177,7 @@ fn check_name(name: &str, packages: &Packages, allow_core: bool) -> Result<()> {
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
+        .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\t', "&#9;")
         .replace('\n', "&#10;")
@@ -151,7 +191,12 @@ fn attributes(
     out: &mut String,
 ) -> Result<()> {
     for (key, value) in attrs {
-        check_name(key, packages, allow_core)?;
+        if key == "xsi:type" && (packages.contains_key("layout") || packages.contains_key("render"))
+        {
+            check_name(value, packages, true)?;
+        } else {
+            check_name(key, packages, allow_core)?;
+        }
         write!(out, r#" {key}="{}""#, escape(value)).unwrap();
     }
     Ok(())
@@ -202,6 +247,8 @@ fn cv_annotation(terms: &[CvTerm], meta: Option<&str>) -> Result<String> {
 fn write_metadata(
     notes: Option<&str>,
     annotation: Option<&str>,
+    terms: &[CvTerm],
+    meta_id: Option<&str>,
     v: u8,
     out: &mut String,
 ) -> Result<()> {
@@ -210,6 +257,12 @@ fn write_metadata(
             metadata(raw, tag, v)?;
             out.push_str(raw);
         }
+    }
+    if !terms.is_empty() {
+        if annotation.is_some() {
+            return Err(invalid("choose annotation or cv_terms"));
+        }
+        out.push_str(&cv_annotation(terms, meta_id)?);
     }
     Ok(())
 }
@@ -234,6 +287,8 @@ impl Element {
         write_metadata(
             self.notes.as_deref(),
             self.annotation.as_deref(),
+            &self.cv_terms,
+            self.attributes.get("metaid").map(String::as_str),
             version,
             out,
         )?;
@@ -249,6 +304,12 @@ impl Element {
                 return Err(invalid("MathML"));
             }
             out.push_str(math);
+        }
+        if let Some(text) = &self.text {
+            if !text_element(tag) || !self.children.is_empty() || self.math.is_some() {
+                return Err(invalid("mixed content"));
+            }
+            out.push_str(&escape(text));
         }
         for child in &self.children {
             child.write(
@@ -278,15 +339,11 @@ impl Extensions {
         write_metadata(
             self.notes.as_deref(),
             self.annotation.as_deref(),
+            &self.cv_terms,
+            meta,
             version,
             &mut start,
         )?;
-        if !self.cv_terms.is_empty() {
-            if self.annotation.is_some() {
-                return Err(invalid("choose annotation or cv_terms"));
-            }
-            start.push_str(&cv_annotation(&self.cv_terms, meta)?);
-        }
         for child in &self.children {
             child.write(packages, version, false, 1, &mut end)?;
         }
@@ -319,6 +376,15 @@ pub(crate) fn standalone(xml: &str, node: Node) -> Result<String> {
     Ok(out)
 }
 
+fn text_element(tag: &str) -> bool {
+    matches!(
+        tag,
+        "spatial:sampledField"
+            | "spatial:spatialPoints"
+            | "spatial:parametricObject"
+            | "render:text"
+    )
+}
 fn read_element(
     xml: &str,
     node: Node,
@@ -349,12 +415,27 @@ fn read_element(
             return Err(invalid("duplicate MathML"));
         }
     }
+    let text = if text_element(&tag) {
+        let s: String = node
+            .children()
+            .filter(Node::is_text)
+            .filter_map(|n| n.text())
+            .collect();
+        if !s.is_empty() && (!ext.children.is_empty() || math.is_some()) {
+            return Err(invalid("mixed content"));
+        }
+        (!s.is_empty()).then_some(s)
+    } else {
+        None
+    };
     Ok(Element {
+        text,
         tag,
         attributes,
         children: ext.children,
         notes: ext.notes,
         annotation: ext.annotation,
+        cv_terms: ext.cv_terms,
         math,
     })
 }
@@ -372,8 +453,20 @@ pub(crate) fn read(
             if node.has_tag_name((core, "sbml")) && a.name() == "required" {
                 continue;
             }
-            ext.attributes
-                .insert(qualified(ns, a.name(), packages)?, a.value().to_owned());
+            let name = qualified(ns, a.name(), packages)?;
+            // QName values refer to the prefixes in the source, which can
+            // differ from the canonical package names used by the writer.
+            let value = if name == "xsi:type"
+                && let Some((prefix, local)) = a.value().split_once(':')
+            {
+                let uri = node
+                    .lookup_namespace_uri(Some(prefix))
+                    .ok_or_else(|| invalid(prefix))?;
+                qualified(uri, local, packages)?
+            } else {
+                a.value().to_owned()
+            };
+            ext.attributes.insert(name, value);
         }
     }
     for child in node.children() {
@@ -381,6 +474,13 @@ pub(crate) fn read(
             if child.is_comment()
                 || child.is_pi()
                 || child.text().is_some_and(|s| !s.trim().is_empty())
+                    && !node
+                        .tag_name()
+                        .namespace()
+                        .and_then(package_uri)
+                        .is_some_and(|(p, _)| {
+                            text_element(&format!("{p}:{}", node.tag_name().name()))
+                        })
             {
                 return Err(invalid("mixed content"));
             }
@@ -417,4 +517,80 @@ impl Extensions {
             && self.notes.is_none()
             && self.cv_terms.is_empty()
     }
+}
+
+/// Extract a flat CV annotation for adapters that expose mutable resource lists.
+/// The raw document decoder always keeps the complete original RDF instead.
+/// Refuse mixed history, additional descriptions, attributes or nested RDF
+/// so the host can choose its preservation policy before changing the model.
+pub fn annotation_terms(xml: &str, meta_id: &str) -> Result<Vec<CvTerm>> {
+    fn only_child<'a>(parent: Node<'a, 'a>, name: &str) -> Result<Node<'a, 'a>> {
+        let mut children = parent.children().filter(Node::is_element);
+        let child = children
+            .next()
+            .ok_or_else(|| invalid("missing RDF child"))?;
+        if children.next().is_some() || !child.has_tag_name((RDF, name)) {
+            return Err(invalid("mixed RDF"));
+        }
+        Ok(child)
+    }
+    let doc = parse_xml(xml)?;
+    let root = doc.root_element();
+    if !root.has_tag_name("annotation")
+        || root.attributes().len() != 0
+        || root.descendants().any(|c| {
+            !c.is_element() && (!c.is_text() || c.text().is_some_and(|s| !s.trim().is_empty()))
+        })
+    {
+        return Err(invalid("mixed annotation"));
+    }
+    let rdf = only_child(root, "RDF")?;
+    let description = only_child(rdf, "Description")?;
+    if rdf.attributes().len() != 0
+        || description.attributes().len() != 1
+        || meta_id.is_empty()
+        || description
+            .attribute((RDF, "about"))
+            .and_then(|v| v.strip_prefix('#'))
+            != Some(meta_id)
+    {
+        return Err(invalid("RDF description target"));
+    }
+    let mut terms = Vec::new();
+    for q in description.children().filter(Node::is_element) {
+        let prefix = match q.tag_name().namespace() {
+            Some("http://biomodels.net/biology-qualifiers/") => "bqbiol",
+            Some("http://biomodels.net/model-qualifiers/") => "bqmodel",
+            _ => return Err(invalid("RDF qualifier")),
+        };
+        let bag = only_child(q, "Bag")?;
+        if q.attributes().len() != 0 || bag.attributes().len() != 0 {
+            return Err(invalid("RDF attributes"));
+        }
+        let mut resources = Vec::new();
+        for li in bag.children().filter(Node::is_element) {
+            if !li.has_tag_name((RDF, "li"))
+                || li.attributes().len() != 1
+                || li.first_element_child().is_some()
+            {
+                return Err(invalid("nested RDF"));
+            }
+            let uri = li
+                .attribute((RDF, "resource"))
+                .filter(|v| !v.trim().is_empty())
+                .ok_or_else(|| invalid("RDF resource"))?;
+            resources.push(uri.to_owned());
+        }
+        if resources.is_empty() {
+            return Err(invalid("empty RDF bag"));
+        }
+        terms.push(CvTerm {
+            qualifier: format!("{prefix}:{}", q.tag_name().name()),
+            resources,
+        });
+    }
+    if terms.is_empty() {
+        return Err(invalid("empty RDF description"));
+    }
+    Ok(terms)
 }

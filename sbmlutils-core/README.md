@@ -68,8 +68,14 @@ echo '{"contract":"sbmlutils/1","op":"build","model":{"id":"m"}}' | cargo run -q
 | `build` | `model` | Level 3 Version 1 or 2 Core XML |
 | `merge` | nonempty `models` with matching versions | XML after combining definitions in order |
 | `edit` | `xml`, array of `edits` | XML with only the targeted source spans changed |
-| `decode_document` | `xml` | Buildable definition with comp, FBC, distrib, groups and metadata |
+| `decode_document` | `xml` | Buildable [package definition](../crates/sbmlutils/DOCUMENT.md) with metadata |
 | `parse_equation` | `text` | Structured participants, modifiers and reversibility |
+| `parse_factory_equation` | `text` | Factory reaction syntax including symbolic stoichiometry |
+| `format_unit` | `factors`, optional `format` (`str` or `latex`) | Formatted unit expression |
+| `mathml_formula` | `xml` | Editable infix text for a MathML expression |
+| `annotation_terms` | `xml`, `meta_id` | Flat CV terms from an annotation targeting the given metaid |
+| `promote_local_variables` | `xml`, optional `suffix` (default `_promoted`) | Level 3 Core XML with local parameters moved to model scope |
+| `flatten` | `xml`, optional `sources` map | Bounded comp expansion with ports removed |
 | `parse_unit` | `text` | Ordered unit factors |
 | `formula_mathml` | `text`, optional `symbols` | Standalone Level 3 MathML |
 | `decode` | `xml` | A buildable Core definition with MathML, or an error for unsupported content |
