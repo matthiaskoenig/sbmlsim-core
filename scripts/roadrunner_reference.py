@@ -48,6 +48,7 @@ ratio to roadrunner (dense against roadrunner dense, KLU against roadrunner KLU)
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import math
 import os
@@ -273,6 +274,10 @@ def measure(args: argparse.Namespace) -> int:
 
     results = {
         "host": "roadrunner",
+        # Development wheels may expose the release number in __version__.
+        "libroadrunner": importlib.metadata.version("libroadrunner"),
+        "python": sys.version.split()[0],
+        "numpy": importlib.metadata.version("numpy"),
         "roadrunner": roadrunner.__version__,
         "sparse_build": str(args.sparse_build) if sparse else None,
         "rounds": args.rounds,

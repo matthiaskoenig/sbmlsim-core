@@ -350,7 +350,7 @@ def write_data(
     cells: Sequence[Cell],
     path: Path,
     measured: Mapping[str, Any],
-    checks: Mapping[str, bool],
+    checks: Mapping[str, Any],
 ) -> None:
     """Write the cells of a run as the committed data of the page.
 
@@ -362,12 +362,9 @@ def write_data(
     """
     payload = {
         "description": (
-            "One simulation of every model of bench/sbmlsim.toml on every host, in "
-            "milliseconds, which scripts/bench_figure.py draws the figure and writes the "
-            "generated parts of docs/benchmarks.md from. `measured` is the record of the run "
-            "(scripts/bench_hosts.py); a cell is a model, a host and a solver, and "
-            "`round_ms` are the medians of its rounds, whose median is the time of the cell "
-            "and whose interquartile range is its spread."
+            "Simulation time by model, host and solver. The measured field records the "
+            "run of scripts/bench_hosts.py. Each round_ms value is the median of one "
+            "round in milliseconds. The tables use the median across rounds."
         ),
         "measured": dict(measured),
         "checks": dict(checks),
@@ -517,6 +514,9 @@ def with_spread(cell: Cell) -> str:
     half = (cell.q3 - cell.q1) / 2
     if not half > 0:
         return f"{cell.ms:#.2g}&nbsp;±&nbsp;0"
+    # Avoid reporting floating-point clock noise as browser timing precision.
+    if cell.engine == "chrome" and half < 0.0001:
+        return f"{cell.ms:.4f}&nbsp;±&nbsp;&lt;0.0001"
     # the exponent of the spread as it is rounded, so 0.0096 is 0.01 and not 0.010
     decimals = max(0, -int(f"{half:.0e}".split("e")[1]))
     return f"{cell.ms:.{decimals}f}&nbsp;±&nbsp;{half:.{decimals}f}"
@@ -644,7 +644,7 @@ def figure(cells: list[Cell], models: list[str], mode: str) -> Figure:
             fontsize=9.5,
             color=ink["primary"],
             y=0.995,
-            fontweight="medium",
+            fontweight="normal",
         )
         axes = panel.subplots(len(models), 1)
         for row, model in enumerate(models):
@@ -839,18 +839,24 @@ def version_part(data: Mapping[str, Any]) -> str:
     measured = data["measured"]
     host = measured["host"]
     tools = measured["tools"]
-    compared = [
-        f"libroadrunner {tools['roadrunner']}",
-        f"Node {tools['node']}",
-        f"headless Chrome {tools['chrome']}",
-    ]
+    distribution = tools.get("libroadrunner", tools["roadrunner"])
+    backend = measured.get("native_backend")
+    native = f" ({backend.upper()})" if backend else ""
+    job = measured.get("slurm_job_id")
+    location = f"Slurm job {job} ran on " if job else ""
+    python = (
+        f" with Python {tools['python']} and NumPy {tools['numpy']}"
+        if "python" in tools and "numpy" in tools
+        else ""
+    )
     return (
-        f"**Measured with {provenance.build_markdown(measured)}** on "
-        f"{provenance.day(measured)}, on one core of a {provenance.cpu_name(measured)} "
-        f"({host['os']}, {host['kernel']}) under a load average of "
-        f"{provenance.load_range(measured)} during the run. Compared with "
-        f"{_markdown_list(compared)}; Node and Chrome run `engine.wasm` of "
-        f"{measured['runtime']['origin'].replace('npm ', 'the npm package ')}."
+        f"**{provenance.build_markdown(measured)}{native} and "
+        f"RoadRunner (libroadrunner {distribution})**{python}.\n\n"
+        f"Measured on {provenance.day(measured)}. {location}"
+        f"{provenance.cpu_name(measured)} ({host['os']}, {host['kernel']}). "
+        f"The one-minute load average ranged from {provenance.load_range(measured)}. "
+        f"Node.js {tools['node']} and headless Chrome {tools['chrome']} ran "
+        f"`engine.wasm` from {measured['runtime']['origin'].replace('npm ', 'npm package ')}."
     )
 
 
@@ -868,20 +874,16 @@ def caption_part(data: Mapping[str, Any]) -> str:
     text = (
         f"Every cell is the median of {measured['rounds']} rounds, each the median of "
         f"{measured['reps']} timed simulations after {measured['warmups']} "
-        f"warm-up{'s' if measured['warmups'] != 1 else ''}; the "
-        "rounds of the configurations of a host interleave. The whiskers span the "
+        f"warm-up{'s' if measured['warmups'] != 1 else ''}. The whiskers span the "
         "interquartile range of the round medians (25th to 75th percentile), and the table "
         "of times gives the median ± half that range."
     )
     if checks.get("repeat_bitwise"):
-        text += " Every timed simulation repeated the bits of the first."
+        text += " The sbmlsim-core hosts reproduced their own outputs bit for bit within each round."
     if checks.get("same_counters_wasm"):
         differ = checks.get("native_counters_differ", [])
         if not differ:
-            text += (
-                " The integrator counters are identical on the hosts of sbmlsim-core in "
-                "every configuration, so a row compares speed alone."
-            )
+            text += " Integrator counters matched across all three sbmlsim-core hosts."
         else:
             where = _markdown_list(
                 [
@@ -891,10 +893,8 @@ def caption_part(data: Mapping[str, Any]) -> str:
                 ]
             )
             text += (
-                " Node and Chrome take the same steps in every configuration, and native "
-                f"too but on {where}: the model code of the C target calls `exp`, `log` "
-                "and `pow` of the C library, which on a processor with fused multiply-adds "
-                "differ from those of mathlib, which `model.wasm` calls, in the last bits."
+                " Node and Chrome had identical integrator counters. Native counters "
+                f"differed for {where}."
             )
     return text
 
@@ -959,6 +959,14 @@ def main() -> int:
         help="the prefix of the JSON files of a run (scripts/bench_hosts.py), written into "
         "--data; without it the page and the figures are drawn from --data",
     )
+    parser.add_argument(
+        "--data-only",
+        action="store_true",
+        help="save a supplementary run without changing the page",
+    )
+    parser.add_argument(
+        "--prepared", type=Path, help="prepared.json for the measured models"
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "docs" / "images")
     parser.add_argument("--data", type=Path, default=DATA, help="the data of the page")
     parser.add_argument("--page", type=Path, default=PAGE)
@@ -967,17 +975,30 @@ def main() -> int:
     )
     arguments = parser.parse_args()
 
+    if arguments.data_only and (arguments.run is None or arguments.data == DATA):
+        parser.error("--data-only requires a run and a separate --data file")
     if arguments.run is not None:
-        cells, _models, checks = read_cells(arguments.run)
+        cells, models, checks = read_cells(arguments.run)
         record = arguments.run.with_name(f"{arguments.run.name}-measured.json")
         if not record.exists():
             raise SystemExit(f"{record} is missing, see scripts/bench_hosts.py")
         measured = json.loads(record.read_text(encoding="utf-8"))
+        provenance.require(measured, str(record))
+        native_file = record.with_name(f"{arguments.run.name}-native.json")
+        native = json.loads(native_file.read_text(encoding="utf-8"))
+        measured["suite"] = Path(native["models_file"]).name
+        if native["host"] in ("native-jit", "native-c"):
+            measured["native_backend"] = native["host"].removeprefix("native-")
+        if arguments.prepared:
+            inputs = json.loads(arguments.prepared.read_text(encoding="utf-8"))
+            measured["models"] = {name: inputs[name] for name in models}
+        for name in ("repeat_bitwise", "same_counters_wasm"):
+            if not checks[name]:
+                raise SystemExit(f"the check {name} of the run failed")
         write_data(cells, arguments.data, measured, checks)
         print(f"wrote {arguments.data}")
-        for name, ok in checks.items():
-            if not ok:
-                print(f"warning: the check {name} of the run failed", file=sys.stderr)
+        if arguments.data_only:
+            return 0
     cells, models, data = read_data(arguments.data)
     page = arguments.page.read_text(encoding="utf-8")
     rendered = render_page(page, parts(cells, models, data))

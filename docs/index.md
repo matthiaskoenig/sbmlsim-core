@@ -138,7 +138,7 @@ The JSON documents between the parts and the hosts are versioned contracts:
 ## What it is measured against
 
 - **The SBML Test Suite:** 1754 of 1789 cases pass, including 53 delay cases and 123 algebraic-rule cases. The remaining 35 cases are refused during preparation or compilation. See [Test suite](testsuite.md).
-- **roadrunner:** every benchmark model agrees with roadrunner at tight tolerances; [Benchmarks](benchmarks.md) compares the speed of the five models of sbmlsim on every host with roadrunner and the native engine of the wheel.
+- **RoadRunner**. The [benchmarks](benchmarks.md) compare native and browser simulation times and report [numerical agreement](benchmarks.md#numerical-agreement), including the three perfusion checks that exceeded the criterion.
 - **libroadrunner ([Somogyi et al. 2015](references.md#somogyi2015), [Welsh et al. 2023](references.md#welsh2023)), COPASI ([Hoops et al. 2006](references.md#hoops2006)), AMICI ([Fröhlich et al. 2021](references.md#frohlich2021)) and OpenCOR:** [sbmlsim-compare](https://github.com/matthiaskoenig/sbmlsim-compare) compares the results and the speed of integration over the test suites, the PEtab collections, a curated set of BioModels and complex models; its [dashboard](https://matthiaskoenig.github.io/sbmlsim-compare/dashboard/) shows every run.
 - **sbmlsim:** the known differences to roadrunner and sbmlsim are listed on [Semantics](semantics.md).
 

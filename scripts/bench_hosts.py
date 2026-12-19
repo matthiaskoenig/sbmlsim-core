@@ -12,7 +12,7 @@ r"""Measure the benchmark of the page Benchmarks: every host of sbmlsim-core and
 Every model of `bench/sbmlsim.toml` of the checkout `--tree` is simulated once per timed run
 with every linear solver, the large models (`SPARSE_ONLY`) with the sparse one alone, on
 
-- **native**: `sbmlsim-core bench` of `--cli`, the engine with the model code of the C target;
+- **native**: `sbmlsim-core bench` of `--cli`, the engine with the selected model backend (JIT by default).
 - **node** and **chrome**: `engine.wasm` of `--runtime` (the npm package of the version of
   `--cli` by default, the runtime a page loads) in Node (`js/bench.mjs`) and in headless Chrome
   (`bench/web/`, in a cross-origin isolated module worker), with the `model.wasm` and the
@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 #: The models measured with the sparse solver alone: a dense factorization of the 919 states
 #: of the perfusion takes seconds per simulation, which no simulator would pick.
-SPARSE_ONLY: tuple[str, ...] = ("perfusion",)
+SPARSE_ONLY: tuple[str, ...] = ("perfusion", "chen", "mp_flat")
 
 #: The files of the runtime the JavaScript hosts load.
 RUNTIME_FILES: tuple[str, ...] = ("engine.wasm", "mathlib.wasm")
@@ -237,7 +237,7 @@ def measure(arguments: argparse.Namespace, scratch: Path) -> dict[str, Any]:
     tree: Path = arguments.tree
     prefix: Path = arguments.out
     prefix.parent.mkdir(parents=True, exist_ok=True)
-    models_file = tree / "bench" / "sbmlsim.toml"
+    models_file = tree / "bench" / arguments.suite
     models = list(tomllib.loads(models_file.read_text(encoding="utf-8"))["models"])
     if arguments.models:
         models = [m for m in models if m in arguments.models.split(",")]
@@ -295,6 +295,8 @@ def measure(arguments: argparse.Namespace, scratch: Path) -> dict[str, Any]:
                 *cpu,
                 str(arguments.cli),
                 "bench",
+                "--native-backend",
+                arguments.native_backend,
                 str(models_file),
                 "--only",
                 only,
@@ -331,13 +333,16 @@ def measure(arguments: argparse.Namespace, scratch: Path) -> dict[str, Any]:
         part = prefix.with_name(f"{prefix.name}-chrome-{name}.json")
         chrome(arguments, exports[name], part, scratch)
         parts["chrome"].append(part)
+    runner = (
+        [arguments.roadrunner_python]
+        if arguments.roadrunner_python
+        else ["uv", "run", "-q"]
+    )
     for name, only, solvers in groups:
         part = prefix.with_name(f"{prefix.name}-roadrunner-{name}.json")
         run(
             [
-                "uv",
-                "run",
-                "-q",
+                *runner,
                 str(ROOT / "scripts" / "roadrunner_reference.py"),
                 str(models_file),
                 "--only",
@@ -368,13 +373,19 @@ def measure(arguments: argparse.Namespace, scratch: Path) -> dict[str, Any]:
     return {
         "tools": {
             "roadrunner": roadrunner["roadrunner"],
+            "libroadrunner": roadrunner["libroadrunner"],
+            "python": roadrunner["python"],
+            "numpy": roadrunner["numpy"],
             "node": version_of(["node", "--version"], r"v(\S+)"),
             # the user agent of Chrome carries the major version alone
             "chrome": version_of([arguments.chrome, "--version"], r"(\d+(?:\.\d+)+)"),
         },
+        "suite": arguments.suite,
+        "native_backend": arguments.native_backend,
         "runtime": {
             "origin": arguments.runtime_origin,
             "engine_sha256": sha256(arguments.runtime / "engine.wasm"),
+            "mathlib_sha256": sha256(arguments.runtime / "mathlib.wasm"),
         },
         "pinning": {"cpu": arguments.cpu, "browser_cpus": arguments.browser_cpus},
         "rounds": arguments.rounds,
@@ -416,6 +427,14 @@ def main() -> int:
         "the npm package of the version of --cli",
     )
     parser.add_argument("--out", type=Path, default=ROOT / "target" / "bench" / "sb")
+    parser.add_argument(
+        "--suite", choices=("sbmlsim.toml", "models.toml"), default="sbmlsim.toml"
+    )
+    parser.add_argument("--native-backend", choices=("jit", "c"), default="jit")
+    parser.add_argument(
+        "--roadrunner-python",
+        help="Python with NumPy and libroadrunner installed (default: uv run)",
+    )
     parser.add_argument("--models", help="only these models (comma separated)")
     parser.add_argument("--rounds", type=int, default=11)
     parser.add_argument("--warmups", type=int, default=3)
@@ -454,6 +473,8 @@ def main() -> int:
         with provenance.LoadLog() as load:
             run_record = measure(arguments, scratch)
     record = {**provenance.record(build, load, started), **run_record}
+    if "SLURM_JOB_ID" in os.environ:
+        record["slurm_job_id"] = os.environ["SLURM_JOB_ID"]
     out = arguments.out.with_name(f"{arguments.out.name}-measured.json")
     out.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     log(

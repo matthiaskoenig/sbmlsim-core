@@ -2,32 +2,25 @@
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
 #     "sbmlsim>=0.24.0",
-#     "libroadrunner",
+#     "libroadrunner>=2.12.0",
 #     "python-libsbml",
 #     "numpy",
 #     "pandas",
 # ]
-#
-# [tool.uv.sources]
-# libroadrunner = { index = "roadrunner-dev" }
-#
-# [[tool.uv.index]]
-# name = "roadrunner-dev"
-# url = "https://matthiaskoenig.github.io/roadrunner-wheels/simple/"
-# explicit = true
 # ///
-"""The agreement of sbmlsim-core with roadrunner (sbmlsim) at tight tolerances.
+"""The agreement of sbmlsim-core with RoadRunner at tight tolerances.
 
     uv run scripts/agreement.py [--cli target/release/sbmlsim-core] [--json FILE] [--details]
 
 The packaged models of sbmlsim (`HCTZ_SBML`, `MIDAZOLAM_SBML`, `REPRESSILATOR_SBML`,
 `DEMO_SBML`), the machine perfusion models of the benchmark (`mp_core`, `mp_flat`, sources of
 `bench/models.toml`) and the event model of the benchmark are prepared with
-`scripts/prepare_model.py` (comp flattened, distrib stripped, L3V2) and simulated with sbmlsim's
-`Simulator` (roadrunner, its semantics of the pre-initialization, which the engine follows) and
-with `sbmlsim-core simulate` (wasmtime), 201 uniform output times. The absolute tolerance is the
-scalar of the run, which sbmlsim scales per state; the engine gets the very vector roadrunner
-integrates with (by the ids of the state vector).
+`scripts/prepare_model.py` (comp flattened, distrib stripped, L3V2) and simulated directly with
+RoadRunner and the native JIT of `sbmlsim-core simulate` at 201 uniform output times.
+Initial values are set before resetting the model and evaluating initial assignments.
+Compartment sizes declared NaN that remain undefined in both trajectories are listed
+separately. Any other nonfinite input to the comparison is an error.
+The engine gets RoadRunner's per-state absolute tolerance vector, matched by state ID.
 
 The criterion: the reference is roadrunner at rtol 1e-12 and atol 1e-14, the
 converged solution. The engine at rtol 1e-10 and atol 1e-12, with the dense and with the sparse
@@ -57,6 +50,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
@@ -120,26 +114,27 @@ def reference(
     atol: float = ATOL,
     linear_solver: str | None = None,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
-    """Simulate with sbmlsim (roadrunner): the result and the absolute tolerance of every state.
+    """Run RoadRunner with the benchmark model settings and return per-state tolerances."""
+    import roadrunner
 
-    `linear_solver` is the linear solver of the engine whose counterpart roadrunner takes,
-    `dense` (CVODE's dense difference quotient) or `sparse` (KLU with the sparse difference
-    quotient), `None` the default of the libroadrunner.
-    """
-    from sbmlsim.simulation import Simulation
-    from sbmlsim.simulator import Simulator
-
-    simulator = Simulator(absolute_tolerance=atol, relative_tolerance=rtol, n_workers=1)
-    model = simulator.load(sbml)
-    r = model.r_loaded
+    options = roadrunner.LoadSBMLOptions()
+    options.setLLVMBackend(roadrunner.LoadSBMLOptions.LLJIT)
+    options.setLLJitOptimizationLevel(roadrunner.LoadSBMLOptions.DEFAULT)
+    r = roadrunner.RoadRunner(str(sbml), options)
+    for key, value in preinit.items():
+        r.setValue(f"init({key})", value)
+    r.timeCourseSelections = r.model.getAllTimeCourseComponentIds()
+    r.integrator.setValue("stiff", True)
+    r.integrator.setValue("relative_tolerance", rtol)
+    r.integrator.setValue("absolute_tolerance", atol)
+    r.integrator.setValue("maximum_num_steps", 100000)
+    r.integrator.setValue("variable_step_size", False)
     if linear_solver is not None:
         r.integrator.setValue("linear_solver", "dense")
         r.integrator.setValue("jacobian", ROADRUNNER_SOLVERS[linear_solver][1])
         r.integrator.setValue("linear_solver", ROADRUNNER_SOLVERS[linear_solver][0])
-    times = np.linspace(0.0, end, POINTS)
-    result = simulator.simulate(
-        model, Simulation(end=end, preinit_changes=preinit, times=list(times))
-    )
+    r.resetAll()
+    result = r.simulate(0, end, POINTS)
     if linear_solver is not None:
         settings = (
             r.integrator.getValue("linear_solver"),
@@ -147,9 +142,11 @@ def reference(
         )
         assert settings == ROADRUNNER_SOLVERS[linear_solver], settings
     vector = r.integrator.getAbsoluteToleranceVector()
-    atol = {r.model.getStateVectorId(i): float(vector[i]) for i in range(len(vector))}
-    df = pd.DataFrame(result.values, columns=list(result.columns))
-    return df.loc[:, ~df.columns.duplicated()], atol
+    tolerances = {
+        r.model.getStateVectorId(i): float(vector[i]) for i in range(len(vector))
+    }
+    df = pd.DataFrame(np.asarray(result), columns=result.colnames)
+    return df.loc[:, ~df.columns.duplicated()], tolerances
 
 
 def engine(
@@ -196,7 +193,7 @@ def engine(
     request_file.write_text(json.dumps(request))
     out = work / f"out_{linear_solver}_{rtol:g}.csv"
     subprocess.run(
-        [str(cli), "simulate", str(model_dir), str(request_file), "-o", str(out)],
+        [str(cli), "simulate", str(sbml), str(request_file), "-o", str(out)],
         check=True,
     )
     return pd.read_csv(out)
@@ -207,6 +204,14 @@ def compare(name: str, ref: pd.DataFrame, eng: pd.DataFrame) -> dict:
     from sbmlsim.comparison.diff import DataSetsComparison
 
     common = [c for c in ref.columns if c in eng.columns]
+    if len(common) <= 1 or "time" not in common or len(eng) != len(ref):
+        raise ValueError(f"{name}: results lack matching time courses")
+
+    if (
+        not np.isfinite(ref[common]).all().all()
+        or not np.isfinite(eng[common]).all().all()
+    ):
+        raise ValueError(f"{name}: nonfinite time course")
 
     class Comparison(DataSetsComparison):
         tol_rel = RELATIVE_LIMIT
@@ -278,11 +283,32 @@ def main() -> int:
                 print(f"error: {name}: {error}", file=sys.stderr)
                 return 1
             converged, _ = reference(sbml, end, preinit, rtol=1e-12, atol=1e-14)
-            result = {"model": name, "pass": True}
+            # Some packaged models specify NaN for unused compartment sizes.
+            # Exclude only those declared and entirely undefined in the reference.
+            # Require the other simulations to agree on their undefined status.
+            undefined = [
+                comp.attrib["id"]
+                for comp in ET.parse(sbml).iterfind(
+                    ".//{*}listOfCompartments/{*}compartment"
+                )
+                if comp.get("size") == "NaN"
+                and converged[comp.attrib["id"]].isna().all()
+            ]
+            converged = converged.drop(columns=undefined)
+            result = {"model": name, "undefined_compartments": undefined, "pass": True}
             for solver in ("dense", "sparse"):
                 loose, atol = reference(sbml, end, preinit, linear_solver=solver)
-                rr = compare("roadrunner", converged, loose)
                 eng = engine(args.cli, sbml, end, preinit, atol, work, solver)
+                if not (
+                    loose[undefined].isna().all().all()
+                    and eng[undefined].isna().all().all()
+                ):
+                    raise ValueError(
+                        f"{name}: inconsistent undefined compartment sizes"
+                    )
+                loose = loose.drop(columns=undefined)
+                eng = eng.drop(columns=undefined)
+                rr = compare("roadrunner", converged, loose)
                 c = compare(solver, converged, eng)
                 c["pass"] = (
                     c["pass"] or c["max_excess"] <= EXCESS_MARGIN * rr["max_excess"]

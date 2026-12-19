@@ -1,5 +1,8 @@
 # PEtab SciML
 
+![PEtab SciML](images/petab-sciml/logo_light.png#only-light){ width="228" height="84" }
+![PEtab SciML](images/petab-sciml/logo_dark.png#only-dark){ width="228" height="84" }
+
 [PEtab SciML](https://petab-sciml.readthedocs.io/latest/format.html) connects neural networks to [PEtab v2](petab.md) models. A network can set an initial value, change a rate during integration or predict an observable. Rust reads the files, solves the SBML model and fits the parameters.
 
 [Fit a decay model in your browser](https://petab.de/?example=sciml_decay) or [run a saved problem in Python](#fit-a-problem-in-python). To create a problem or edit its tables, see [PEtab SciML in sbmlsim](https://matthiaskoenig.github.io/sbmlsim/petab_sciml/).
