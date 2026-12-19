@@ -62,3 +62,21 @@ pub(crate) fn with_parameters(sbml: &str, parameters: Vec<(String, f64)>) -> PyR
     sbmlsim_sbml::with_parameters(sbml, &parameters)
         .map_err(|err| PyValueError::new_err(err.to_string()))
 }
+
+/// Check a subset of Level 3 Core in Rust, using only the supplied source name to XML map.
+/// The sbml-core/1 report is always partial, even with no findings. Malformed XML
+/// and unsupported documents raise ValueError. Use libSBML for full validation.
+#[pyfunction]
+#[pyo3(signature = (sbml, *, sources=None))]
+pub(crate) fn validate_sbml<'py>(
+    py: Python<'py>,
+    sbml: &str,
+    sources: Option<std::collections::HashMap<String, String>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let report = py
+        .detach(|| {
+            sbmlsim_utils::validate::validate_with_sources(sbml, &sources.unwrap_or_default())
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    pythonize::pythonize(py, &report).map_err(Into::into)
+}

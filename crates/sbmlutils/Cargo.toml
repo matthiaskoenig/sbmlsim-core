@@ -1,0 +1,18 @@
+[package]
+name = "sbmlsim-utils"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "SBML authoring, source-preserving edits and model inspection"
+publish = false
+
+[dependencies]
+sbmlsim-document = { path = "../document" }
+sbmlsim-reader = { path = "../reader" }
+sbmlsim-sbml = { path = "../sbml" }
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

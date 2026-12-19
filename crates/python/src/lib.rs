@@ -184,6 +184,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sciml::sciml_predict, m)?)?;
     m.add_function(wrap_pyfunction!(sciml::sciml_nominal, m)?)?;
     m.add_function(wrap_pyfunction!(sciml::sciml_layer, m)?)?;
+    let sbml = PyModule::new(m.py(), "sbml")?;
+    sbmlutils_core::python::register(&sbml)?;
+    m.add_submodule(&sbml)?;
+    m.add_function(wrap_pyfunction!(info::validate_sbml, m)?)?;
     m.add_function(wrap_pyfunction!(info::model_info, m)?)?;
     m.add_function(wrap_pyfunction!(info::flatten_comp, m)?)?;
     m.add_function(wrap_pyfunction!(info::with_parameters, m)?)?;

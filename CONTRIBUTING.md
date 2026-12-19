@@ -100,3 +100,9 @@ cargo publish -p sbmlsim-sbml
 ```
 
 The publication is not automated yet, since [trusted publishing](https://crates.io/docs/trusted-publishing) can only be configured for a crate which exists. Once it is set up, the publication belongs in `publish.yml` next to PyPI and npm.
+
+## Portable SBML authoring packages
+
+The `sbmlutils-core/` directory is a separate Cargo workspace with its own distribution version. The Rust implementation in `crates/sbmlutils` belongs to the simulation workspace. Both Python wheels register their functions using the same binding code. For a simulation version bump refresh `sbmlutils-core/Cargo.lock` with `cargo check --manifest-path sbmlutils-core/Cargo.toml` as well. The lock includes the versions of the four shared path dependencies.
+
+To prepare a portable release, update the version in `sbmlutils-core/Cargo.toml` and `sbmlutils-core/js/package.json`, refresh both Cargo locks, and write `sbmlutils-core/release-notes/X.Y.Z.md`. Run `python scripts/release.py` from `sbmlutils-core/`. The SBML authoring workflow also builds the distributions on Linux, verifies the extracted source distribution, wheel, CLI and npm package and archives them with checksums. The simulation `vX.Y.Z` release workflow only publishes the simulator. The portable build does not upload to registries.

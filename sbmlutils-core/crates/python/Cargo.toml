@@ -1,0 +1,16 @@
+[package]
+name = "sbmlutils-python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Python bindings for sbmlutils-core"
+publish.workspace = true
+
+[dependencies]
+sbmlutils-core = { workspace = true, features = ["pyo3"] }
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"] }
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]

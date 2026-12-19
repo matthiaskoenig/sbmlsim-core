@@ -1,5 +1,6 @@
 """sbmlsim-core: compile SBML models to WebAssembly and simulate them."""
 
+from sbmlsim_core import sbml as sbml
 from sbmlsim_core._core import (
     COLOR_SCALES,
     FIGURE_CONTRACT,
@@ -53,6 +54,7 @@ from sbmlsim_core._core import (
     runtime_wasm,
     series_color,
     text_width,
+    validate_sbml,
     with_parameters,
 )
 from sbmlsim_core.batch import simulate_stream
@@ -113,8 +115,10 @@ __all__ = [
     "render_png",
     "render_svg",
     "runtime_wasm",
+    "sbml",
     "series_color",
     "simulate_stream",
     "text_width",
+    "validate_sbml",
     "with_parameters",
 ]

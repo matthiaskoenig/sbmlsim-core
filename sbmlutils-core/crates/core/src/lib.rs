@@ -1,0 +1,151 @@
+//! Versioned byte interface shared by the Python, CLI and WebAssembly hosts.
+pub use sbmlsim_utils::{Error, MAX_INPUT, Result, build, decode, edit, inspect, merge, validate};
+use serde_json::{Value, json};
+
+pub const CONTRACT: &str = "sbmlutils/1";
+pub const MAX_RESPONSE: usize = 128 * 1024 * 1024;
+
+fn request_error(err: serde_json::Error) -> Error {
+    Error::Request(err.to_string())
+}
+
+/// Author a document from a JSON model definition.
+pub fn build_json(definition: &[u8]) -> Result<String> {
+    if definition.len() > MAX_INPUT {
+        return Err(Error::Limit("model exceeds 64 MiB".into()));
+    }
+    build::write(&serde_json::from_slice(definition).map_err(request_error)?)
+}
+
+/// Merge plain definitions before writing a single document.
+pub fn merge_json(definitions: &[u8]) -> Result<String> {
+    if definitions.len() > MAX_INPUT {
+        return Err(Error::Limit("models exceed 64 MiB".into()));
+    }
+    let models = serde_json::from_slice(definitions).map_err(request_error)?;
+    build::write(&merge::definitions(models)?)
+}
+
+/// Submit all edits together, without serializing the input XML through JSON.
+pub fn edit_json(xml: &str, changes: &[u8]) -> Result<String> {
+    if changes.len() > MAX_INPUT {
+        return Err(Error::Limit("edits exceed 64 MiB".into()));
+    }
+    let changes: Vec<edit::Edit> = serde_json::from_slice(changes).map_err(request_error)?;
+    edit::apply(xml, &changes)
+}
+
+fn execute(input: &[u8]) -> Result<Value> {
+    if input.len() > MAX_INPUT {
+        return Err(Error::Limit("request exceeds 64 MiB".into()));
+    }
+    let mut request: Value = serde_json::from_slice(input).map_err(request_error)?;
+    let fields = request
+        .as_object_mut()
+        .ok_or_else(|| Error::Request("expected a JSON object".into()))?;
+    if let Some(contract) = fields.remove("contract")
+        && contract != CONTRACT
+    {
+        return Err(Error::Request("unknown contract".into()));
+    }
+    let op = fields
+        .remove("op")
+        .ok_or_else(|| Error::Request("missing op".into()))?;
+    let result = if op == "build" {
+        let model = fields
+            .remove("model")
+            .ok_or_else(|| Error::Request("missing model".into()))?;
+        Value::String(build::write(
+            &serde_json::from_value(model).map_err(request_error)?,
+        )?)
+    } else if op == "merge" {
+        let models = fields
+            .remove("models")
+            .ok_or_else(|| Error::Request("missing models".into()))?;
+        let models = serde_json::from_value(models).map_err(request_error)?;
+        Value::String(build::write(&merge::definitions(models)?)?)
+    } else {
+        let Some(Value::String(xml)) = fields.remove("xml") else {
+            return Err(Error::Request("expected xml string".into()));
+        };
+        match op.as_str() {
+            Some("validate") => {
+                let sources = fields
+                    .remove("sources")
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(request_error)?
+                    .unwrap_or_default();
+                serde_json::to_value(validate::validate_with_sources(&xml, &sources)?)
+                    .map_err(request_error)?
+            }
+            Some("summary") => inspect::summary(&xml)?,
+            Some("inspect") => inspect::inspect(&xml)?,
+            Some("decode") => decode::decode(&xml)?,
+            Some("edit") => {
+                let changes = fields
+                    .remove("edits")
+                    .ok_or_else(|| Error::Request("missing edits".into()))?;
+                let edits: Vec<edit::Edit> =
+                    serde_json::from_value(changes).map_err(request_error)?;
+                Value::String(edit::apply(&xml, &edits)?)
+            }
+            _ => return Err(Error::Request("unknown operation".into())),
+        }
+    };
+    if let Some(key) = fields.keys().next() {
+        return Err(Error::Request(format!("unexpected field: {key}")));
+    }
+    Ok(result)
+}
+
+fn fail(error: Error) -> Vec<u8> {
+    let kind = match error {
+        Error::Request(_) => "request",
+        Error::Unsupported(_) => "unsupported",
+        Error::Invalid(_) => "invalid",
+        Error::Limit(_) => "limit",
+    };
+    let message: String = error.to_string().chars().take(2048).collect();
+    json!({"ok":false,"error":{"kind":kind,"message":message}})
+        .to_string()
+        .into_bytes()
+}
+
+/// Return a UTF-8 JSON envelope on success and failure.
+pub fn run(input: &[u8]) -> Vec<u8> {
+    run_with_status(input).0
+}
+
+/// Return the envelope and success flag for command-line clients.
+pub fn run_with_status(input: &[u8]) -> (Vec<u8>, bool) {
+    match execute(input) {
+        Ok(result) => {
+            let mut out = br#"{"ok":true,"result":"#.to_vec();
+            if let Err(e) = serde_json::to_writer(&mut out, &result) {
+                return (fail(request_error(e)), false);
+            }
+            out.push(b'}');
+            if out.len() > MAX_RESPONSE {
+                return (fail(Error::Limit("response exceeds 128 MiB".into())), false);
+            }
+            (out, true)
+        }
+        Err(error) => (fail(error), false),
+    }
+}
+
+/// Inspect a document without encoding the source as a JSON string.
+pub fn query(operation: &str, xml: &str) -> Result<Vec<u8>> {
+    let value = match operation {
+        "validate" => return serde_json::to_vec(&validate::validate(xml)?).map_err(request_error),
+        "inspect" => inspect::inspect(xml)?,
+        "summary" => inspect::summary(xml)?,
+        "decode" => decode::decode(xml)?,
+        _ => return Err(Error::Request("unknown query".into())),
+    };
+    serde_json::to_vec(&value).map_err(request_error)
+}
+
+#[cfg(feature = "pyo3")]
+pub mod python;

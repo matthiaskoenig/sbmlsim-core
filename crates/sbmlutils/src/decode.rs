@@ -1,0 +1,563 @@
+//! Strict projection of the representable Level 3 Core subset into the build schema.
+//! The caller falls back to its full parser on any error, including extra metadata.
+use crate::{Error, Result, parse_xml, valid_sid};
+use roxmltree::Node;
+use sbmlsim_sbml::math::MATHML_NS;
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+
+type Object = Map<String, Value>;
+
+fn unsupported(context: &str) -> Error {
+    Error::Unsupported(format!("cannot project {context} without loss"))
+}
+
+const MODEL_LISTS: &[(&str, &str, &str)] = &[
+    ("listOfUnitDefinitions", "unitDefinition", "units"),
+    ("listOfCompartments", "compartment", "compartments"),
+    ("listOfSpecies", "species", "species"),
+    ("listOfParameters", "parameter", "parameters"),
+    (
+        "listOfFunctionDefinitions",
+        "functionDefinition",
+        "functions",
+    ),
+    (
+        "listOfInitialAssignments",
+        "initialAssignment",
+        "assignments",
+    ),
+    ("listOfRules", "rule", "rules"),
+    ("listOfConstraints", "constraint", "constraints"),
+    ("listOfReactions", "reaction", "reactions"),
+    ("listOfEvents", "event", "events"),
+];
+
+/// The first set is mandatory. Any attribute outside both sets triggers fallback.
+fn fields(tag: &str, version: u8) -> (&'static [&'static str], &'static [&'static str]) {
+    match tag {
+        "model" => (
+            &["id"],
+            &[
+                "timeUnits",
+                "lengthUnits",
+                "areaUnits",
+                "volumeUnits",
+                "extentUnits",
+                "substanceUnits",
+                "conversionFactor",
+            ],
+        ),
+        "unitDefinition" | "functionDefinition" => (&["id"], &[]),
+        "unit" => (&["kind", "scale", "exponent", "multiplier"], &[]),
+        "compartment" => (&["id", "constant"], &["size", "spatialDimensions", "units"]),
+        "species" => (
+            &[
+                "id",
+                "compartment",
+                "constant",
+                "boundaryCondition",
+                "hasOnlySubstanceUnits",
+            ],
+            &[
+                "initialAmount",
+                "initialConcentration",
+                "substanceUnits",
+                "conversionFactor",
+            ],
+        ),
+        "parameter" => (&["id", "constant"], &["value", "units"]),
+        "localParameter" => (&["id"], &["value", "units"]),
+        "initialAssignment" => (&["symbol"], &[]),
+        "assignmentRule" | "rateRule" | "eventAssignment" => (&["variable"], &[]),
+        "reaction" if version == 1 => (&["id", "reversible", "fast"], &["compartment"]),
+        "reaction" => (&["id", "reversible"], &["compartment"]),
+        "speciesReference" => (&["species", "stoichiometry", "constant"], &["id"]),
+        "modifierSpeciesReference" => (&["species"], &["id"]),
+        "event" => (&["useValuesFromTriggerTime"], &["id"]),
+        "trigger" => (&["initialValue", "persistent"], &[]),
+        _ => (&[], &[]),
+    }
+}
+
+fn key(name: &str) -> String {
+    if name == "metaid" {
+        return "meta_id".into();
+    }
+    let mut result = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_uppercase() {
+            result.push('_');
+        }
+        result.push(c.to_ascii_lowercase());
+    }
+    result
+}
+
+pub(crate) const UNIT_KINDS: &[&str] = &[
+    "ampere",
+    "avogadro",
+    "becquerel",
+    "candela",
+    "coulomb",
+    "dimensionless",
+    "farad",
+    "gram",
+    "gray",
+    "henry",
+    "hertz",
+    "item",
+    "joule",
+    "katal",
+    "kelvin",
+    "kilogram",
+    "litre",
+    "lumen",
+    "lux",
+    "metre",
+    "mole",
+    "newton",
+    "ohm",
+    "pascal",
+    "radian",
+    "second",
+    "siemens",
+    "sievert",
+    "steradian",
+    "tesla",
+    "volt",
+    "watt",
+    "weber",
+];
+
+fn attribute(name: &str, value: &str) -> Result<Value> {
+    let bad = || unsupported(name);
+    Ok(match name {
+        "name" if !value.is_empty() => Value::from(value),
+        // XML IDs also allow dots and hyphens after the first character.
+        "metaid"
+            if value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')) =>
+        {
+            Value::from(value)
+        }
+        "kind" => {
+            if !UNIT_KINDS.contains(&value) {
+                return Err(bad());
+            }
+            Value::from(value)
+        }
+        "sboTerm" => {
+            let digits = value
+                .strip_prefix("SBO:")
+                .filter(|s| s.len() == 7 && s.bytes().all(|b| b.is_ascii_digit()))
+                .ok_or_else(bad)?;
+            Value::from(digits.parse::<u32>().map_err(|_| bad())?)
+        }
+        "constant"
+        | "boundaryCondition"
+        | "hasOnlySubstanceUnits"
+        | "reversible"
+        | "fast"
+        | "useValuesFromTriggerTime"
+        | "initialValue"
+        | "persistent" => match value {
+            "true" | "1" => Value::Bool(true),
+            "false" | "0" => Value::Bool(false),
+            _ => return Err(bad()),
+        },
+        "scale" => Value::from(value.parse::<i32>().map_err(|_| bad())?),
+        "value"
+        | "initialAmount"
+        | "initialConcentration"
+        | "size"
+        | "stoichiometry"
+        | "spatialDimensions"
+        | "multiplier"
+        | "exponent" => {
+            let number = value.parse::<f64>().map_err(|_| bad())?;
+            if !number.is_finite() {
+                return Err(bad());
+            }
+            Value::from(number)
+        }
+        _ if valid_sid(value) => Value::from(value),
+        _ => return Err(bad()),
+    })
+}
+
+struct Decoder<'a> {
+    xml: &'a str,
+    version: u8,
+    core: &'a str,
+    ids: HashSet<&'a str>,
+    meta_ids: HashSet<&'a str>,
+    unit_ids: HashSet<&'a str>,
+}
+
+impl<'a> Decoder<'a> {
+    fn attributes(&mut self, node: Node<'a, '_>) -> Result<Object> {
+        let tag = node.tag_name().name();
+        let (required, optional) = fields(tag, self.version);
+        // Every projected object except a Unit factor has metadata. L3V2
+        // generalizes id and name to SBase, including rules and their peers.
+        let metadata = tag != "unit";
+        let named =
+            required.contains(&"id") || optional.contains(&"id") || metadata && self.version == 2;
+        let mut obj = Object::new();
+        for attr in node.attributes() {
+            let name = attr.name();
+            if attr.namespace().is_some()
+                || !(required.contains(&name)
+                    || optional.contains(&name)
+                    || named && matches!(name, "id" | "name")
+                    || metadata && matches!(name, "metaid" | "sboTerm"))
+            {
+                return Err(unsupported(name));
+            }
+            let raw = attr.value();
+            let unique = match (name, tag) {
+                ("metaid", _) => self.meta_ids.insert(raw),
+                ("id", "unitDefinition") => self.unit_ids.insert(raw),
+                ("id", "localParameter") => true,
+                ("id", _) => self.ids.insert(raw),
+                _ => true,
+            };
+            if !unique {
+                return Err(unsupported("duplicate identifier"));
+            }
+            let value = attribute(name, raw)?;
+            if name == "fast" {
+                if value != false {
+                    return Err(unsupported("fast reaction"));
+                }
+            } else {
+                obj.insert(key(name), value);
+            }
+        }
+        if required.iter().any(|name| !node.has_attribute(*name))
+            || (obj.contains_key("initial_amount") && obj.contains_key("initial_concentration"))
+        {
+            return Err(unsupported(tag));
+        }
+        // These child objects are merged into their parent. Isolate metadata
+        // before merging so a nested identifier cannot overwrite its parent's.
+        if matches!(tag, "kineticLaw" | "trigger" | "delay" | "priority") {
+            let nested: Object = ["id", "name", "meta_id", "sbo_term"]
+                .into_iter()
+                .filter_map(|field| obj.remove(field).map(|value| (field.to_owned(), value)))
+                .collect();
+            if !nested.is_empty() {
+                obj.insert(format!("{}_metadata", key(tag)), Value::Object(nested));
+            }
+        }
+        Ok(obj)
+    }
+
+    // Keep the XML as-is. The host checks expression syntax and arity.
+    fn supports_math_node(&self, node: Node) -> bool {
+        const TAGS: &[&str] = &[
+            "math",
+            "apply",
+            "ci",
+            "cn",
+            "sep",
+            "csymbol",
+            "lambda",
+            "bvar",
+            "piecewise",
+            "piece",
+            "otherwise",
+            "eq",
+            "neq",
+            "gt",
+            "lt",
+            "geq",
+            "leq",
+            "plus",
+            "minus",
+            "times",
+            "divide",
+            "power",
+            "root",
+            "abs",
+            "exp",
+            "ln",
+            "log",
+            "floor",
+            "ceiling",
+            "factorial",
+            "and",
+            "or",
+            "xor",
+            "not",
+            "degree",
+            "logbase",
+            "sin",
+            "cos",
+            "tan",
+            "sec",
+            "csc",
+            "cot",
+            "sinh",
+            "cosh",
+            "tanh",
+            "sech",
+            "csch",
+            "coth",
+            "arcsin",
+            "arccos",
+            "arctan",
+            "arcsec",
+            "arccsc",
+            "arccot",
+            "arcsinh",
+            "arccosh",
+            "arctanh",
+            "arcsech",
+            "arccsch",
+            "arccoth",
+            "true",
+            "false",
+            "notanumber",
+            "pi",
+            "infinity",
+            "exponentiale",
+        ];
+        let tag = node.tag_name().name();
+        if node.tag_name().namespace() != Some(MATHML_NS)
+            || !(TAGS.contains(&tag)
+                || self.version == 2
+                    && matches!(tag, "min" | "max" | "quotient" | "rem" | "implies"))
+        {
+            return false;
+        }
+        match tag {
+            "ci" | "cn" if node.text().unwrap_or_default().trim().is_empty() => return false,
+            "lambda" | "apply" | "bvar" | "piecewise" | "piece" | "otherwise" | "degree"
+            | "logbase"
+                if node.first_element_child().is_none() =>
+            {
+                return false;
+            }
+            "math" if node.parent_element().is_some() => return false,
+            _ => {}
+        }
+        if tag == "csymbol"
+            && !matches!(
+                node.attribute("definitionURL"),
+                Some(
+                    "http://www.sbml.org/sbml/symbols/time"
+                        | "http://www.sbml.org/sbml/symbols/delay"
+                        | "http://www.sbml.org/sbml/symbols/avogadro"
+                        | "http://www.sbml.org/sbml/symbols/rateOf"
+                )
+            )
+        {
+            return false;
+        }
+        node.attributes()
+            .all(|a| match (tag, a.namespace(), a.name()) {
+                ("cn", Some(ns), "units") => ns == self.core && valid_sid(a.value()),
+                ("cn", None, "type") => {
+                    matches!(a.value(), "real" | "integer" | "rational" | "e-notation")
+                }
+                ("csymbol", None, "definitionURL") => true,
+                ("csymbol", None, "encoding") => a.value() == "text",
+                _ => false,
+            })
+    }
+
+    fn math(&self, node: Node, function: bool) -> Result<Value> {
+        let raw = &self.xml[node.range()];
+        // Reparse in isolation. An inherited prefix or inherited default namespace
+        // would otherwise change meaning when the host reuses this fragment.
+        let fragment = parse_xml(raw)?;
+        let math = fragment.root_element();
+        let mut expressions = math.children().filter(Node::is_element);
+        let first = expressions
+            .next()
+            .ok_or_else(|| unsupported("empty MathML"))?;
+        if expressions.next().is_some()
+            || first.has_tag_name("lambda") != function
+            || math
+                .children()
+                .any(|n| n.is_text() && !n.text().unwrap_or_default().trim().is_empty())
+            || !math
+                .descendants()
+                .filter(Node::is_element)
+                .all(|n| self.supports_math_node(n))
+        {
+            return Err(unsupported("MathML"));
+        }
+        Ok(Value::from(raw))
+    }
+
+    fn list(&mut self, list: Option<Node<'a, '_>>, item: &str) -> Result<Value> {
+        let mut values = Vec::new();
+        if let Some(list) = list {
+            if list.attributes().len() != 0 {
+                return Err(unsupported("list metadata"));
+            }
+            let mut targets = HashSet::new();
+            for node in list.children().filter(Node::is_element) {
+                let tag = node.tag_name().name();
+                let expected = if item == "rule" {
+                    matches!(tag, "assignmentRule" | "rateRule" | "algebraicRule")
+                } else {
+                    tag == item
+                };
+                if !expected || node.tag_name().namespace() != Some(self.core) {
+                    return Err(unsupported(tag));
+                }
+                let target = match tag {
+                    "localParameter" => node.attribute("id"),
+                    "initialAssignment" => node.attribute("symbol"),
+                    "assignmentRule" | "rateRule" | "eventAssignment" => node.attribute("variable"),
+                    _ => None,
+                };
+                if let Some(id) = target
+                    && !targets.insert(id)
+                {
+                    return Err(unsupported("duplicate list target"));
+                }
+                values.push(Value::Object(self.object(node)?));
+            }
+            if values.is_empty() {
+                return Err(unsupported("empty list"));
+            }
+        }
+        Ok(Value::Array(values))
+    }
+
+    fn object(&mut self, node: Node<'a, '_>) -> Result<Object> {
+        let tag = node.tag_name().name();
+        let mut obj = self.attributes(node)?;
+        let mut children = HashMap::new();
+        for child in node.children().filter(Node::is_element) {
+            let name = child.tag_name().name();
+            let ns = if name == "math" { MATHML_NS } else { self.core };
+            if child.tag_name().namespace() != Some(ns) || children.insert(name, child).is_some() {
+                return Err(unsupported(name));
+            }
+        }
+        let lists: &[(&str, &str, &str)] = match tag {
+            "model" => MODEL_LISTS,
+            "unitDefinition" => &[("listOfUnits", "unit", "factors")],
+            "event" => &[("listOfEventAssignments", "eventAssignment", "assignments")],
+            "kineticLaw" => &[(
+                "listOfLocalParameters",
+                "localParameter",
+                "local_parameters",
+            )],
+            "reaction" => &[
+                ("listOfReactants", "speciesReference", "reactants"),
+                ("listOfProducts", "speciesReference", "products"),
+                ("listOfModifiers", "modifierSpeciesReference", "modifiers"),
+            ],
+            _ => &[],
+        };
+        for &(name, item, field) in lists {
+            let list = children.remove(name);
+            if tag == "unitDefinition" && list.is_none() {
+                return Err(unsupported(tag));
+            }
+            obj.insert(field.into(), self.list(list, item)?);
+        }
+        match tag {
+            "model" => {
+                obj.insert("version".into(), self.version.into());
+            }
+            "reaction" => {
+                if let Some(law) = children.remove("kineticLaw") {
+                    obj.extend(self.object(law)?);
+                } else {
+                    obj.insert("local_parameters".into(), Value::Array(vec![]));
+                }
+            }
+            "event" => {
+                for part in ["trigger", "delay", "priority"] {
+                    if let Some(child) = children.remove(part) {
+                        let mut nested = self.object(child)?;
+                        obj.insert(
+                            part.into(),
+                            nested.remove("math").ok_or_else(|| unsupported(part))?,
+                        );
+                        obj.extend(nested);
+                    } else if part == "trigger" {
+                        return Err(unsupported("event without trigger"));
+                    }
+                }
+            }
+            "functionDefinition" | "initialAssignment" | "assignmentRule" | "rateRule"
+            | "algebraicRule" | "kineticLaw" | "trigger" | "priority" | "delay"
+            | "eventAssignment" | "constraint" => {
+                let math = children
+                    .remove("math")
+                    .ok_or_else(|| unsupported("missing math"))?;
+                obj.insert("math".into(), self.math(math, tag == "functionDefinition")?);
+                if tag == "functionDefinition" {
+                    obj.insert("arguments".into(), Value::Array(vec![]));
+                }
+                if let Some(kind) = tag.strip_suffix("Rule") {
+                    obj.insert("kind".into(), kind.into());
+                }
+            }
+            _ => {}
+        }
+        if let Some(name) = children.keys().next() {
+            return Err(unsupported(name));
+        }
+        Ok(obj)
+    }
+}
+
+/// Read a plain Level 3 model. The host validates SBML semantics and MathML.
+pub fn decode(xml: &str) -> Result<Value> {
+    let doc = parse_xml(xml)?;
+    let root = doc.root_element();
+    let (version, core) = match root.attribute("version") {
+        Some("1") => (1, "http://www.sbml.org/sbml/level3/version1/core"),
+        Some("2") => (2, "http://www.sbml.org/sbml/level3/version2/core"),
+        _ => return Err(unsupported("SBML version")),
+    };
+    if !root.has_tag_name((core, "sbml"))
+        || root.attribute("level") != Some("3")
+        || root.attributes().len() != 2
+        || root.attributes().any(|a| a.namespace().is_some())
+    {
+        return Err(unsupported("SBML root"));
+    }
+    for n in doc.descendants() {
+        if n.is_pi()
+            || n.is_comment()
+            || n.is_text()
+                && !n.text().unwrap_or_default().trim().is_empty()
+                && n.parent_element().and_then(|p| p.tag_name().namespace()) != Some(MATHML_NS)
+            || n.is_element()
+                && n.namespaces()
+                    .any(|ns| ns.uri() != core && ns.uri() != MATHML_NS)
+        {
+            return Err(unsupported("non-core content"));
+        }
+    }
+    let mut children = root.children().filter(Node::is_element);
+    let model = children
+        .next()
+        .filter(|n| n.has_tag_name((core, "model")))
+        .ok_or_else(|| unsupported("model"))?;
+    if children.next().is_some() {
+        return Err(unsupported("document metadata or multiple models"));
+    }
+    let mut decoder = Decoder {
+        xml,
+        version,
+        core,
+        ids: HashSet::new(),
+        meta_ids: HashSet::new(),
+        unit_ids: HashSet::new(),
+    };
+    Ok(Value::Object(decoder.object(model)?))
+}

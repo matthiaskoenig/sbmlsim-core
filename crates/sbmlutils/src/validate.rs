@@ -1,0 +1,256 @@
+//! Partial, in-memory checks for SBML Level 3 Core. See VALIDATION.md.
+mod dependencies;
+mod equations;
+mod hierarchy;
+mod numeric;
+mod packages;
+mod sbo;
+mod schema;
+mod symbols;
+mod units;
+use crate::{Error, Result, parse_xml};
+pub use hierarchy::Hierarchy;
+use roxmltree::Node;
+use serde::Serialize;
+use std::collections::HashMap;
+use symbols::attr;
+
+/// Maximum number of findings returned per document.
+pub const MAX_FINDINGS: usize = 1024;
+
+#[derive(Debug, Serialize)]
+pub struct Finding {
+    #[serde(skip)]
+    offset: usize,
+    #[serde(skip)]
+    strict_unit: bool,
+    pub code: u32,
+    pub severity: &'static str,
+    pub line: u32,
+    pub column: u32,
+    pub element: String,
+    pub id: Option<String>,
+    pub message: String,
+}
+
+/// Empty findings never certify a document. Inspect coverage and truncation.
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub profile: &'static str,
+    pub complete: bool,
+    pub findings: Vec<Finding>,
+    pub skipped: Vec<&'static str>,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hierarchy: Option<Hierarchy>,
+    #[serde(skip)]
+    warnings: Vec<Finding>,
+}
+
+impl Report {
+    fn push(&mut self, node: Node, code: u32, severity: &'static str, message: String) {
+        // Preserve room for errors found after a large number of warnings.
+        let buffer = if severity == "warning" {
+            &mut self.warnings
+        } else {
+            &mut self.findings
+        };
+        if buffer.len() >= MAX_FINDINGS {
+            self.truncated = true;
+            return;
+        }
+
+        buffer.push(Finding {
+            code,
+            severity,
+            offset: node.range().start,
+            strict_unit: false,
+            line: 0,
+            column: 0,
+            element: node.tag_name().name().into(),
+            id: attr(node, "id").map(|s| s.chars().take(512).collect()),
+            message: message.chars().take(2048).collect(),
+        });
+    }
+
+    // Convert source offsets in one forward scan, including non-ASCII columns.
+    // Repeated text_pos_at calls would scan the same XML prefix per finding.
+    fn locate(&mut self, xml: &str) {
+        let remaining = MAX_FINDINGS - self.findings.len();
+        self.truncated |= self.warnings.len() > remaining;
+        self.findings.extend(
+            std::mem::take(&mut self.warnings)
+                .into_iter()
+                .take(remaining),
+        );
+        self.findings.sort_by_key(|f| f.offset);
+        let (mut cursor, mut line, mut column) = (0, 1, 1);
+        for f in &mut self.findings {
+            for c in xml[cursor..f.offset].chars() {
+                if c == '\n' {
+                    line += 1;
+                    column = 1;
+                } else {
+                    column += 1;
+                }
+            }
+            cursor = f.offset;
+            f.line = line;
+            f.column = column;
+        }
+    }
+
+    fn error(&mut self, node: Node, code: u32, message: impl Into<String>) {
+        self.push(node, code, "error", message.into());
+    }
+
+    fn warning(&mut self, node: Node, code: u32, message: impl Into<String>) {
+        self.push(node, code, "warning", message.into());
+    }
+}
+
+/// Check supported Core rules without invoking libSBML, reading files or resolving URLs.
+pub fn validate(xml: &str) -> Result<Report> {
+    validate_with_sources(xml, &HashMap::new())
+}
+
+/// Check a composition using only explicitly provided source names and XML.
+/// Nested references use the containing document's directory.
+pub fn validate_with_sources(xml: &str, sources: &HashMap<String, String>) -> Result<Report> {
+    let mut bytes = xml.len();
+    if sources.len() > 4096
+        || sources.iter().any(|(path, text)| {
+            bytes = bytes.saturating_add(path.len()).saturating_add(text.len());
+            bytes > crate::MAX_INPUT
+        })
+    {
+        return Err(Error::Limit(
+            "composition exceeds 4096 sources or 64 MiB".into(),
+        ));
+    }
+    document(xml, Some(sources))
+}
+
+fn core_namespace(root: Node) -> Result<&'static str> {
+    let ns = match (attr(root, "level"), attr(root, "version")) {
+        (Some("3"), Some("1")) => "http://www.sbml.org/sbml/level3/version1/core",
+        (Some("3"), Some("2")) => "http://www.sbml.org/sbml/level3/version2/core",
+        _ => {
+            return Err(Error::Unsupported(
+                "expected SBML Level 3 Version 1 or 2".into(),
+            ));
+        }
+    };
+    if !root.has_tag_name((ns, "sbml")) {
+        return Err(Error::Invalid("inconsistent SBML namespace or root".into()));
+    }
+    Ok(ns)
+}
+
+fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Report> {
+    let doc = parse_xml(xml)?;
+    let root = doc.root_element();
+    let ns = core_namespace(root)?;
+    let mut report = Report {
+        profile: "sbml-core/1",
+        complete: false,
+        findings: Vec::new(),
+        warnings: Vec::new(),
+        truncated: false,
+        hierarchy: None,
+        skipped: vec![
+            "full package semantics and external document consistency",
+            "full XML schema and MathML checks",
+            "unresolved dimensions and non-positive unit multipliers",
+            "complete modeling practice and package ontology checks",
+            "general algebraic dependencies and MathML type inference",
+        ],
+    };
+    let mut models = root.children().filter(|n| n.has_tag_name((ns, "model")));
+    let model = models
+        .next()
+        .ok_or_else(|| Error::Unsupported("expected a model".into()))?;
+    if models.next().is_some() {
+        return Err(Error::Invalid("multiple models".into()));
+    }
+    for attr in root.attributes() {
+        if attr.namespace().is_some()
+            && attr.name() == "required"
+            && matches!(attr.value(), "true" | "1")
+        {
+            report.skipped.push("required package semantics");
+            break;
+        }
+    }
+    packages::check(root, model, &mut report);
+    let comp_errors = report
+        .findings
+        .iter()
+        .any(|f| (1010301..=1090105).contains(&f.code));
+    schema::check(root, model, &mut report);
+    numeric::check(root, model, &mut report);
+    symbols::check(root, model, &mut report);
+    let first_unit = report.findings.len();
+    if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 1016 | 10207 | 99220..=99223))
+    {
+        report.skipped.push("unit analysis after malformed numbers");
+    } else if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 20303 | 20906 | 20912))
+    {
+        report
+            .skipped
+            .push("unit analysis after circular dependencies");
+    } else if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 10601 | 20610 | 20611))
+    {
+        report
+            .skipped
+            .push("unit analysis after conflicting equations");
+    } else if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 2020209 | 2020503 | 2020603))
+    {
+        report
+            .skipped
+            .push("unit analysis after malformed FBC attributes");
+    } else {
+        units::check(model, &mut report);
+    }
+    for f in &mut report.findings[first_unit..] {
+        f.strict_unit = !matches!(f.code, 10302 | 10311 | 10313 | 20401 | 20410 | 10221);
+    }
+    // libSBML stops before dimensional analysis when a referenced unit is
+    // undeclared. Keep errors from the unit identifier checks in this case.
+    if report.findings[first_unit..]
+        .iter()
+        .any(|f| f.code == 10313)
+    {
+        report.findings.retain(|f| !f.strict_unit);
+        report
+            .skipped
+            .push("unit analysis after unresolved unit references");
+    }
+    if report.findings.len() > first_unit
+        && report.findings[..first_unit]
+            .iter()
+            .any(|f| (2020000..2030000).contains(&f.code) || (1010301..1090105).contains(&f.code))
+    {
+        report.findings.retain(|f| !f.strict_unit);
+        report
+            .skipped
+            .push("dimensional analysis after package errors");
+    }
+    if let Some(sources) = sources {
+        hierarchy::check(root, model, sources, comp_errors, &mut report);
+    }
+    report.locate(xml);
+    Ok(report)
+}

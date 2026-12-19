@@ -1,0 +1,431 @@
+use sbmlsim_utils::validate::validate;
+
+const PARAMS: &str = r#"<listOfParameters>
+    <parameter id="y" units="mole" constant="false"/>
+    <parameter id="k" units="litre" constant="true" value="2"/>
+</listOfParameters>"#;
+
+fn check(body: &str) -> Vec<u32> {
+    let xml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+        <model id="m" timeUnits="second" extentUnits="mole">{body}</model></sbml>"#
+    );
+    validate(&xml)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|f| f.severity == "error")
+        .map(|f| f.code)
+        .collect()
+}
+
+fn rule(kind: &str, expression: &str) -> String {
+    format!(
+        r#"<listOfRules><{kind}Rule variable="y"><math xmlns="http://www.w3.org/1998/Math/MathML">{expression}</math></{kind}Rule></listOfRules>"#
+    )
+}
+
+#[test]
+fn parameter_unit_references() {
+    assert_eq!(check(&PARAMS.replace("litre", "unknown")), [10313]);
+    assert_eq!(check(&PARAMS.replace("litre", "1bad")), [10311]);
+    assert_eq!(
+        check(&PARAMS.replace(r#" units="litre""#, "")),
+        [99508, 20702]
+    );
+    assert!(check(&PARAMS.replace("litre", "siemens")).is_empty());
+    assert!(check(&format!(r#"<annotation><p:listOfParameters xmlns:p="urn:package"><p:parameter id="p" units="missing"/></p:listOfParameters></annotation>{PARAMS}"#)).is_empty());
+}
+
+#[test]
+fn strict_mismatch_codes() {
+    let assignment = rule("assignment", "<ci>k</ci>");
+    let rate = rule("rate", "<ci>k</ci>");
+    let initial = assignment
+        .replace("listOfRules", "listOfInitialAssignments")
+        .replace("assignmentRule", "initialAssignment")
+        .replace("variable", "symbol");
+    for (body, code) in [(assignment, 10513), (initial, 10523), (rate, 10533)] {
+        assert_eq!(check(&format!("{PARAMS}{body}")), [code]);
+    }
+    let add = rule("assignment", "<apply><plus/><ci>k</ci><ci>x</ci></apply>");
+    let params = PARAMS.replace(
+        "</listOfParameters>",
+        r#"<parameter id="x" units="second" constant="true" value="1"/></listOfParameters>"#,
+    );
+    assert_eq!(check(&format!("{params}{add}")), [10513, 10501]);
+}
+
+#[test]
+fn compound_units_and_definition_ids() {
+    let def = r#"<unitDefinition id="rate"><listOfUnits>
+        <unit kind="mole" exponent="1" multiplier="1" scale="0"/>
+        <unit kind="second" exponent="-1" multiplier="1" scale="0"/>
+    </listOfUnits></unitDefinition>"#;
+    let params = PARAMS.replace("litre", "rate");
+    let rate = rule("rate", "<ci>k</ci>");
+    let xml = format!("<listOfUnitDefinitions>{def}</listOfUnitDefinitions>{params}{rate}");
+    // A rate per minute differs from a rate per model second.
+    let per_minute = xml.replace(
+        r#"exponent="-1" multiplier="1""#,
+        r#"exponent="-1" multiplier="60""#,
+    );
+    assert_eq!(check(&per_minute), [10533]);
+    assert!(check(&xml).is_empty());
+    assert_eq!(check(&xml.replace(def, &def.repeat(2))), [10302]);
+    assert_eq!(
+        check(&xml.replace("kind=\"second\"", "kind=\"missing\"")),
+        [20410]
+    );
+    assert_eq!(
+        check(&xml.replace("exponent=\"-1\"", "exponent=\"1\"")),
+        [10533]
+    );
+}
+
+#[test]
+fn unknown_dimensions_and_numeric_annotations() {
+    let unknown = rule("assignment", "<cn>1</cn>");
+    assert_eq!(check(&format!("{PARAMS}{unknown}")), [99505]);
+    let annotated = rule(
+        "assignment",
+        r#"<cn xmlns:s="http://www.sbml.org/sbml/level3/version2/core" s:units="bogus">1</cn>"#,
+    );
+    assert_eq!(check(&format!("{PARAMS}{annotated}")), [10221]);
+    let nested = rule(
+        "assignment",
+        &format!(
+            "{}<ci>k</ci>{}",
+            "<apply><minus/>".repeat(60),
+            "</apply>".repeat(60)
+        ),
+    );
+    assert!(!check(&format!("{PARAMS}{nested}")).contains(&10513));
+}
+
+#[test]
+fn kinetic_law_local_precedes_global() {
+    let xml = r#"<listOfCompartments><compartment id="c" units="litre" constant="true" spatialDimensions="3" size="1"/></listOfCompartments>
+    <listOfSpecies><species id="s" compartment="c" substanceUnits="mole" hasOnlySubstanceUnits="true" initialAmount="1" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <listOfParameters><parameter id="k" units="litre" value="2" constant="true"/></listOfParameters>
+    <listOfReactions><reaction id="r" reversible="false">
+    <listOfReactants><speciesReference species="s" stoichiometry="1" constant="true"/></listOfReactants>
+    <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><divide/><ci>s</ci><ci>k</ci></apply></math>
+    <listOfLocalParameters><localParameter id="k" units="second" value="1"/></listOfLocalParameters>
+    </kineticLaw></reaction></listOfReactions>"#;
+    assert!(check(xml).is_empty());
+    assert_eq!(
+        check(&xml.replace("units=\"second\"", "units=\"mole\"")),
+        [10541]
+    );
+    assert_eq!(
+        check(&xml.replace("units=\"second\"", "units=\"missing\"")),
+        [10313]
+    );
+}
+
+#[test]
+fn undeclared_compartment_and_substance_units() {
+    let source = r#"<listOfCompartments><compartment id="c" constant="true" size="1" spatialDimensions="3"/></listOfCompartments>
+    <listOfSpecies><species id="s" compartment="c" hasOnlySubstanceUnits="false" initialAmount="1" boundaryCondition="false" constant="false"/></listOfSpecies>"#;
+    assert_eq!(check(source), [99508, 20513, 99508, 20616]);
+    let unspecified = source.replace(r#" spatialDimensions="3""#, "");
+    assert_eq!(check(&unspecified), [99508, 20518, 99508, 20616]);
+    let amount = source.replace(
+        r#"hasOnlySubstanceUnits="false""#,
+        r#"hasOnlySubstanceUnits="true" substanceUnits="mole""#,
+    );
+    assert_eq!(check(&amount), [99508, 20513]);
+    let inherited = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+        <model id="m" substanceUnits="mole" volumeUnits="litre">{source}</model></sbml>"#
+    );
+    assert!(validate(&inherited).unwrap().findings.is_empty());
+}
+
+#[test]
+fn time_and_extent_for_kinetic_laws_only_once() {
+    let source = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+    <model id="m">
+    <listOfCompartments><compartment id="c" units="litre" constant="true" size="1" spatialDimensions="3"/></listOfCompartments>
+    <listOfSpecies><species id="s" compartment="c" substanceUnits="mole" hasOnlySubstanceUnits="true" initialAmount="1" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <listOfReactions>
+    <reaction id="r1" reversible="false"><listOfReactants><speciesReference species="s" stoichiometry="1" constant="true"/></listOfReactants><kineticLaw/></reaction>
+    <reaction id="r2" reversible="false"><listOfReactants><speciesReference species="s" stoichiometry="1" constant="true"/></listOfReactants><kineticLaw/></reaction>
+    </listOfReactions></model></sbml>"#;
+    let codes = |xml: &str| {
+        validate(xml)
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|f| matches!(f.code, 99506 | 99507))
+            .map(|f| f.code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(source), [99506, 99507]);
+    assert!(codes(&source.replace("<kineticLaw/>", "")).is_empty());
+}
+
+#[test]
+fn literal_exponents_and_degrees_are_not_untyped_factors() {
+    let params = PARAMS.replace("litre", "mole");
+    let codes = |m: &str| check(&format!("{params}{}", rule("assignment", m)));
+    let square = "<apply><power/><ci>k</ci><cn>2</cn></apply>";
+    assert_eq!(codes(square), [10513]);
+    assert!(codes(&format!("<apply><root/>{square}</apply>")).is_empty());
+    assert_eq!(
+        codes("<apply><root/><degree><cn>3</cn></degree><ci>k</ci></apply>"),
+        [10513]
+    );
+    assert_eq!(
+        codes("<apply><power/><cn>3</cn><cn>2</cn></apply>"),
+        [99505]
+    );
+    assert!(codes("<apply><power/><ci>k</ci><cn>999999</cn></apply>").is_empty());
+}
+
+#[test]
+fn piecewise_uses_branch_values_and_math_functions_check_arguments() {
+    let params = PARAMS.replace("litre", "mole");
+    let codes = |m: &str| check(&format!("{params}{}", rule("assignment", m)));
+    let piece = "<piecewise><piece><ci>k</ci><apply><gt/><ci>k</ci><cn>2</cn></apply></piece><otherwise><ci>k</ci></otherwise></piecewise>";
+    assert!(codes(piece).is_empty());
+    assert_eq!(
+        codes(&piece.replace("<otherwise><ci>k</ci>", "<otherwise><cn>1</cn>")),
+        [99505]
+    );
+    assert_eq!(
+        codes(&piece.replace("<otherwise><ci>k</ci>", "<otherwise><pi/>")),
+        [10501]
+    );
+    assert!(codes("<apply><floor/><ci>k</ci></apply>").is_empty());
+    assert_eq!(codes("<apply><sin/><ci>k</ci></apply>"), [10513, 10501]);
+}
+
+#[test]
+fn event_priority_and_delay_are_independent() {
+    let events = r#"<listOfEvents><event useValuesFromTriggerTime="true">
+      <trigger initialValue="false" persistent="true"><math xmlns="http://www.w3.org/1998/Math/MathML"><true/></math></trigger>
+      <priority><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math></priority>
+      <delay><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>2</cn></math></delay>
+    </event></listOfEvents>"#;
+    assert_eq!(check(events), [99505, 99505]);
+    assert_eq!(
+        check(&format!(
+            "{PARAMS}{}",
+            events.replace("<cn>1</cn>", "<ci>k</ci>")
+        )),
+        [10565, 99505]
+    );
+}
+
+#[test]
+fn function_summary_is_bounded_and_respects_lambda_scope() {
+    let source = r#"<listOfFunctionDefinitions>
+        <functionDefinition id="f"><math xmlns="http://www.w3.org/1998/Math/MathML"><lambda><cn>2</cn></lambda></math></functionDefinition>
+        <functionDefinition id="g"><math xmlns="http://www.w3.org/1998/Math/MathML"><lambda><apply><ci>f</ci></apply></lambda></math></functionDefinition>
+        <functionDefinition id="identity"><math xmlns="http://www.w3.org/1998/Math/MathML"><lambda><bvar><ci>k</ci></bvar><ci>k</ci></lambda></math></functionDefinition>
+    </listOfFunctionDefinitions>"#;
+    let call = rule("assignment", "<apply><ci>g</ci></apply>");
+    assert_eq!(check(&format!("{source}{PARAMS}{call}")), [99505]);
+    let recursive = source.replace("<ci>f</ci>", "<ci>g</ci>");
+    assert!(!check(&format!("{recursive}{PARAMS}{call}")).contains(&99505));
+    let identity = rule("assignment", "<apply><ci>identity</ci><pi/></apply>");
+    let shadowed = PARAMS.replace(r#" units="litre""#, "");
+    assert!(!check(&format!("{source}{shadowed}{identity}")).contains(&99505));
+}
+
+#[test]
+fn unknown_factor_does_not_hide_bad_exponential_argument() {
+    let call = rule(
+        "assignment",
+        r#"<apply><times/><cn>2</cn><apply><exp/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">t</csymbol></apply></apply>"#,
+    );
+    assert_eq!(check(&format!("{PARAMS}{call}")), [99505, 10501]);
+}
+
+#[test]
+fn checks_piecewise_conditions_even_with_untyped_branches() {
+    let bad = "<piecewise><piece><cn>0</cn><cn>5</cn></piece><otherwise><cn>1</cn></otherwise></piecewise>";
+    let input = |m: &str| check(&format!("{PARAMS}{}", rule("assignment", m)));
+    assert!(input(bad).contains(&10501));
+    assert!(!input(&bad.replace("<cn>5</cn>", "<true/>")).contains(&10501));
+}
+
+#[test]
+fn delay_duration_has_time_dimension() {
+    let delay = r#"<apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/delay">delay</csymbol><ci>k</ci><ci>wait</ci></apply>"#;
+    let params = PARAMS.replace("litre", "mole").replace(
+        "</listOfParameters>",
+        r#"<parameter id="wait" value="2" constant="true" units="second"/></listOfParameters>"#,
+    );
+    let model = format!("{params}{}", rule("assignment", delay));
+    assert!(check(&model).is_empty());
+    assert_eq!(check(&model.replace("second", "dimensionless")), [10501]);
+}
+
+fn function(id: &str, arguments: &[&str], body: &str) -> String {
+    let bound: String = arguments
+        .iter()
+        .map(|name| format!("<bvar><ci>{name}</ci></bvar>"))
+        .collect();
+    format!(
+        r#"<functionDefinition id="{id}"><math xmlns="http://www.w3.org/1998/Math/MathML"><lambda>{bound}{body}</lambda></math></functionDefinition>"#
+    )
+}
+
+#[test]
+fn nested_function_arguments_substitute_dimensions_and_literal_powers() {
+    let pow = function(
+        "pow",
+        &["k", "n"],
+        "<apply><power/><ci>k</ci><ci>n</ci></apply>",
+    );
+    let square = function(
+        "square",
+        &["arg"],
+        "<apply><ci>pow</ci><ci>arg</ci><cn>2</cn></apply>",
+    );
+    let identity = function("identity", &["k", "ignored"], "<ci>k</ci>");
+    let params = PARAMS.replace("litre", "metre");
+    let source = format!(
+        "<listOfFunctionDefinitions>{pow}{square}{identity}</listOfFunctionDefinitions>{params}"
+    );
+    let call = rule("assignment", "<apply><ci>square</ci><ci>k</ci></apply>");
+    assert_eq!(check(&format!("{source}{call}")), [10513]);
+    let unused = rule(
+        "assignment",
+        "<apply><ci>identity</ci><ci>k</ci><cn>2</cn></apply>",
+    );
+    assert!(check(&format!("{source}{unused}").replace("mole", "metre")).is_empty());
+    let root = rule(
+        "assignment",
+        "<apply><root/><apply><ci>square</ci><ci>k</ci></apply></apply>",
+    );
+    assert!(check(&format!("{source}{root}").replace("mole", "metre")).is_empty());
+}
+
+#[test]
+fn lambda_sum_checks_arguments_and_assignment_target() {
+    let add = function(
+        "add",
+        &["a", "b"],
+        "<apply><plus/><ci>a</ci><ci>b</ci></apply>",
+    );
+    let call = rule(
+        "assignment",
+        "<apply><ci>add</ci><ci>k</ci><ci>x</ci></apply>",
+    );
+    let params = PARAMS.replace(
+        "</listOfParameters>",
+        r#"<parameter id="x" units="mole" constant="true" value="2"/></listOfParameters>"#,
+    );
+    let source =
+        format!("<listOfFunctionDefinitions>{add}</listOfFunctionDefinitions>{params}{call}");
+    assert_eq!(check(&source), [10501, 10513]);
+    assert!(check(&source.replace("litre", "mole")).is_empty());
+}
+
+#[test]
+fn derived_si_units_and_fractional_dimensions() {
+    for (a, b, product) in [
+        ("ampere", "second", "coulomb"),
+        ("volt", "ampere", "watt"),
+        ("newton", "metre", "joule"),
+        ("katal", "second", "mole"),
+        ("tesla", "ampere", "newton_per_metre"),
+    ] {
+        let units = r#"<listOfUnitDefinitions><unitDefinition id="newton_per_metre"><listOfUnits>
+         <unit kind="newton" exponent="1" scale="0" multiplier="1"/>
+         <unit kind="metre" exponent="-1" scale="0" multiplier="1"/>
+         </listOfUnits></unitDefinition></listOfUnitDefinitions>"#;
+        let params = PARAMS.replace("mole", product).replace("litre", a).replace(
+            "</listOfParameters>",
+            &format!(
+                r#"<parameter id="x" units="{b}" constant="true" value="2"/></listOfParameters>"#
+            ),
+        );
+        let times = rule("assignment", "<apply><times/><ci>k</ci><ci>x</ci></apply>");
+        let source = format!("{units}{params}{times}");
+        assert!(check(&source).is_empty(), "{product}");
+        assert_eq!(check(&source.replace("<times/>", "<divide/>")), [10513]);
+    }
+    let units = r#"<listOfUnitDefinitions><unitDefinition id="u"><listOfUnits><unit kind="second" exponent="0.5" scale="0" multiplier="1"/></listOfUnits></unitDefinition></listOfUnitDefinitions>"#;
+    let params = PARAMS.replace("mole", "u").replace("litre", "second");
+    let power = rule(
+        "assignment",
+        "<apply><power/><ci>k</ci><cn>0.5</cn></apply>",
+    );
+    assert!(check(&format!("{units}{params}{power}")).is_empty());
+    assert_eq!(
+        check(&format!("{units}{params}{power}").replace("0.5</cn>", "1.5</cn>")),
+        [10513]
+    );
+}
+
+#[test]
+fn branching_function_calls_exhaust_budget_without_expanding_xml() {
+    let mut functions = function("f0", &[], "<pi/>");
+    for i in 1..=20 {
+        let call = format!("<apply><ci>f{}</ci></apply>", i - 1);
+        functions.push_str(&function(
+            &format!("f{i}"),
+            &[],
+            &format!("<apply><plus/>{call}{call}</apply>"),
+        ));
+    }
+    let call = rule("assignment", "<apply><ci>f20</ci></apply>");
+    let xml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+        <model id="m" timeUnits="second"><listOfFunctionDefinitions>{functions}</listOfFunctionDefinitions>{PARAMS}{call}</model></sbml>"#
+    );
+    let report = validate(&xml).unwrap();
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|text| text.contains("function unit inference"))
+    );
+    assert!(!report.findings.iter().any(|f| f.code == 10513));
+}
+
+#[test]
+fn scaled_compounds_compare_in_si() {
+    let params = PARAMS
+        .replace("mole", "joule")
+        .replace("litre", "pascal")
+        .replace(
+            "</listOfParameters>",
+            r#"<parameter id="V" units="litre" constant="true" value="10"/></listOfParameters>"#,
+        );
+    let expression = rule("assignment", "<apply><times/><ci>k</ci><ci>V</ci></apply>");
+    assert_eq!(check(&format!("{params}{expression}")), [10513]);
+    let units = r#"<listOfUnitDefinitions><unitDefinition id="cubicMetre"><listOfUnits>
+        <unit kind="metre" exponent="3" scale="0" multiplier="1"/>
+        </listOfUnits></unitDefinition></listOfUnitDefinitions>"#;
+    let input = format!(
+        "{units}{}{expression}",
+        params.replace("litre", "cubicMetre")
+    );
+    assert!(check(&input).is_empty());
+    assert_eq!(
+        check(&input.replace("scale=\"0\"", "scale=\"-1\"")),
+        [10513]
+    );
+}
+
+#[test]
+fn scale_and_multiplier_apply_before_the_unit_exponent() {
+    let units = r#"<listOfUnitDefinitions><unitDefinition id="v"><listOfUnits>
+        <unit kind="metre" exponent="3" scale="-1" multiplier="1"/>
+        </listOfUnits></unitDefinition></listOfUnitDefinitions>"#;
+    let params = PARAMS.replace("mole", "v");
+    let source = format!("{units}{params}{}", rule("assignment", "<ci>k</ci>"));
+    assert!(check(&source).is_empty());
+    let alternate = source.replace(
+        r#"scale="-1" multiplier="1""#,
+        r#"scale="-3" multiplier="100""#,
+    );
+    assert!(check(&alternate).is_empty());
+    assert_eq!(check(&alternate.replace("100", "10")), [10513]);
+}

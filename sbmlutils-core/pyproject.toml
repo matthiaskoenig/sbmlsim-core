@@ -1,0 +1,30 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "sbmlutils-core"
+dynamic = ["version"]
+description = "Native SBML authoring, editing and inspection for sbmlutils"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+authors = [{ name = "Matthias König" }]
+keywords = ["SBML", "systems biology", "validation", "modeling"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/matthiaskoenig/sbmlsim-core"
+Documentation = "https://github.com/matthiaskoenig/sbmlsim-core/tree/develop/sbmlutils-core"
+
+
+[tool.maturin]
+manifest-path = "crates/python/Cargo.toml"
+python-source = "python"
+module-name = "sbmlutils_core._core"

@@ -1,0 +1,14 @@
+[package]
+name = "sbmlutils-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "WebAssembly bindings for sbmlutils-core"
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sbmlutils-core.workspace = true

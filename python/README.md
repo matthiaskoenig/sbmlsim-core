@@ -62,3 +62,20 @@ The notices and license texts are in `THIRD_PARTY.md`, which the wheel carries; 
 MIT (`LICENSE`), the license of the code of sbmlsim-core, which the package declares. The third-party code of the wheel (above) keeps its own licenses; the wheel carries `THIRD_PARTY.md` with their notices and texts, as BSD-3-Clause, Apache-2.0, MIT and OFL-1.1 ask of a binary distribution.
 
 Standalone ODE exports use `from sbmlsim_core import OdeSystem`. Read original SBML bytes or a path with `OdeSystem.from_sbml`, then `render("python")` or `write("model.md")`. Seven targets share the Rust generator; see [ODE source exports](https://matthiaskoenig.github.io/sbmlsim-core/odes/).
+
+## SBML generation and manipulation
+
+The `sbml` module provides the same `sbmlutils/1` interface as the lightweight sbmlutils-core wheel. No additional installation is needed for this interface.
+
+```python
+from sbmlsim_core import sbml
+
+xml = sbml.build(
+    {"id": "m", "parameters": [{"id": "k", "units": "second", "value": 2}]}
+)
+changed = sbml.edit(xml, [{"op": "set_parameter", "id": "k", "value": 3}])
+assert sbml.inspect(changed)["parameters"][0]["value"] == 3
+report = sbml.validate(changed)
+```
+
+Use `sbml.decode` for the supported authoring subset, `sbml.merge` to combine plain definitions and `sbml.summary` for counts. The validation report covers part of Level 3 Core and selected package checks. Use libSBML on final output.

@@ -1,9 +1,11 @@
 [workspace]
 resolver = "2"
+exclude = ["sbmlutils-core"]
 members = [
     "crates/abi",
     "crates/document",
     "crates/reader",
+    "crates/sbmlutils",
     "crates/ode",
     "crates/structural",
     "crates/mathlib",

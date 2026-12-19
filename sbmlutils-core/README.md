@@ -1,0 +1,79 @@
+# sbmlutils-core
+
+SBML authoring, editing and inspection for Rust, Python and WebAssembly. The implementation lives in the `sbmlsim-utils` crate of **sbmlsim-core**. This workspace provides one versioned interface, a command-line executable, a PyO3 wheel and a [JavaScript module with TypeScript declarations](js/README.md).
+
+## Local build
+
+Build from the `sbmlutils-core/` directory in the sbmlsim-core repository. This workspace has its own release version and lockfile. It uses four sibling crates from the same commit and needs neither the simulator nor its solver submodules. Use Rust 1.100.1, Python 3.12 or newer and Node.js 24 or newer. The Python source distribution includes the required Rust sources.
+
+```bash
+cargo fetch --locked
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --manifest-path ../Cargo.toml --locked -p sbmlsim-utils
+uvx maturin build --locked --release -o dist
+uv venv --python 3.14
+uv pip install pytest dist/*.whl
+.venv/bin/python -m pytest -q -x tests
+npm --prefix js run build
+npm --prefix js test
+```
+
+For a release build, run `python scripts/release.py` from this directory. The script packages the wheel, source distribution, npm module with embedded WebAssembly, and command line in `dist/0.1.0/` and writes SHA-256 checksums. It does not publish to registries.
+
+For the high-level Python integration, install the resulting wheel in the sbmlutils environment **after** syncing its locked dependencies. The simulation wheel built from this checkout exposes the same interface as `from sbmlsim_core import sbml as core`. You need only one of these providers. See the sbmlutils performance guide for `use_rust()`, fallbacks, benchmarks and validation.
+
+## Python
+
+```python
+import sbmlutils_core as core
+
+xml = core.build({"id": "m", "parameters": [{"id": "k", "value": 2}]})
+changed = core.edit(xml, [{"op": "set_parameter", "id": "k", "value": 3}])
+assert core.inspect(changed)["parameters"][0]["value"] == 3
+assert core.summary(xml)["parameters"] == 1
+report = core.validate(changed)
+assert report["complete"] is False
+```
+
+The Python module accepts UTF-8 bytes or strings for XML. Native work runs with the interpreter detached. It raises `ValueError` on rejected inputs. The portable engine never calls libSBML. Validate the returned XML on the host before trusting model semantics, units or package references.
+
+## Rust
+
+Use the reexported types directly to avoid JSON. The same calls are available in sbmlsim-core through `sbmlsim_utils`.
+
+```rust
+use sbmlutils_core::{Result, edit::{self, Edit}};
+
+fn set_rate(xml: &str, value: f64) -> Result<String> {
+    edit::apply(xml, &[Edit::SetParameter { id: "k".into(), value }])
+}
+```
+
+For SBML4Humans, `inspect::read` returns the shared `sbmlsim_document::Document`. Use the original XML for edits and send the result to the host's libSBML validator. For VoxStrata, pass the returned XML to `sbmlsim_sbml::read` before compiling a simulation. The prototype does not modify either consumer.
+
+## JSON contract
+
+The CLI reads one UTF-8 request and writes one response. It exits with status 1 for a rejected request. The Python `run(bytes)` and WebAssembly entry points share this contract. Send `"contract":"sbmlutils/1"` to check compatibility explicitly.
+
+```bash
+echo '{"contract":"sbmlutils/1","op":"build","model":{"id":"m"}}' | cargo run -q --locked -p sbmlutils-cli
+```
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `build` | `model` | Level 3 Version 1 or 2 Core XML |
+| `merge` | nonempty `models` with matching versions | XML after combining definitions in order |
+| `edit` | `xml`, array of `edits` | XML with only the targeted source spans changed |
+| `decode` | `xml` | A buildable Core definition with MathML, or an error for unsupported content |
+| `validate` | `xml`, optional `sources` map | Partial `sbml-core/1` report with findings, skipped checks and truncation status |
+| `inspect` | `xml` | Queryable fields and presentation formulas, unsuitable for rebuilding |
+| `summary` | `xml` | Model identifiers, packages and counts |
+
+A successful `validate` request means the checker ran. Inspect the returned findings and use libSBML for the final validation. The Rust pass handles a subset of Level 3 Core, including dependency cycles, formula dimensions and selected FBC, comp and distrib references. It checks XML structure, numeric fields and hierarchical compositions in memory. Pass `core.validate(xml, sources={"child.xml": child_xml})` to supply a dependency explicitly. The Rust engine never reads paths or URLs from XML. For compositions, inspect `hierarchy.status` for `flattened`, `unresolved` or `failed`. Only the first includes a separate `hierarchy.report` for the generated document. See `../crates/sbmlutils/VALIDATION.md` for the supported checks and limits.
+
+Successful envelopes contain `{"ok":true,"result":...}`. A failure contains `{"ok":false,"error":{"kind":"unsupported","message":"..."}}`. Other kinds are `request`, `invalid` and `limit`. The byte interface limits requests to 64 MiB and serialized responses to 128 MiB. Use trusted inputs and isolate resource-intensive work in a worker.
+
+See `../crates/sbmlutils/BUILD.md` for model fields and expression syntax and `EDITS.md` for the six edits. Use explicit MathML for full SBML expressions. Short infix expressions use the Level 1 grammar. A merge appends lists, takes scalar fields from the final model and replaces duplicate unit definitions at their first position. Resolve other identifier collisions before merging.
+
+The decoder deliberately rejects extensions, unrepresentable metadata and other unsupported content. Keep the original file for preservation. Edits can retain package data in place without interpreting its meaning. No file or external model resolution is performed by these operations.

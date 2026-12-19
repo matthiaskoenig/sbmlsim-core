@@ -1,0 +1,42 @@
+//! Portable SBML authoring and editing. Full validation belongs to the host.
+pub mod build;
+pub mod decode;
+pub mod edit;
+pub mod inspect;
+pub mod merge;
+pub mod validate;
+
+/// Failures at the document boundary.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid SBML: {0}")]
+    Invalid(String),
+    #[error("unsupported SBML: {0}")]
+    Unsupported(String),
+    #[error("invalid request: {0}")]
+    Request(String),
+    #[error("input limit exceeded: {0}")]
+    Limit(String),
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Maximum source bytes accepted by the portable entry points.
+pub const MAX_INPUT: usize = 64 * 1024 * 1024;
+
+pub(crate) fn valid_sid(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+pub(crate) fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>> {
+    if xml.len() > MAX_INPUT {
+        return Err(Error::Limit("XML exceeds 64 MiB".into()));
+    }
+    let options = roxmltree::ParsingOptions {
+        nodes_limit: 2_000_000,
+        ..Default::default()
+    };
+    roxmltree::Document::parse_with_options(xml, options)
+        .map_err(|error| Error::Invalid(error.to_string()))
+}
