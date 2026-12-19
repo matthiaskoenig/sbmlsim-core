@@ -85,18 +85,24 @@ import sbmlutils_core as core
 
 metadata = {
     "history": {
-        "creators": [{"family_name": "Ng", "given_name": "Ana", "organization": "Lab A"}],
+        "creators": [
+            {"family_name": "Ng", "given_name": "Ana", "organization": "Lab A"}
+        ],
         "created": "2024-01-02T03:04:05Z",
         "modified": [],
     },
-    "cv_terms": [{"qualifier": "bqmodel:isDescribedBy", "resources": ["urn:miriam:pubmed:123"]}],
+    "cv_terms": [
+        {"qualifier": "bqmodel:isDescribedBy", "resources": ["urn:miriam:pubmed:123"]}
+    ],
     "extra": '<annotation><entry xmlns="urn:example">local</entry></annotation>',
 }
 raw = core.build_annotation(metadata, "meta_m", version=2)
 parsed = core.decode_annotation(raw, "meta_m")
 parsed["history"]["modified"].append("2025-01-01T04:05:06Z")
 raw = core.build_annotation(parsed, "meta_m", version=2)
-xml = core.build({"id": "m", "meta_id": "meta_m", "version": 2, "extensions": {"annotation": raw}})
+xml = core.build(
+    {"id": "m", "meta_id": "meta_m", "version": 2, "extensions": {"annotation": raw}}
+)
 ```
 
 The native interface supplies no implicit timestamps. Use whole-second W3CDTF values. Version 1 emits vCard 3 and Version 2 emits vCard 4. A metaid is required to generate RDF. A complex creator record that cannot be mapped safely raises an error. Keep the unmodified annotation XML in that case.
