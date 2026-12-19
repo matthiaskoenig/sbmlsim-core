@@ -114,3 +114,76 @@ fn species_reference_ids_do_not_cause_a_shadow_warning() {
                       "local_parameters":[{"id":"stoich","units":"katal","value":2}]}]}));
     assert!(!found.contains(&81121));
 }
+
+const MODEL: &str = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+<model id="m" timeUnits="second" extentUnits="mole">
+<listOfCompartments><compartment id="c" units="litre" size="1" spatialDimensions="3" constant="false"/></listOfCompartments>
+<listOfSpecies><species id="s" compartment="c" initialAmount="1" substanceUnits="mole" constant="false" boundaryCondition="false" hasOnlySubstanceUnits="false"/></listOfSpecies>
+<listOfParameters><parameter id="k" units="dimensionless" constant="false" value="2"/></listOfParameters>
+</model></sbml>"#;
+
+fn diagnostics(xml: &str) -> Vec<u32> {
+    validate(xml)
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|f| f.code)
+        .collect()
+}
+
+#[test]
+fn conversion_factors_and_empty_initial_values() {
+    let source = MODEL
+        .replace("id=\"m\"", "id=\"m\" conversionFactor=\"k\"")
+        .replace("id=\"s\"", "id=\"s\" conversionFactor=\"k\"");
+    assert_eq!(diagnostics(&source), [20705, 20705]);
+    assert!(
+        diagnostics(&source.replace("constant=\"false\" value", "constant=\"true\" value"))
+            .is_empty()
+    );
+    let blank = MODEL
+        .replace("size=\"1\"", "size=\" \"")
+        .replace("value=\"2\"", "value=\"\"")
+        .replace("initialAmount=\"1\"", "initialAmount=\"\"");
+    assert_eq!(diagnostics(&blank), [80501, 80601, 80702]);
+}
+
+#[test]
+fn species_must_participate_in_the_specific_reaction() {
+    let xml=MODEL.replace("</model>", r#"<listOfReactions>
+<reaction id="a" reversible="true"><listOfModifiers><modifierSpeciesReference species="s"/></listOfModifiers></reaction>
+<reaction id="b" reversible="true"><kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><plus/><ci>s</ci><ci>s</ci></apply></math></kineticLaw></reaction>
+</listOfReactions></model>"#);
+    assert_eq!(diagnostics(&xml), [21121, 21121]);
+    let modifier = xml.replace(
+        "<kineticLaw>",
+        r#"<listOfModifiers><modifierSpeciesReference species="s"/></listOfModifiers><kineticLaw>"#,
+    );
+    assert!(!diagnostics(&modifier).contains(&21121));
+    let local=xml.replace("</kineticLaw>",r#"<listOfLocalParameters><localParameter id="s" value="1" units="katal"/></listOfLocalParameters></kineticLaw>"#);
+    assert!(!diagnostics(&local).contains(&21121));
+}
+
+#[test]
+fn derivative_scope_and_compartment_assignment() {
+    let xml=MODEL.replace("</model>", r#"<listOfRules>
+<assignmentRule variable="c"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math></assignmentRule>
+<assignmentRule variable="k"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/rateOf">rateOf</csymbol><ci>s</ci></apply></math></assignmentRule>
+</listOfRules></model>"#);
+    assert_eq!(diagnostics(&xml), [10225]);
+    assert!(
+        !diagnostics(&xml.replace(
+            "hasOnlySubstanceUnits=\"false\"",
+            "hasOnlySubstanceUnits=\"true\""
+        ))
+        .contains(&10225)
+    );
+    assert_eq!(
+        diagnostics(&xml.replace("<ci>s</ci>", "<cn>1</cn>")),
+        [10218, 10223]
+    );
+    assert_eq!(
+        diagnostics(&xml.replace("<ci>s</ci>", "<ci>unknown</ci>")),
+        [10223, 10215]
+    );
+}

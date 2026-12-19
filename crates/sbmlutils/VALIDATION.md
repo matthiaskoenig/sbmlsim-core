@@ -23,8 +23,8 @@ The `sbml-core/1` profile always sets `complete` to false. Empty findings mean t
 | Structure | [Core XML grammar](SCHEMA.md), required attributes, list cardinality, child placement, MathML namespaces, notes and annotations |
 | Values | [Numeric fields, Booleans, MathML literals, SBO terms, ontology placement and metaids](NUMERIC.md) |
 | Names | Global identifiers, kinetic-law locals, unit definitions, metaids, repeated rule and assignment targets |
-| References | Compartments, species, conversion factors, assignment and event targets, constant targets and conflicting definitions |
-| Mathematics | MathML operators, arity, structure, selected type checks, scope, lambda arguments, function recursion and derivative references |
+| References | Compartments, kinetic-law species participation (21121), constant conversion factors (20705), assignment and event targets, constant targets and conflicting definitions |
+| Mathematics | MathML operators, arity, structure, selected type checks, scope, lambda arguments, function recursion and Level 3 Version 2 rateOf arguments, assignment targets and concentration compartments (10223 through 10225) |
 | Equation structure | Non-boundary species conflicts and iterative bipartite matching for algebraic rules |
 | Dependencies | Cycles between assignment rules, initial assignments and kinetic laws (20906), user functions (20303) and derivatives (20912) |
 | Packages | [FBC, comp and distrib checks](PACKAGES.md) on in-memory definitions |
@@ -59,3 +59,15 @@ The checker does not verify external digests or independently certify all extern
 ## Reference tests
 
 Run `cargo test --locked -p sbmlsim-utils` from sbmlsim-core. Test the built wheel with `python -m pytest -q -x python/tests/test_validate_sbml.py`. The sbmlutils checkout maintains the libSBML differential fixtures in `tests/test_native_validation.py` and the benchmark and semantic corpus comparison in `scripts/profile_rust_validation.py`. Compare counts per document, rule code and severity. Exact English text and positions can differ between parsers.
+
+## Differential checks
+
+Build the CLI in the `sbmlutils-core` workspace. Run its reference script with a Python environment containing `python-libsbml` 5.22.0. Pass the CLI path explicitly if using an external Cargo target directory.
+
+```bash
+cd sbmlutils-core
+cargo build --locked -p sbmlutils-cli
+python scripts/validation_reference.py "${CARGO_TARGET_DIR:-target}/debug/sbmlutils"
+```
+
+The script compares the complete multiset of rule numbers and severities, including duplicate findings. It runs the libSBML reader and consistency checks with strict units on small in-memory controls and mutations of Core, MathML, comp, FBC and distrib. The comparison excludes message wording, order and source coordinates. It does not measure coverage of other rules.

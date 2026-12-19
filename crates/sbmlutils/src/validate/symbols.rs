@@ -13,6 +13,10 @@ pub(super) fn attr<'a>(node: Element<'a>, name: &str) -> Option<&'a str> {
         .map(|a| a.value())
 }
 
+fn nonempty<'a>(node: Element<'a>, name: &str) -> Option<&'a str> {
+    attr(node, name).filter(|value| !value.trim_ascii().is_empty())
+}
+
 fn enabled(node: Node, name: &str) -> bool {
     matches!(attr(node, name), Some("true" | "1"))
 }
@@ -152,6 +156,31 @@ impl<'a> Index<'a> {
         }
     }
 
+    fn conversion_factor(&self, n: Node, code: u32, out: &mut Report) {
+        let Some(id) = nonempty(n, "conversionFactor") else {
+            return;
+        };
+        match self.global.get(id) {
+            Some(parameter) if parameter.has_tag_name("parameter") => {
+                if matches!(
+                    attr(*parameter, "constant").map(str::trim_ascii),
+                    Some("false" | "0")
+                ) {
+                    out.error(
+                        n,
+                        20705,
+                        format!("Conversion factor '{id}' must be constant."),
+                    );
+                }
+            }
+            _ => out.error(
+                n,
+                code,
+                format!("Unknown conversion factor parameter '{id}'."),
+            ),
+        }
+    }
+
     fn target(&self, n: Node, out: &mut Report) {
         let (key, unknown, constant) = match n.tag_name().name() {
             "initialAssignment" => ("symbol", 20801, None),
@@ -208,13 +237,13 @@ impl<'a> Index<'a> {
         {
             match kind {
                 "parameter"
-                    if attr(n, "value")
+                    if nonempty(n, "value")
                         .is_none_or(|v| definition && !super::numeric::real(v.trim_ascii())) =>
                 {
                     out.warning(n, 80702, "Parameter has no initial value.")
                 }
                 "compartment"
-                    if attr(n, "size").is_none()
+                    if nonempty(n, "size").is_none()
                         && attr(n, "spatialDimensions")
                             .and_then(|s| s.parse::<f64>().ok())
                             .is_some_and(|d| d > 0.) =>
@@ -222,8 +251,8 @@ impl<'a> Index<'a> {
                     out.warning(n, 80501, "Compartment has no initial size.")
                 }
                 "species"
-                    if attr(n, "initialAmount").is_none()
-                        && attr(n, "initialConcentration").is_none() =>
+                    if nonempty(n, "initialAmount").is_none()
+                        && nonempty(n, "initialConcentration").is_none() =>
                 {
                     out.warning(n, 80601, "Species has no initial quantity.")
                 }
@@ -260,13 +289,13 @@ impl<'a> Index<'a> {
                     out.warning(n, 81121, "Local parameter shadows a global identifier.");
                 }
             }
-            "model" | "modelDefinition" => {
-                self.reference(n, "conversionFactor", "parameter", 20216, out)
-            }
+            "model" | "modelDefinition" => self.conversion_factor(n, 20216, out),
             "species" => {
                 self.reference(n, "compartment", "compartment", 20601, out);
-                self.reference(n, "conversionFactor", "parameter", 20617, out);
-                if attr(n, "initialAmount").is_some() && attr(n, "initialConcentration").is_some() {
+                self.conversion_factor(n, 20617, out);
+                if nonempty(n, "initialAmount").is_some()
+                    && nonempty(n, "initialConcentration").is_some()
+                {
                     out.error(
                         n,
                         20609,
@@ -318,19 +347,45 @@ impl<'a> Index<'a> {
     pub(super) fn global_reference(
         &self,
         ci: Node,
-        law: Option<NodeId>,
+        law: Option<Node>,
+        derivative: bool,
         name: &str,
         out: &mut Report,
     ) -> bool {
-        if law.is_some_and(|id| self.locals.contains(&(id, name))) {
+        if law.is_some_and(|n| self.locals.contains(&(n.id(), name))) {
             return false;
         }
-        if self.global.get(name).is_some_and(|n| {
-            matches!(
-                n.tag_name().name(),
-                "parameter" | "species" | "compartment" | "reaction" | "speciesReference"
+        let global = self.global.get(name).copied();
+        let kind = global.map(|n| n.tag_name().name());
+        if derivative
+            && !matches!(
+                kind,
+                Some("parameter" | "species" | "compartment" | "speciesReference")
             )
-        }) {
+        {
+            out.error(ci, 10223, format!("'{name}' is not a valid rateOf target."));
+        }
+        if let Some(species) = global.filter(|n| n.has_tag_name("species")) {
+            if let Some(reaction) = law.and_then(|n| n.parent_element())
+                && !self.participants.contains(&(reaction.id(), name))
+            {
+                out.error(ci, 21121, format!("Species '{name}' is neither a reactant, product nor modifier of this reaction."));
+            }
+            if derivative
+                && !enabled(species, "hasOnlySubstanceUnits")
+                && let Some(compartment) = attr(species, "compartment")
+                && self
+                    .rules
+                    .get(compartment)
+                    .is_some_and(|r| r.has_tag_name("assignmentRule"))
+            {
+                out.error(ci, 10225, format!("rateOf cannot differentiate '{name}' when an assignment rule sets compartment '{compartment}'."));
+            }
+        }
+        if matches!(
+            kind,
+            Some("parameter" | "species" | "compartment" | "reaction" | "speciesReference")
+        ) {
             return true;
         }
         let code = if self.local_names.contains(name) {
@@ -379,15 +434,14 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     {
         out.error(model, 20204, "A model with species requires a compartment.");
     }
-    // Only references to names also used as local parameters can conflict.
-    // Avoid allocating an index for ordinary models without local parameters.
-    if !index.local_names.is_empty() {
+    // Kinetic laws and local shadowing both need the participants of the
+    // enclosing reaction. Flux-only models can skip this index.
+    if core.iter().any(|n| n.has_tag_name("kineticLaw")) {
         for &n in &core {
             if matches!(
                 n.tag_name().name(),
                 "speciesReference" | "modifierSpeciesReference"
             ) && let Some(id) = attr(n, "species")
-                && index.local_names.contains(id)
                 && let Some(reaction) = scope(n, "reaction")
             {
                 index.participants.insert((reaction, id));
@@ -399,7 +453,7 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     }
     let mut dependencies = Dependencies::new(&maths);
     for math in maths {
-        dependencies.check_math(math, &index, out);
+        dependencies.check_math(math, &index, v1, out);
     }
     dependencies.check_cycles(out);
     super::equations::check(model, &core, &index.global, &index.rules, before, out);

@@ -79,10 +79,19 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
                 report.error(root, missing, format!("Missing {package}:required."));
             }
         }
-        match ns {
-            COMP => comp::check(root, model, report),
-            DISTRIB => distrib(model, report),
-            _ => fbc::check(model, ns, report),
+        if ns == COMP {
+            comp::check(root, model, report);
+            continue;
+        }
+        // Each definition owns an independent symbol table. Check unused
+        // definitions too, before they can disappear during flattening.
+        let definitions = items(root, COMP, "listOfModelDefinitions", "modelDefinition");
+        for scope in std::iter::once(model).chain(definitions) {
+            if ns == DISTRIB {
+                distrib(scope, report);
+            } else {
+                fbc::check(scope, root.tag_name().namespace().unwrap(), ns, report);
+            }
         }
     }
 }
@@ -122,10 +131,15 @@ fn reference(
 }
 
 fn distrib(model: Node, report: &mut Report) {
-    for n in elements(model).filter(|n| {
-        n.tag_name().namespace() == Some(DISTRIB)
-            && matches!(n.tag_name().name(), "uncertParameter" | "uncertSpan")
-    }) {
+    for n in elements(model).filter(|n| n.tag_name().namespace() == Some(DISTRIB)) {
+        match n.tag_name().name() {
+            "uncertainty" => {
+                identifier(n, DISTRIB, "id", 1510302, report);
+                continue;
+            }
+            "uncertParameter" | "uncertSpan" => {}
+            _ => continue,
+        }
         for (name, code) in [
             ("id", 1510302),
             ("var", 1520306),

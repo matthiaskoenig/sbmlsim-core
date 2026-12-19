@@ -90,3 +90,57 @@ def test_explicit_comp_sources() -> None:
     assert report["hierarchy"]["status"] == "flattened"
     assert not report["hierarchy"]["report"]["findings"]
     assert request("validate", xml=xml, sources={"nested.xml": 0})["ok"] is False
+
+
+def test_package_document_and_expressions():
+    """Compare the typed Python calls with the WebAssembly byte contract."""
+    for op, text in [
+        ("parse_equation", "2 A -> B [M]"),
+        ("parse_unit", "mmol/l"),
+        ("formula_mathml", "piecewise(2, time < 5, 0)"),
+    ]:
+        assert request(op, text=text)["result"] == getattr(core, op)(text)
+    scoped = core.formula_mathml("pi + time", symbols=["pi"])
+    assert "csymbol" in scoped and "<pi" not in scoped
+    assert (
+        request("formula_mathml", text="pi + time", symbols=["pi"])["result"] == scoped
+    )
+    data = {
+        "id": "m",
+        "packages": {"comp": 1},
+        "level3_formulas": True,
+        "units": [{"id": "rate", "expression": "1/min"}],
+        "parameters": [
+            {
+                "id": "k",
+                "units": "rate",
+                "value": 1,
+                "meta_id": "meta_k",
+                "extensions": {
+                    "cv_terms": [
+                        {"qualifier": "bqbiol:is", "resources": ["urn:test:k"]}
+                    ]
+                },
+            }
+        ],
+        "extensions": {
+            "children": [
+                {
+                    "tag": "comp:listOfPorts",
+                    "children": [
+                        {
+                            "tag": "comp:port",
+                            "attributes": {"comp:id": "p", "comp:idRef": "k"},
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+    xml = core.build(data)
+    definition = core.decode_document(xml.encode())
+    assert definition == request("decode_document", xml=xml)["result"]
+    with pytest.raises(ValueError):
+        core.decode(xml)
+    assert "urn:test:k" in definition["parameters"][0]["extensions"]["annotation"]
+    assert core.decode_document(core.build(definition)) == definition

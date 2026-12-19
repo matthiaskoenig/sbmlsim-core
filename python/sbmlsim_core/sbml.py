@@ -12,3 +12,7 @@ summary = _native.summary
 decode = _native.decode
 validate = _native.validate
 run = _native.run
+decode_document = _native.decode_document
+parse_equation = _native.parse_equation
+parse_unit = _native.parse_unit
+formula_mathml = _native.formula_mathml

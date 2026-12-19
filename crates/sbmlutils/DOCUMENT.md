@@ -1,0 +1,75 @@
+# Package and metadata authoring
+
+Use `decode::document(xml)` in Rust, `decode_document(xml)` in Python or `decodeDocument(xml)` in JavaScript. The result uses the same fields as [build](BUILD.md). Keep the original `decode` for programs that only understand the strict Core subset. It rejects package documents so callers can fall back before losing content.
+
+## An editable definition
+
+```python
+import sbmlutils_core as core
+
+definition = {
+    "id": "sample",
+    "packages": {"comp": 1, "distrib": 1},
+    "parameters": [
+        {
+            "id": "k",
+            "meta_id": "meta_k",
+            "value": 2,
+            "units": "dimensionless",
+            "extensions": {
+                "notes": '<notes><body xmlns="http://www.w3.org/1999/xhtml"><p>Measured</p></body></notes>',
+                "children": [
+                    {
+                        "tag": "distrib:listOfUncertainties",
+                        "children": [
+                            {
+                                "tag": "distrib:uncertainty",
+                                "children": [
+                                    {
+                                        "tag": "distrib:uncertSpan",
+                                        "attributes": {
+                                            "distrib:type": "range",
+                                            "distrib:valueLower": "1",
+                                            "distrib:valueUpper": "3",
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+        }
+    ],
+    "extensions": {
+        "children": [
+            {
+                "tag": "comp:listOfPorts",
+                "children": [
+                    {
+                        "tag": "comp:port",
+                        "attributes": {"comp:id": "k_port", "comp:idRef": "k"},
+                    }
+                ],
+            }
+        ]
+    },
+}
+model = core.decode_document(core.build(definition))
+model["parameters"][0]["value"] = 2.5
+xml = core.build(model)
+```
+
+## Document conventions
+
+- Declare package versions in `packages`. Supported names are comp, distrib and groups Version 1 and FBC Versions 1 through 3. The writer derives namespaces and required flags. The reader resolves names by namespace URI and normalizes package prefixes. Use the canonical prefixes in definitions.
+- Attach `extensions` to the owning object. Use `document.extensions` for document-level children such as `comp:listOfModelDefinitions` and `comp:listOfExternalModelDefinitions`. Put `comp:listOfSubmodels` on the model. Inside a `comp:modelDefinition`, describe Core children with unprefixed tag and attribute names. Use `math` for a standalone MathML fragment.
+- `attributes` maps XML names to strings. For FBC, set `"fbc:strict": "false"` on the model and `"fbc:lowerFluxBound": "lb"` or `"fbc:upperFluxBound": "ub"` on a reaction. Encode gene associations, objectives and constraints as ordered `children` with `tag`, `attributes` and nested `children`. No package element accepts an arbitrary raw XML tag string. Validation of the full schema belongs to libSBML.
+- Set `extensions.lists.listOfParameters` to the metadata of the list itself. Use the same convention for the other Core lists. Unit factors take a nested `metadata` object. Document metadata, list metadata and element metadata have independent IDs.
+- The model ID may be omitted. Use JSON strings `"INF"`, `"-INF"` and `"NaN"` for non-finite initial quantities, sizes and parameter values. Supply `null` for unset stoichiometry. Omission defaults to one. In Version 2 the reader distinguishes a missing assignment expression from a literal zero.
+
+## Annotations
+
+Supply one complete `<annotation>` fragment or set `extensions.cv_terms` to an array such as `[{"qualifier":"bqbiol:is","resources":["https://identifiers.org/chebi:15377"]}]`. The latter requires a `meta_id` on the enclosing object. It writes the resources as given. Use the host to check registry identifiers. The decoder always returns raw annotation XML, including model history and application data. When changing a meta ID, also update RDF references to that ID.
+
+The decoder keeps complete notes and annotation fragments, adding inherited namespace bindings to their wrappers when required. Rebuilding normalizes surrounding whitespace, package prefixes, attribute order and numeric spellings. Use targeted edits on the original XML when exact source layout matters. Unsupported structures raise errors. Work with trusted input and validate the final XML in the intended environment. External files are never opened.

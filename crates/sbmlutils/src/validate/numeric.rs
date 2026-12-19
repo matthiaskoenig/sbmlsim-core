@@ -76,6 +76,16 @@ pub(super) fn real(text: &str) -> bool {
     number.is_nan() || (2.2250738585072053e-308..=1.797693134862315e308).contains(&number.abs())
 }
 
+pub(super) fn valid_metaid(text: &str) -> bool {
+    !text.is_empty()
+        && !text.bytes().enumerate().any(|(i, b)| {
+            b.is_ascii()
+                && !(b.is_ascii_alphabetic()
+                    || matches!(b, b'_' | b':')
+                    || i != 0 && (b.is_ascii_digit() || matches!(b, b'.' | b'-')))
+        })
+}
+
 fn record(node: Node, report: &mut Report) {
     let kind = node.tag_name().name();
     for a in node.attributes().filter(|a| a.namespace().is_none()) {
@@ -96,12 +106,7 @@ fn record(node: Node, report: &mut Report) {
             "metaid" => {
                 if text.is_empty() {
                     report.error(node, 10103, "Empty metaid.");
-                } else if text.bytes().enumerate().any(|(i, b)| {
-                    b.is_ascii()
-                        && !(b.is_ascii_alphabetic()
-                            || matches!(b, b'_' | b':')
-                            || i != 0 && (b.is_ascii_digit() || matches!(b, b'.' | b'-')))
-                }) {
+                } else if !valid_metaid(text) {
                     report.error(node, 10309, "Invalid XML ID syntax for metaid.");
                 }
             }

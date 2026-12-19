@@ -29,6 +29,12 @@ fn syntax(n: Node, out: &mut Report) {
             "portRef" => 1020706,
             "idRef" => 1020707,
             "unitRef" => 1020708,
+            "metaIdRef" => {
+                if !super::super::numeric::valid_metaid(a.value()) {
+                    out.error(n, 1020709, "Invalid XML ID syntax for comp:metaIdRef.");
+                }
+                continue;
+            }
             _ => continue,
         };
         if !valid_sid(a.value()) {

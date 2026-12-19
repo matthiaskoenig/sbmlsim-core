@@ -222,14 +222,14 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sbmlutils-core",
 ]
 
 [[package]]
 name = "sbmlutils-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pyo3",
  "sbmlsim-utils",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-python"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pyo3",
  "sbmlutils-core",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sbmlutils-core",
 ]

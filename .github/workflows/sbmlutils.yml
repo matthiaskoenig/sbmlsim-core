@@ -40,6 +40,7 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
           uv run --no-project --python 3.14 python scripts/release.py
           node js/test/types.mts
+          uv run --no-project --python 3.14 --with python-libsbml==5.22.0 python scripts/validation_reference.py dist/*/sbmlutils
       - uses: actions/upload-artifact@v7
         with:
           name: sbmlutils-core-linux

@@ -30,6 +30,10 @@ pub(super) fn check(
         .children()
         .any(|n| n.has_tag_name((COMP, "listOfSubmodels")))
     {
+        // A document can expose ports without instantiating any submodels.
+        if comp_errors {
+            location_warning(root, out);
+        }
         return;
     }
     let before = (out.findings.len(), out.warnings.len());
@@ -95,10 +99,14 @@ pub(super) fn check(
         }
     });
     if comp_errors || before != (out.findings.len(), out.warnings.len()) {
-        out.warning(
-            root,
-            1090106,
-            "Locations for instantiated elements may differ from the original source.",
-        );
+        location_warning(root, out);
     }
+}
+
+fn location_warning(root: Node, out: &mut Report) {
+    out.warning(
+        root,
+        1090106,
+        "Locations for instantiated elements may differ from the original source.",
+    );
 }

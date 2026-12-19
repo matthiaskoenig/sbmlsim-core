@@ -36,3 +36,14 @@ if (hierarchy?.status === "flattened") {
   const flat: ValidationReport = hierarchy.report;
   if (flat.complete) throw new Error("Unexpected complete report");
 }
+
+const extended: Model = {
+  ...model,
+  level3_formulas: true,
+  packages: { fbc: 3 },
+  extensions: { attributes: { "fbc:strict": "false" } },
+  units: [{ id: "per_min", factors: sbml.parseUnit("1/min") }],
+  reactions: [{ id: "loss", ...sbml.parseEquation("s ->"), math: sbml.formulaMathML("k*s") }],
+};
+const extendedResult: Model = sbml.decodeDocument(sbml.build(extended));
+if (extendedResult.packages?.fbc !== 3) throw new Error("Missing FBC declaration");
