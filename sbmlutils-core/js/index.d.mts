@@ -1,4 +1,19 @@
+export interface PackageElement {
+  tag: string;
+  attributes?: Readonly<Record<string, string>>;
+  children?: readonly PackageElement[];
+  math?: string;
+  notes?: string;
+  annotation?: string;
+}
+
+export interface Extensions extends Omit<PackageElement, "tag" | "math"> {
+  lists?: Readonly<Record<string, Metadata>>;
+  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
+}
+
 export interface Metadata {
+  extensions?: Extensions;
   id?: string;
   name?: string;
   meta_id?: string;
@@ -9,14 +24,16 @@ interface Named extends Metadata {
   id: string;
 }
 
+export type SbmlNumber = number | "INF" | "-INF" | "NaN";
+
 export interface Parameter extends Named {
-  value?: number;
+  value?: SbmlNumber;
   units?: string;
   constant?: boolean;
 }
 
 export interface Compartment extends Named {
-  size?: number;
+  size?: SbmlNumber;
   spatial_dimensions?: number;
   units?: string;
   constant?: boolean;
@@ -24,8 +41,8 @@ export interface Compartment extends Named {
 
 export interface Species extends Named {
   compartment: string;
-  initial_amount?: number;
-  initial_concentration?: number;
+  initial_amount?: SbmlNumber;
+  initial_concentration?: SbmlNumber;
   substance_units?: string;
   conversion_factor?: string;
   constant?: boolean;
@@ -38,11 +55,19 @@ interface Modifier extends Metadata {
 }
 
 interface Reference extends Modifier {
-  stoichiometry?: number;
+  stoichiometry?: number | null;
   constant?: boolean;
 }
 
+export interface ParsedEquation {
+  reversible: boolean;
+  reactants: Reference[];
+  products: Reference[];
+  modifiers: Modifier[];
+}
+
 export interface Reaction extends Named {
+  equation?: string;
   compartment?: string;
   reversible?: boolean;
   reactants?: readonly Reference[];
@@ -63,20 +88,26 @@ export interface Event extends Metadata {
   use_values_from_trigger_time?: boolean;
   delay?: string;
   priority?: string;
-  assignments?: readonly (Metadata & { variable: string; math: string })[];
+  assignments?: readonly (Metadata & { variable: string; math?: string })[];
 }
 
+export interface UnitFactor { metadata?: Metadata; kind: string; exponent?: number; scale?: number; multiplier?: number }
+
 export interface UnitDefinition extends Named {
-  factors: readonly { kind: string; exponent?: number; scale?: number; multiplier?: number }[];
+  factors?: readonly UnitFactor[];
+  expression?: string;
 }
 
 export type Rule = Metadata & (
-  | { kind: "assignment" | "rate"; variable: string; math: string }
-  | { kind: "algebraic"; math: string }
+  | { kind: "assignment" | "rate"; variable: string; math?: string }
+  | { kind: "algebraic"; math?: string }
 );
 
-export interface Model extends Named {
+export interface Model extends Metadata {
   version?: 1 | 2;
+  packages?: { comp?: 1; groups?: 1; distrib?: 1; fbc?: 1 | 2 | 3 };
+  document?: Metadata;
+  level3_formulas?: boolean;
   document_notes?: string;
   time_units?: string;
   length_units?: string;
@@ -90,7 +121,7 @@ export interface Model extends Named {
   species?: readonly Species[];
   parameters?: readonly Parameter[];
   functions?: readonly (Named & { arguments?: readonly string[]; math: string })[];
-  assignments?: readonly (Metadata & { symbol: string; math: string })[];
+  assignments?: readonly (Metadata & { symbol: string; math?: string })[];
   rules?: readonly Rule[];
   constraints?: readonly (Metadata & { math: string; message?: string })[];
   reactions?: readonly Reaction[];
@@ -139,14 +170,18 @@ export type Request = { contract?: "sbmlutils/1" } & (
   | { op: "merge"; models: readonly Model[] }
   | { op: "edit"; xml: string; edits: readonly Edit[] }
   | { op: "inspect"; xml: string }
-  | { op: "decode"; xml: string }
+  | { op: "decode" | "decode_document"; xml: string }
+  | { op: "parse_equation" | "parse_unit"; text: string }
+  | { op: "formula_mathml"; text: string; symbols?: readonly string[] }
   | { op: "validate"; xml: string; sources?: Readonly<Record<string, string>> }
   | { op: "summary"; xml: string }
 );
 
 export type Result<T extends Request> = T extends { op: "summary" } ? Summary :
   T extends { op: "validate" } ? ValidationReport :
-  T extends { op: "decode" } ? DecodedModel :
+  T extends { op: "decode" | "decode_document" } ? DecodedModel :
+  T extends { op: "parse_equation" } ? ParsedEquation :
+  T extends { op: "parse_unit" } ? UnitFactor[] :
   T extends { op: "inspect" } ? Inspection : string;
 
 export interface SbmlUtils {
@@ -155,6 +190,10 @@ export interface SbmlUtils {
   edit(xml: string, edits: readonly Edit[]): string;
   inspect(xml: string): Inspection;
   decode(xml: string): DecodedModel;
+  decodeDocument(xml: string): DecodedModel;
+  parseEquation(text: string): ParsedEquation;
+  parseUnit(text: string): UnitFactor[];
+  formulaMathML(text: string, symbols?: readonly string[]): string;
   validate(xml: string, sources?: Readonly<Record<string, string>>): ValidationReport;
   summary(xml: string): Summary;
   run<T extends Request>(request: T): Result<T>;
@@ -185,7 +224,7 @@ interface InspectedElement {
   package_attributes?: { namespace: string | null; name: string; value: string }[];
 }
 
-type Scalar = number | "INF" | "-INF" | "NaN" | null;
+type Scalar = SbmlNumber | null;
 type Inspected<T> = InspectedElement & {
   [K in Exclude<keyof T, keyof Named>]-?: Required<T>[K] extends number ? Scalar : Required<T>[K] | null;
 };

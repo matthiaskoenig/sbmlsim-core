@@ -141,8 +141,19 @@ fn association(n: Node, ns: &str, out: &mut Report) {
     }
 }
 
-pub(super) fn check(model: Node, ns: &str, report: &mut Report) {
-    let core = model.tag_name().namespace().unwrap();
+fn attributes(node: Node, ns: &str, allowed: &[&str], code: u32, report: &mut Report) {
+    for a in node.attributes().filter(|a| a.namespace() == Some(ns)) {
+        if !matches!(a.name(), "id" | "name") && !allowed.contains(&a.name()) {
+            report.error(
+                node,
+                code,
+                format!("Unexpected fbc:{} attribute.", a.name()),
+            );
+        }
+    }
+}
+
+pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
     let parameters: HashMap<_, _> = items(model, core, "listOfParameters", "parameter")
         .filter_map(|n| Some((attr(n, "id")?, n)))
         .collect();
@@ -155,6 +166,7 @@ pub(super) fn check(model: Node, ns: &str, report: &mut Report) {
     if ns == FBC1 {
         legacy_bounds(model, &reactions, report);
     } else {
+        attributes(model, ns, &["strict"], 2010100, report);
         enumeration(
             model,
             ns,
@@ -173,6 +185,7 @@ pub(super) fn check(model: Node, ns: &str, report: &mut Report) {
     let mut labels = HashSet::new();
     let mut genes = HashSet::new();
     for gene in items(model, ns, "listOfGeneProducts", "geneProduct") {
+        attributes(gene, ns, &["label", "associatedSpecies"], 2021203, report);
         required(gene, ns, "id", 2021203, report);
         required(gene, ns, "label", 2021203, report);
         identifier(gene, ns, "id", 10310, report);
@@ -197,6 +210,7 @@ pub(super) fn check(model: Node, ns: &str, report: &mut Report) {
     }
     let mut objective_ids = HashSet::new();
     for list in children(model, ns, "listOfObjectives") {
+        attributes(list, ns, &["activeObjective"], 2020206, report);
         required(list, ns, "activeObjective", 2020207, report);
         identifier(list, ns, "activeObjective", 2020207, report);
         reference(
@@ -208,6 +222,7 @@ pub(super) fn check(model: Node, ns: &str, report: &mut Report) {
             report,
         );
         for objective in children(list, ns, "objective") {
+            attributes(objective, ns, &["type"], 2020503, report);
             required(objective, ns, "id", 2020503, report);
             identifier(objective, ns, "id", 2010302, report);
             if let Some(id) = objective.attribute((ns, "id"))
@@ -242,6 +257,12 @@ pub(super) fn check(model: Node, ns: &str, report: &mut Report) {
                 );
             }
             for flux in items(objective, ns, "listOfFluxObjectives", "fluxObjective") {
+                let allowed: &[&str] = if ns == FBC3 {
+                    &["reaction", "coefficient", "variableType", "reaction2"]
+                } else {
+                    &["reaction", "coefficient"]
+                };
+                attributes(flux, ns, allowed, 2020603, report);
                 required(flux, ns, "reaction", 2020603, report);
                 identifier(flux, ns, "reaction", 2020605, report);
                 required(flux, ns, "coefficient", 2020603, report);
@@ -356,13 +377,22 @@ pub(super) fn check(model: Node, ns: &str, report: &mut Report) {
         .filter_map(|n| attr(n, "symbol"))
         .collect();
     for reaction in items(model, core, "listOfReactions", "reaction") {
+        attributes(
+            reaction,
+            ns,
+            &["lowerFluxBound", "upperFluxBound"],
+            2020702,
+            report,
+        );
         unique_list(reaction, ns, "geneProductAssociation", 2020701, report);
         for tree in children(reaction, ns, "geneProductAssociation") {
+            attributes(tree, ns, &[], 2020803, report);
             for gene in elements(tree).filter(|n| n.tag_name().namespace() == Some(ns)) {
                 association(gene, ns, report);
                 if !gene.has_tag_name((ns, "geneProductRef")) {
                     continue;
                 }
+                attributes(gene, ns, &["geneProduct"], 2020903, report);
                 required(gene, ns, "geneProduct", 2020903, report);
                 identifier(gene, ns, "geneProduct", 2020904, report);
                 reference(

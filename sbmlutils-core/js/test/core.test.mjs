@@ -164,3 +164,26 @@ test("validate a hierarchy using only supplied XML, including an opaque URL", as
   assert.equal(sbml.validate(xml, { [url]: "<" }).hierarchy.status, "failed");
   assert.throws(() => sbml.validate(xml, { [url]: 42 }), SbmlError);
 });
+
+test("package definitions and Level 3 expressions work without a host parser", async () => {
+  const sbml = await createSbmlUtils(module);
+  assert.equal(sbml.parseEquation("2 A -> B [E]").reactants[0].stoichiometry, 2);
+  assert.equal(sbml.parseUnit("1/min")[0].multiplier, 60);
+  assert.match(sbml.formulaMathML("pi + time", ["pi"]), /<ci>\s*pi\s*<\/ci>/);
+  const xml = sbml.build({
+    id: "m", packages: { fbc: 2 }, level3_formulas: true,
+    extensions: { attributes: { "fbc:strict": "false" } },
+    parameters: [{ id: "bound", value: "INF" }],
+    units: [{ id: "rate", expression: "1/min" }],
+    reactions: [{ id: "r", equation: "2 A -> B [E]", math: "piecewise(1, time < 1, 0)",
+      extensions: { attributes: { "fbc:upperFluxBound": "bound" } } }],
+  });
+  const doc = sbml.decodeDocument(xml);
+  assert.equal(doc.parameters[0].value, "INF");
+  assert.equal(doc.reactions[0].extensions.attributes["fbc:upperFluxBound"], "bound");
+  assert.equal(doc.reactions[0].reactants[0].stoichiometry, 2);
+  assert.match(doc.reactions[0].math, /<piecewise>/);
+  assert.deepEqual(sbml.decodeDocument(sbml.build(doc)), doc);
+  assert.throws(() => sbml.parseEquation("not an equation"), SbmlError);
+  assert.throws(() => sbml.parseUnit("invalid_unit"), SbmlError);
+});

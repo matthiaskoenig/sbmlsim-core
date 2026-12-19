@@ -2,6 +2,8 @@
 
 SBML authoring, editing and inspection for Rust, Python and WebAssembly. The implementation lives in the `sbmlsim-utils` crate of **sbmlsim-core**. This workspace provides one versioned interface, a command-line executable, a PyO3 wheel and a [JavaScript module with TypeScript declarations](js/README.md).
 
+See [package and metadata authoring](../crates/sbmlutils/DOCUMENT.md), [reaction equations and units](../crates/sbmlutils/EXPRESSIONS.md) and [Level 3 formulas](../crates/sbmlutils/FORMULA.md). Pass `equation` on a reaction or `expression` on a unit definition to use the parsers directly in the builder. Package and document metadata are supported by `build` and `decode_document`. Merging package definitions is unsupported.
+
 ## Local build
 
 Build from the `sbmlutils-core/` directory in the sbmlsim-core repository. This workspace has its own release version and lockfile. It uses four sibling crates from the same commit and needs neither the simulator nor its solver submodules. Use Rust 1.100.1, Python 3.12 or newer and Node.js 24 or newer. The Python source distribution includes the required Rust sources.
@@ -19,7 +21,7 @@ npm --prefix js run build
 npm --prefix js test
 ```
 
-For a release build, run `python scripts/release.py` from this directory. The script packages the wheel, source distribution, npm module with embedded WebAssembly, and command line in `dist/0.1.0/` and writes SHA-256 checksums. It does not publish to registries.
+For a release build, run `python scripts/release.py` from this directory. The script packages the wheel, source distribution, npm module with embedded WebAssembly, and command line in `dist/0.2.0/` and writes SHA-256 checksums. It does not publish to registries.
 
 For the high-level Python integration, install the resulting wheel in the sbmlutils environment **after** syncing its locked dependencies. The simulation wheel built from this checkout exposes the same interface as `from sbmlsim_core import sbml as core`. You need only one of these providers. See the sbmlutils performance guide for `use_rust()`, fallbacks, benchmarks and validation.
 
@@ -65,6 +67,10 @@ echo '{"contract":"sbmlutils/1","op":"build","model":{"id":"m"}}' | cargo run -q
 | `build` | `model` | Level 3 Version 1 or 2 Core XML |
 | `merge` | nonempty `models` with matching versions | XML after combining definitions in order |
 | `edit` | `xml`, array of `edits` | XML with only the targeted source spans changed |
+| `decode_document` | `xml` | Buildable definition with comp, FBC, distrib, groups and metadata |
+| `parse_equation` | `text` | Structured participants, modifiers and reversibility |
+| `parse_unit` | `text` | Ordered unit factors |
+| `formula_mathml` | `text`, optional `symbols` | Standalone Level 3 MathML |
 | `decode` | `xml` | A buildable Core definition with MathML, or an error for unsupported content |
 | `validate` | `xml`, optional `sources` map | Partial `sbml-core/1` report with findings, skipped checks and truncation status |
 | `inspect` | `xml` | Queryable fields and presentation formulas, unsuitable for rebuilding |
@@ -74,6 +80,6 @@ A successful `validate` request means the checker ran. Inspect the returned find
 
 Successful envelopes contain `{"ok":true,"result":...}`. A failure contains `{"ok":false,"error":{"kind":"unsupported","message":"..."}}`. Other kinds are `request`, `invalid` and `limit`. The byte interface limits requests to 64 MiB and serialized responses to 128 MiB. Use trusted inputs and isolate resource-intensive work in a worker.
 
-See `../crates/sbmlutils/BUILD.md` for model fields and expression syntax and `EDITS.md` for the six edits. Use explicit MathML for full SBML expressions. Short infix expressions use the Level 1 grammar. A merge appends lists, takes scalar fields from the final model and replaces duplicate unit definitions at their first position. Resolve other identifier collisions before merging.
+See `../crates/sbmlutils/BUILD.md` for model fields and expression syntax and `EDITS.md` for the six edits. Use explicit MathML for full SBML expressions. Set `level3_formulas` for model-aware Level 3 infix expressions. The default grammar remains Level 1. A merge appends lists, takes scalar fields from the final model and replaces duplicate unit definitions at their first position. Resolve other identifier collisions before merging.
 
-The decoder deliberately rejects extensions, unrepresentable metadata and other unsupported content. Keep the original file for preservation. Edits can retain package data in place without interpreting its meaning. No file or external model resolution is performed by these operations.
+The strict `decode` operation rejects package extensions. Use `decode_document` for package and metadata authoring. Keep the original file for preservation. Edits can retain package data in place without interpreting its meaning. No file or external model resolution is performed by these operations.

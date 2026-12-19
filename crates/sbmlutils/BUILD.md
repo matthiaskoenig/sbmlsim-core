@@ -21,13 +21,15 @@ Deserialize JSON into `sbmlsim_utils::build::Model` and call `build::write(&mode
 }
 ```
 
+See [package and metadata authoring](DOCUMENT.md) for the extended document schema. Set `level3_formulas` to true for the [Level 3 grammar](FORMULA.md). Supply `equation` on reactions instead of participant arrays or `expression` on unit definitions instead of factors to use the [factory expression parsers](EXPRESSIONS.md).
+
 ## Fields
 
-Unknown keys fail deserialization. Arrays default to empty. Named objects require an `id` and accept optional `name`, `meta_id` and integer `sbo_term` (0 through 9999999). The model is named. Its `version` defaults to 2 and can also be 1. Optional model attributes include `time_units`, `length_units`, `area_units`, `volume_units`, `extent_units`, `substance_units` and `conversion_factor`. Optional `document_notes` takes a standalone XHTML body with the namespace `http://www.w3.org/1999/xhtml`. This is trusted markup. Sanitize it before displaying it in a browser.
+Unknown keys fail deserialization. Arrays default to empty. Named objects require an `id` and accept optional `name`, `meta_id` and integer `sbo_term` (0 through 9999999). The model ID is optional in the extended builder. Its `version` defaults to 2 and can also be 1. Optional model attributes include `time_units`, `length_units`, `area_units`, `volume_units`, `extent_units`, `substance_units` and `conversion_factor`. Optional `document_notes` takes a standalone XHTML body with the namespace `http://www.w3.org/1999/xhtml`. This is trusted markup. Sanitize it before displaying it in a browser.
 
 | Model array | Named | Required fields per entry | Optional fields and defaults |
 | --- | --- | --- | --- |
-| units | yes | factors (nonempty array) | Each factor requires kind and accepts exponent (1), scale (integer 0), multiplier (1) |
+| units | yes | factors (nonempty array) or expression | Each factor requires kind and accepts exponent (1), scale (integer 0), multiplier (1) |
 | compartments | yes | | size, spatial_dimensions, units, constant (true) |
 | species | yes | compartment | initial_amount or initial_concentration, substance_units, conversion_factor, constant (false), boundary_condition (false), has_only_substance_units (false) |
 | parameters | yes | | value, units, constant (true) |
@@ -50,4 +52,4 @@ Version 1 accepts only `meta_id` and `sbo_term` on these expression elements and
 
 Use a standalone MathML `<math xmlns="http://www.w3.org/1998/Math/MathML">...</math>` string containing one expression for any math, trigger, delay or priority. Omit the XML declaration. Functions in this form require a lambda including the bound variables and no separate arguments. Use this form for time and other special symbols, piecewise expressions and numbers with units.
 
-Short infix strings use the SBML Level 1 grammar from `sbmlsim_sbml::formula`. Use `gt(x,y)` for comparisons. Powers associate to the left, signs bind before powers, `log(x)` is natural log and `time` is an ordinary identifier. Unrecognized calls become user function calls. Supply function arguments separately for infix bodies. The infix parser accepts at most 16384 bytes and a combined total of 64 opening parentheses and arithmetic operators per expression.
+By default, short infix strings use the SBML Level 1 grammar from `sbmlsim_sbml::formula`. Use `gt(x,y)` for comparisons. Powers associate to the left, signs bind before powers, `log(x)` is natural log and `time` is an ordinary identifier. Unrecognized calls become user function calls. Supply function arguments separately for infix bodies. The infix parser accepts at most 16384 bytes and a combined total of 64 opening parentheses and arithmetic operators per expression.

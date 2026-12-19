@@ -438,3 +438,46 @@ fn legacy_flux_bound_direction() {
         vec![2020407, 2020403]
     );
 }
+
+#[test]
+fn package_attributes_and_scoped_definitions() {
+    cases(
+        FBC,
+        &[
+            (
+                r#"f:strict="true""#,
+                r#"f:strict="true" f:typo="x""#,
+                2010100,
+            ),
+            (
+                r#"f:lowerFluxBound="lo""#,
+                r#"f:lowerFluxBound="lo" f:typo="x""#,
+                2020702,
+            ),
+            (
+                r#"f:type="maximize""#,
+                r#"f:type="maximize" f:typo="x""#,
+                2020503,
+            ),
+            (
+                r#"f:coefficient="1""#,
+                r#"f:coefficient="1" f:reaction2="R""#,
+                2020603,
+            ),
+        ],
+    );
+    assert_eq!(
+        codes(&COMP.replace("c:idRef=\"p\"", "c:metaIdRef=\"bad id\"")),
+        [1020709, 1020704]
+    );
+    let doc=COMP.replace("<sbml ",r#"<sbml xmlns:f="http://www.sbml.org/sbml/level3/version1/fbc/version2" f:required="false" "#)
+        .replace("<model ",r#"<model f:strict="false" "#);
+    assert!(codes(&doc).contains(&2020209));
+    let definition=doc.replace("id=\"def\"/>",r#"id="def" f:strict="true"><listOfReactions><reaction id="r" reversible="true" fast="false" f:lowerFluxBound="p" f:upperFluxBound="p"/></listOfReactions></c:modelDefinition>"#);
+    // p belongs only to the parent model.
+    let errors = codes(&definition);
+    assert!(
+        errors.contains(&2020705) && errors.contains(&2020706),
+        "{errors:?}"
+    );
+}

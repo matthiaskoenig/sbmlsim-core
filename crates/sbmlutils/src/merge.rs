@@ -29,6 +29,24 @@ pub fn definitions(models: Vec<Model>) -> Result<Model> {
                 "cannot merge different SBML versions".into(),
             ));
         }
+        if merged.level3_formulas != next.level3_formulas {
+            return Err(Error::Unsupported(
+                "cannot merge different formula grammars".into(),
+            ));
+        }
+        // Appending core lists cannot reconcile document-wide objectives,
+        // model definitions, histories or annotation targets.
+        if !merged.packages.is_empty()
+            || !next.packages.is_empty()
+            || merged.extensions.is_some()
+            || next.extensions.is_some()
+            || merged.document.is_some()
+            || next.document.is_some()
+        {
+            return Err(Error::Unsupported(
+                "merge requires plain Core definitions".into(),
+            ));
+        }
         collect(&mut next);
         // Keep the new scalar fields and move each accumulated list forward.
         macro_rules! append {

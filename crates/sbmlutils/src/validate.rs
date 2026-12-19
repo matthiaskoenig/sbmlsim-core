@@ -190,6 +190,11 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
     schema::check(root, model, &mut report);
     numeric::check(root, model, &mut report);
     symbols::check(root, model, &mut report);
+    // A participant-free L3V1 reaction fails structural consistency before
+    // libSBML runs the MathML consistency pass. Keep XML reader errors.
+    if report.findings.iter().any(|f| f.code == 21101) {
+        report.findings.retain(|f| !matches!(f.code, 10208..=10218));
+    }
     let first_unit = report.findings.len();
     if report
         .findings
@@ -213,6 +218,14 @@ fn document(xml: &str, sources: Option<&HashMap<String, String>>) -> Result<Repo
         report
             .skipped
             .push("unit analysis after conflicting equations");
+    } else if report
+        .findings
+        .iter()
+        .any(|f| matches!(f.code, 10213 | 10223..=10225 | 20705 | 21101 | 21121))
+    {
+        report
+            .skipped
+            .push("unit analysis after invalid math or symbol use");
     } else if report
         .findings
         .iter()

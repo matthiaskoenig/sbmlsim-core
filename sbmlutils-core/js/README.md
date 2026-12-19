@@ -2,6 +2,8 @@
 
 A dependency-free ESM adapter for the Rust SBML engine. The same import-free WebAssembly binary runs in modern browsers, workers and Node.js.
 
+Use `decodeDocument(xml)` to retain supported package declarations, nested elements, XHTML and RDF in a buildable definition. The original `decode(xml)` remains strict. The new `parseEquation("A -> B [M]")`, `parseUnit("1/min")` and `formulaMathML("pi + time", ["pi"])` methods also work directly in a browser. Use `level3_formulas: true` to resolve formulas in model scope while building.
+
 From this directory, run `npm run build` and `npm test`. The build uses the workspace's locked dependencies offline. Fetch them with `cargo fetch --locked` from the workspace root first and install the `wasm32-unknown-unknown` Rust target. No npm install is needed.
 
 ```js

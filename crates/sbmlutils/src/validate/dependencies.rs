@@ -96,6 +96,7 @@ impl<'a> Dependencies<'a> {
         &mut self,
         math: Element<'a>,
         index: &super::symbols::Index,
+        v1: bool,
         out: &mut Report,
     ) {
         let Some(owner) = math.parent_element() else {
@@ -120,7 +121,7 @@ impl<'a> Dependencies<'a> {
                 }
             }
         }
-        let law = owner.has_tag_name("kineticLaw").then(|| owner.id());
+        let law = owner.has_tag_name("kineticLaw").then_some(owner);
         for ci in math
             .descendants()
             .filter(|n| n.has_tag_name((MATHML_NS, "ci")))
@@ -161,13 +162,16 @@ impl<'a> Dependencies<'a> {
                 }
                 continue;
             } else {
-                if !index.global_reference(ci, law, name, out) {
+                let derivative = rate_of(ci);
+                if !index.global_reference(ci, law, !v1 && derivative, name, out) {
                     continue;
                 }
                 let value = self.positions.get(&(Kind::Value, name)).copied();
-                if rate_of(ci) {
-                    if value
-                        .is_some_and(|i| self.definitions[i].owner.has_tag_name("assignmentRule"))
+                if derivative {
+                    if !v1
+                        && value.is_some_and(|i| {
+                            self.definitions[i].owner.has_tag_name("assignmentRule")
+                        })
                         && source != value
                     {
                         out.error(

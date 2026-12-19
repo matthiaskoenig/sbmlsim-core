@@ -2,8 +2,12 @@
 pub mod build;
 pub mod decode;
 pub mod edit;
+pub mod equation;
+pub mod extensions;
+pub mod formula;
 pub mod inspect;
 pub mod merge;
+pub mod unit_expression;
 pub mod validate;
 
 /// Failures at the document boundary.

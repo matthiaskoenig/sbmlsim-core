@@ -1,5 +1,8 @@
 //! Versioned byte interface shared by the Python, CLI and WebAssembly hosts.
-pub use sbmlsim_utils::{Error, MAX_INPUT, Result, build, decode, edit, inspect, merge, validate};
+pub use sbmlsim_utils::{
+    Error, MAX_INPUT, Result, build, decode, edit, equation, extensions, formula, inspect, merge,
+    unit_expression, validate,
+};
 use serde_json::{Value, json};
 
 pub const CONTRACT: &str = "sbmlutils/1";
@@ -51,7 +54,31 @@ fn execute(input: &[u8]) -> Result<Value> {
     let op = fields
         .remove("op")
         .ok_or_else(|| Error::Request("missing op".into()))?;
-    let result = if op == "build" {
+    let result = if matches!(
+        op.as_str(),
+        Some("parse_equation" | "parse_unit" | "formula_mathml")
+    ) {
+        let Some(Value::String(text)) = fields.remove("text") else {
+            return Err(Error::Request("expected text string".into()));
+        };
+        match op.as_str() {
+            Some("parse_equation") => {
+                serde_json::to_value(equation::parse(&text)?).map_err(request_error)?
+            }
+            Some("parse_unit") => {
+                serde_json::to_value(unit_expression::parse(&text)?).map_err(request_error)?
+            }
+            _ => {
+                let symbols: Vec<String> = fields
+                    .remove("symbols")
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(request_error)?
+                    .unwrap_or_default();
+                Value::String(formula::mathml(&text, &symbols)?)
+            }
+        }
+    } else if op == "build" {
         let model = fields
             .remove("model")
             .ok_or_else(|| Error::Request("missing model".into()))?;
@@ -81,6 +108,7 @@ fn execute(input: &[u8]) -> Result<Value> {
             }
             Some("summary") => inspect::summary(&xml)?,
             Some("inspect") => inspect::inspect(&xml)?,
+            Some("decode_document") => decode::document(&xml)?,
             Some("decode") => decode::decode(&xml)?,
             Some("edit") => {
                 let changes = fields
@@ -141,6 +169,13 @@ pub fn query(operation: &str, xml: &str) -> Result<Vec<u8>> {
         "validate" => return serde_json::to_vec(&validate::validate(xml)?).map_err(request_error),
         "inspect" => inspect::inspect(xml)?,
         "summary" => inspect::summary(xml)?,
+        "decode_document" => decode::document(xml)?,
+        "parse_equation" => {
+            return serde_json::to_vec(&equation::parse(xml)?).map_err(request_error);
+        }
+        "parse_unit" => {
+            return serde_json::to_vec(&unit_expression::parse(xml)?).map_err(request_error);
+        }
         "decode" => decode::decode(xml)?,
         _ => return Err(Error::Request("unknown query".into())),
     };

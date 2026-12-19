@@ -32,6 +32,6 @@ Core expressions and expressions in `comp:modelDefinition` use the same checks. 
 
 The Version 1 pass distinguishes numeric and Boolean values where it can infer their types locally. Calls to user functions and bound identifiers can have unknown types. Version 2 permits implicit conversion between numbers and Booleans. A nested expression depth of 96 stops this walk and adds a skipped check to the report. The pass reads the expression of `semantics` and leaves annotation payloads untouched.
 
-The checks do not cover the full MathML grammar, package operators, inference across function definitions or all follow-on diagnostics for malformed structures. In particular, libSBML can stop checking a Version 1 kinetic law when its reaction lacks participants. Rust can report additional findings on the kinetic law. The reference can also report a condition-type error for a second `otherwise` branch that Rust does not infer.
+The checks do not cover the full MathML grammar, package operators, inference across function definitions or all follow-on diagnostics for malformed structures. In particular, libSBML can stop checking a Version 1 kinetic law when its reaction lacks participants. Rust can report additional findings on the kinetic law. The Version 1 pass checks an additional `otherwise` value in the condition slot used by libSBML.
 
 Run `cargo test --locked -p sbmlsim-utils --test validation_schema` from sbmlsim-core.

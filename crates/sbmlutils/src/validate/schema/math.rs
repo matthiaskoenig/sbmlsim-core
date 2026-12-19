@@ -125,7 +125,13 @@ impl Math<'_> {
         let logical = matches!(name, Some("and" | "or" | "xor" | "not" | "implies"));
         let relational = matches!(name, Some("eq" | "neq" | "lt" | "leq" | "gt" | "geq"));
         let mut arithmetic_mismatch = false;
+        let mut invalid_derivative = false;
         for arg in elements {
+            if !self.v1 && name == Some("rateOf") && count == 0 && !arg.has_tag_name("ci") {
+                self.report
+                    .error(arg, 10223, "rateOf requires a single ci argument.");
+                invalid_derivative = true;
+            }
             count += 1;
             let kind = self.expression(arg, depth + 1);
             if self.v1 {
@@ -151,7 +157,10 @@ impl Math<'_> {
         }
         let Some(name) = name else { return Unknown };
         let wrong_count = arity(name, count) == Some(false);
-        if wrong_count {
+        if invalid_derivative {
+            self.report
+                .error(node, 10218, "rateOf requires one symbol as its operand.");
+        } else if wrong_count {
             self.report.error(
                 node,
                 10218,
@@ -169,6 +178,7 @@ impl Math<'_> {
 
     fn piecewise(&mut self, node: Node, depth: usize) -> Kind {
         let mut first = None;
+        let mut otherwise = false;
         for part in node.children().filter(Node::is_element) {
             self.attributes(part);
             let piece = match part.tag_name().name() {
@@ -188,6 +198,19 @@ impl Math<'_> {
             }
             if let Some(value) = value {
                 let k = self.expression(value, depth + 1);
+                // libSBML reads the operands of piecewise in pairs. A
+                // second otherwise fills the preceding condition slot.
+                if !piece && otherwise {
+                    if self.v1 && k == Number {
+                        self.report.error(
+                            value,
+                            10213,
+                            "Duplicate otherwise in piecewise condition position.",
+                        );
+                    }
+                    continue;
+                }
+                otherwise = !piece;
                 if self.v1 && k != Unknown && first.is_some_and(|prev| prev != Unknown && prev != k)
                 {
                     self.report

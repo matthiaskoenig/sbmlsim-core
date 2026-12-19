@@ -2,7 +2,7 @@
 
 The `sbml-core/1` profile checks a subset of package references and attributes. An empty report cannot establish validity. Run libSBML on the final artifact with the intended external model resolution policy. The Rust pass only examines the incoming XML and never opens files or fetches URLs.
 
-The pass selects packages by namespace URI on the document root. Prefixes are arbitrary. It checks the package-specific value of `required` and selected element attributes. Full package schema validation remains outside its scope. The tests compare individual diagnostic codes with libSBML 5.22.0 on small Level 3 models with targeted changes.
+The pass selects packages by namespace URI on the document root. Prefixes are arbitrary. It checks the package-specific value of `required` and selected element attributes. FBC and distrib checks also run in each internal comp model definition, using that definition's own Core objects. Full package schema validation remains outside its scope. The tests compare individual diagnostic codes with libSBML 5.22.0 on small Level 3 models with targeted changes.
 
 | Scope | Checks | libSBML codes |
 | --- | --- | --- |
@@ -10,13 +10,14 @@ The pass selects packages by namespace URI on the document root. Prefixes are ar
 | FBC v1 | Legacy flux bound attributes, reaction references, operation, value and conflicting bounds on the same side | 2020403, 2020404, 2020406 through 2020409 |
 | FBC | Objective ID and type, coefficient, reaction references, charge and chemical formula syntax | 2010301, 2010302, 2020302, 2020303, 2020503, 2020505, 2020506, 2020603, 2020605 through 2020608 |
 | FBC v2 and v3 | Strict mode flag, global lower and upper flux bound parameter references, gene association cardinality and identifiers | 2020209, 2020210, 2020701, 2020703 through 2020706, 2020805, 2020903, 2020904, 2021003, 2021103, 2021203 |
+| FBC v2 and v3 | Unexpected package attributes on models, reactions, objectives, flux objectives and gene associations | 2010100, 2020206, 2020503, 2020603, 2020702, 2020803, 2020903, 2021203 |
 | FBC strict mode | Presence of both bounds, constant parameters, numeric values, initial assignments, signed infinities, bound order, species reference constancy and finite stoichiometry | 2020707 through 2020715 |
 | FBC v2 and v3 | Active objective, flux objective reaction, gene product references, duplicate gene labels and associated species | 2020208, 2020606, 2020908, 2021205, 2021207 |
 | FBC v3 | Variable types, second objective reaction and user-defined constraint parameter, reaction and coefficient references | 2020601, 2020609 through 2020611, 2021303 through 2021306, 2021308, 2021403, 2021405, 2021406 |
 | comp v1 | Duplicate lists and repeated replacement declarations | 1020101, 1020105, 1020205, 1020211, 1020501, 1020603 |
 | comp v1 | Duplicate component, model and port IDs, identifier syntax and external model declaration fields | 1010301 through 1010304, 1010308 through 1010310, 1020303, 1020308 |
 | comp v1 | Submodel declarations, unresolved models, direct and indirect cycles and conversion parameter references | 1020607, 1020608, 1020613 through 1020617, 1020622, 1020623 |
-| comp v1 | Local and nested ID, unit, meta ID and port references, target count and direct port uniqueness | 1020701 through 1020708, 1020710, 1020712, 1020713, 1020801 through 1020804 |
+| comp v1 | Local and nested ID, unit, meta ID and port references, target count and direct port uniqueness | 1020701 through 1020710, 1020712, 1020713, 1020801 through 1020804 |
 | comp v1 | Deletion and replacement references, conversion factors, duplicate direct replacements and selected replacement class mismatches | 1020901, 1020902, 1021001 through 1021006, 1021010, 1021011, 1021101 through 1021104, 1021201 |
 | distrib v1 | Uncertainty type, identifier syntax, numeric value and interval endpoint attributes | 1510302, 1520303, 1520305 through 1520308, 1520504 through 1520507 |
 

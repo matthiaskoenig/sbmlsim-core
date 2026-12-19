@@ -72,6 +72,31 @@ fn decode<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'py
     query(py, "decode", source)
 }
 
+/// Decode a buildable definition including packages and SBase metadata.
+#[pyfunction]
+fn decode_document<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    query(py, "decode_document", source)
+}
+
+/// Parse reaction participants, modifiers and reversibility.
+#[pyfunction]
+fn parse_equation<'py>(py: Python<'py>, text: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    query(py, "parse_equation", text)
+}
+
+/// Expand a unit expression to SBML unit factors.
+#[pyfunction]
+fn parse_unit<'py>(py: Python<'py>, text: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    query(py, "parse_unit", text)
+}
+
+/// Convert Level 3 infix notation to MathML, resolving named model symbols first.
+#[pyfunction(signature=(text, *, symbols=None))]
+fn formula_mathml(py: Python<'_>, text: &str, symbols: Option<Vec<String>>) -> PyResult<String> {
+    py.detach(|| core::formula::mathml(text, symbols.as_deref().unwrap_or_default()))
+        .map_err(failure)
+}
+
 /// Project the owned Rust document into queryable fields.
 #[pyfunction]
 fn inspect<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -118,6 +143,10 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(inspect, module)?)?;
     module.add_function(wrap_pyfunction!(summary, module)?)?;
     module.add_function(wrap_pyfunction!(decode, module)?)?;
+    module.add_function(wrap_pyfunction!(decode_document, module)?)?;
+    module.add_function(wrap_pyfunction!(parse_equation, module)?)?;
+    module.add_function(wrap_pyfunction!(parse_unit, module)?)?;
+    module.add_function(wrap_pyfunction!(formula_mathml, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)?;
     module.add_function(wrap_pyfunction!(run, module)?)?;
     Ok(())

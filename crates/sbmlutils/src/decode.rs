@@ -1,6 +1,6 @@
 //! Strict projection of the representable Level 3 Core subset into the build schema.
 //! The caller falls back to its full parser on any error, including extra metadata.
-use crate::{Error, Result, parse_xml, valid_sid};
+use crate::{Error, Result, extensions, parse_xml, valid_sid};
 use roxmltree::Node;
 use sbmlsim_sbml::math::MATHML_NS;
 use serde_json::{Map, Value};
@@ -188,9 +188,29 @@ fn attribute(name: &str, value: &str) -> Result<Value> {
     })
 }
 
+pub(crate) fn lists(tag: &str) -> &'static [(&'static str, &'static str, &'static str)] {
+    match tag {
+        "model" => MODEL_LISTS,
+        "unitDefinition" => &[("listOfUnits", "unit", "factors")],
+        "event" => &[("listOfEventAssignments", "eventAssignment", "assignments")],
+        "kineticLaw" => &[(
+            "listOfLocalParameters",
+            "localParameter",
+            "local_parameters",
+        )],
+        "reaction" => &[
+            ("listOfReactants", "speciesReference", "reactants"),
+            ("listOfProducts", "speciesReference", "products"),
+            ("listOfModifiers", "modifierSpeciesReference", "modifiers"),
+        ],
+        _ => &[],
+    }
+}
+
 struct Decoder<'a> {
     xml: &'a str,
     version: u8,
+    packages: Option<extensions::Packages>,
     core: &'a str,
     ids: HashSet<&'a str>,
     meta_ids: HashSet<&'a str>,
@@ -200,14 +220,42 @@ struct Decoder<'a> {
 impl<'a> Decoder<'a> {
     fn attributes(&mut self, node: Node<'a, '_>) -> Result<Object> {
         let tag = node.tag_name().name();
-        let (required, optional) = fields(tag, self.version);
+        let (required, optional) = match tag {
+            "sbml" => (&["level", "version"][..], &[][..]),
+            "speciesReference" if self.packages.is_some() => {
+                (&["species", "constant"][..], &["id", "stoichiometry"][..])
+            }
+            _ => fields(tag, self.version),
+        };
         // Every projected object except a Unit factor has metadata. L3V2
         // generalizes id and name to SBase, including rules and their peers.
-        let metadata = tag != "unit";
+        let metadata = tag != "unit" || self.packages.is_some();
         let named =
             required.contains(&"id") || optional.contains(&"id") || metadata && self.version == 2;
         let mut obj = Object::new();
+        if let Some(packages) = &self.packages {
+            let ext = extensions::read(self.xml, node, self.core, packages, 0)?;
+            if !ext.is_empty() {
+                if !metadata {
+                    return Err(unsupported("unit factor metadata"));
+                }
+                obj.insert(
+                    "extensions".into(),
+                    serde_json::to_value(ext).map_err(|e| Error::Invalid(e.to_string()))?,
+                );
+            }
+            if tag == "speciesReference" && !node.has_attribute("stoichiometry") {
+                obj.insert("stoichiometry".into(), Value::Null);
+            }
+        }
         for attr in node.attributes() {
+            if self.packages.is_some()
+                && (attr.namespace().is_some()
+                    || tag == "sbml" && matches!(attr.name(), "level" | "version"))
+            {
+                continue;
+            }
+
             let name = attr.name();
             if attr.namespace().is_some()
                 || !(required.contains(&name)
@@ -228,7 +276,17 @@ impl<'a> Decoder<'a> {
             if !unique {
                 return Err(unsupported("duplicate identifier"));
             }
-            let value = attribute(name, raw)?;
+            let value = if self.packages.is_some()
+                && matches!(
+                    name,
+                    "value" | "size" | "initialAmount" | "initialConcentration"
+                )
+                && matches!(raw, "INF" | "-INF" | "NaN")
+            {
+                Value::from(raw)
+            } else {
+                attribute(name, raw)?
+            };
             if name == "fast" {
                 if value != false {
                     return Err(unsupported("fast reaction"));
@@ -237,20 +295,32 @@ impl<'a> Decoder<'a> {
                 obj.insert(key(name), value);
             }
         }
-        if required.iter().any(|name| !node.has_attribute(*name))
-            || (obj.contains_key("initial_amount") && obj.contains_key("initial_concentration"))
+        if required.iter().any(|name| {
+            !node.has_attribute(*name)
+                && !(self.packages.is_some() && tag == "model" && *name == "id")
+        }) || (obj.contains_key("initial_amount") && obj.contains_key("initial_concentration"))
         {
             return Err(unsupported(tag));
         }
         // These child objects are merged into their parent. Isolate metadata
         // before merging so a nested identifier cannot overwrite its parent's.
-        if matches!(tag, "kineticLaw" | "trigger" | "delay" | "priority") {
-            let nested: Object = ["id", "name", "meta_id", "sbo_term"]
+        if matches!(
+            tag,
+            "unit" | "kineticLaw" | "trigger" | "delay" | "priority"
+        ) {
+            let nested: Object = ["id", "name", "meta_id", "sbo_term", "extensions"]
                 .into_iter()
                 .filter_map(|field| obj.remove(field).map(|value| (field.to_owned(), value)))
                 .collect();
             if !nested.is_empty() {
-                obj.insert(format!("{}_metadata", key(tag)), Value::Object(nested));
+                obj.insert(
+                    if tag == "unit" {
+                        "metadata".into()
+                    } else {
+                        format!("{}_metadata", key(tag))
+                    },
+                    Value::Object(nested),
+                );
             }
         }
         Ok(obj)
@@ -346,6 +416,17 @@ impl<'a> Decoder<'a> {
             _ => {}
         }
         if tag == "csymbol"
+            && self
+                .packages
+                .as_ref()
+                .is_some_and(|p| p.contains_key("distrib"))
+            && node
+                .attribute("definitionURL")
+                .is_some_and(|u| u.starts_with("http://www.sbml.org/sbml/symbols/distrib/"))
+        {
+            return true;
+        }
+        if tag == "csymbol"
             && !matches!(
                 node.attribute("definitionURL"),
                 Some(
@@ -371,7 +452,13 @@ impl<'a> Decoder<'a> {
     }
 
     fn math(&self, node: Node, function: bool) -> Result<Value> {
-        let raw = &self.xml[node.range()];
+        let standalone;
+        let raw = if self.packages.is_some() {
+            standalone = extensions::standalone(self.xml, node)?;
+            &standalone
+        } else {
+            &self.xml[node.range()]
+        };
         // Reparse in isolation. An inherited prefix or inherited default namespace
         // would otherwise change meaning when the host reuses this fragment.
         let fragment = parse_xml(raw)?;
@@ -398,12 +485,26 @@ impl<'a> Decoder<'a> {
     fn list(&mut self, list: Option<Node<'a, '_>>, item: &str) -> Result<Value> {
         let mut values = Vec::new();
         if let Some(list) = list {
-            if list.attributes().len() != 0 {
+            if self.packages.is_none() && list.attributes().len() != 0
+                || list.children().any(|n| {
+                    !n.is_element() && (!n.is_text() || !n.text().unwrap_or("").trim().is_empty())
+                })
+            {
                 return Err(unsupported("list metadata"));
             }
             let mut targets = HashSet::new();
             for node in list.children().filter(Node::is_element) {
                 let tag = node.tag_name().name();
+                if self.packages.is_some()
+                    && (node.tag_name().namespace() == Some(self.core)
+                        && matches!(tag, "notes" | "annotation")
+                        || node
+                            .tag_name()
+                            .namespace()
+                            .is_some_and(|s| s != self.core && s != MATHML_NS))
+                {
+                    continue;
+                }
                 let expected = if item == "rule" {
                     matches!(tag, "assignmentRule" | "rateRule" | "algebraicRule")
                 } else {
@@ -438,33 +539,47 @@ impl<'a> Decoder<'a> {
         let mut children = HashMap::new();
         for child in node.children().filter(Node::is_element) {
             let name = child.tag_name().name();
+            if self.packages.is_some()
+                && (matches!(name, "notes" | "annotation")
+                    && child.tag_name().namespace() == Some(self.core)
+                    || child
+                        .tag_name()
+                        .namespace()
+                        .is_some_and(|s| s != self.core && s != MATHML_NS))
+            {
+                continue;
+            }
             let ns = if name == "math" { MATHML_NS } else { self.core };
             if child.tag_name().namespace() != Some(ns) || children.insert(name, child).is_some() {
                 return Err(unsupported(name));
             }
         }
-        let lists: &[(&str, &str, &str)] = match tag {
-            "model" => MODEL_LISTS,
-            "unitDefinition" => &[("listOfUnits", "unit", "factors")],
-            "event" => &[("listOfEventAssignments", "eventAssignment", "assignments")],
-            "kineticLaw" => &[(
-                "listOfLocalParameters",
-                "localParameter",
-                "local_parameters",
-            )],
-            "reaction" => &[
-                ("listOfReactants", "speciesReference", "reactants"),
-                ("listOfProducts", "speciesReference", "products"),
-                ("listOfModifiers", "modifierSpeciesReference", "modifiers"),
-            ],
-            _ => &[],
-        };
-        for &(name, item, field) in lists {
+        let mut list_metadata = Object::new();
+        for &(name, item, field) in lists(tag) {
             let list = children.remove(name);
             if tag == "unitDefinition" && list.is_none() {
                 return Err(unsupported(tag));
             }
+            if let Some(list) = list
+                && self.packages.is_some()
+            {
+                let info = self.attributes(list)?;
+                if !info.is_empty() {
+                    list_metadata.insert(name.into(), Value::Object(info));
+                }
+            }
             obj.insert(field.into(), self.list(list, item)?);
+        }
+        if !list_metadata.is_empty() {
+            let ext = if tag == "kineticLaw" {
+                &mut obj
+                    .entry("kinetic_law_metadata")
+                    .or_insert_with(|| serde_json::json!({}))["extensions"]
+            } else {
+                obj.entry("extensions")
+                    .or_insert_with(|| serde_json::json!({}))
+            };
+            ext["lists"] = Value::Object(list_metadata);
         }
         match tag {
             "model" => {
@@ -489,6 +604,16 @@ impl<'a> Decoder<'a> {
                     } else if part == "trigger" {
                         return Err(unsupported("event without trigger"));
                     }
+                }
+            }
+            "initialAssignment" | "assignmentRule" | "rateRule" | "algebraicRule"
+            | "eventAssignment"
+                if self.packages.is_some()
+                    && self.version == 2
+                    && !children.contains_key("math") =>
+            {
+                if let Some(kind) = tag.strip_suffix("Rule") {
+                    obj.insert("kind".into(), kind.into());
                 }
             }
             "functionDefinition" | "initialAssignment" | "assignmentRule" | "rateRule"
@@ -516,6 +641,16 @@ impl<'a> Decoder<'a> {
 
 /// Read a plain Level 3 model. The host validates SBML semantics and MathML.
 pub fn decode(xml: &str) -> Result<Value> {
+    project(xml, false)
+}
+
+/// Project supported package and metadata content into the extended build schema.
+/// The strict decoder stays separate for callers that only consume Core fields.
+pub fn document(xml: &str) -> Result<Value> {
+    project(xml, true)
+}
+
+fn project(xml: &str, extended: bool) -> Result<Value> {
     let doc = parse_xml(xml)?;
     let root = doc.root_element();
     let (version, core) = match root.attribute("version") {
@@ -525,39 +660,60 @@ pub fn decode(xml: &str) -> Result<Value> {
     };
     if !root.has_tag_name((core, "sbml"))
         || root.attribute("level") != Some("3")
-        || root.attributes().len() != 2
-        || root.attributes().any(|a| a.namespace().is_some())
+        || !extended
+            && (root.attributes().len() != 2 || root.attributes().any(|a| a.namespace().is_some()))
     {
         return Err(unsupported("SBML root"));
     }
-    for n in doc.descendants() {
-        if n.is_pi()
-            || n.is_comment()
-            || n.is_text()
-                && !n.text().unwrap_or_default().trim().is_empty()
-                && n.parent_element().and_then(|p| p.tag_name().namespace()) != Some(MATHML_NS)
-            || n.is_element()
-                && n.namespaces()
-                    .any(|ns| ns.uri() != core && ns.uri() != MATHML_NS)
-        {
-            return Err(unsupported("non-core content"));
+    if !extended {
+        for n in doc.descendants() {
+            if n.is_pi()
+                || n.is_comment()
+                || n.is_text()
+                    && !n.text().unwrap_or_default().trim().is_empty()
+                    && n.parent_element().and_then(|p| p.tag_name().namespace()) != Some(MATHML_NS)
+                || n.is_element()
+                    && n.namespaces()
+                        .any(|ns| ns.uri() != core && ns.uri() != MATHML_NS)
+            {
+                return Err(unsupported("non-core content"));
+            }
         }
     }
-    let mut children = root.children().filter(Node::is_element);
+    let packages = extended.then(|| extensions::packages(root)).transpose()?;
+    let mut children = root.children().filter(Node::is_element).filter(|n| {
+        !extended
+            || (n.tag_name().namespace() == Some(core)
+                && !matches!(n.tag_name().name(), "notes" | "annotation"))
+            || n.tag_name().namespace() == Some(MATHML_NS)
+    });
     let model = children
         .next()
         .filter(|n| n.has_tag_name((core, "model")))
         .ok_or_else(|| unsupported("model"))?;
     if children.next().is_some() {
-        return Err(unsupported("document metadata or multiple models"));
+        return Err(unsupported("multiple models or unexpected elements"));
     }
     let mut decoder = Decoder {
         xml,
         version,
+        packages,
         core,
         ids: HashSet::new(),
         meta_ids: HashSet::new(),
         unit_ids: HashSet::new(),
     };
-    Ok(Value::Object(decoder.object(model)?))
+    let mut definition = decoder.object(model)?;
+    if extended {
+        let metadata = decoder.attributes(root)?;
+        if !metadata.is_empty() {
+            definition.insert("document".into(), Value::Object(metadata));
+        }
+        if let Some(packages) = decoder.packages
+            && !packages.is_empty()
+        {
+            definition.insert("packages".into(), serde_json::json!(packages));
+        }
+    }
+    Ok(Value::Object(definition))
 }
