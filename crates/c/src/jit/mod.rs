@@ -42,6 +42,28 @@ use expr::{Access, Body, EventBody, F64, MATH, math_address};
 /// its functions and the module of the kernels of its sparse solver.
 pub(crate) struct Code {
     modules: Vec<JITModule>,
+    direct: DirectSelections,
+}
+
+/// (output, source) pairs for selections that are plain memory reads. Emitting two
+/// basic blocks per weight made register allocation dominate large model loads.
+/// Computed outputs still use the masked callback, including assignment rules.
+#[derive(Default)]
+struct DirectSelections {
+    states: Vec<(u32, u32)>,
+    parameters: Vec<(u32, u32)>,
+}
+
+impl Code {
+    pub(crate) fn copy_selections(&self, y: &[f64], p: &[f64], mask: &[u8], out: &mut [f64]) {
+        for (copies, source) in [(&self.direct.states, y), (&self.direct.parameters, p)] {
+            for &(dst, src) in copies {
+                if mask[dst as usize] != 0 {
+                    out[dst as usize] = source[src as usize];
+                }
+            }
+        }
+    }
 }
 
 // SAFETY: the module is only touched again to free its memory when the last clone of the
@@ -220,8 +242,14 @@ impl Unit {
         for (name, _) in MATH {
             builder.symbol(name, math_address(name));
         }
+        builder.symbol("tanh_batch", expr::tanh_batch as *const u8);
         let mut module = JITModule::new(builder);
         let mut math = HashMap::new();
+        let sig = signature(&module, "pi", None);
+        let tanh = module
+            .declare_function("tanh_batch", Linkage::Import, &sig)
+            .map_err(jit_error)?;
+        math.insert("tanh_batch", tanh);
         for (name, arity) in MATH {
             let mut sig = module.make_signature();
             sig.params.extend((0..arity).map(|_| AbiParam::new(F64)));
@@ -597,6 +625,7 @@ fn compile(
     )?;
 
     // selections(t, y, p, mask, out): the selections of the mask
+    let mut direct = DirectSelections::default();
     let selections = unit.function(
         "fpppp",
         None,
@@ -605,6 +634,17 @@ fn compile(
         |b, args| {
             let (mask, out) = (args[3], args[4]);
             b.program(&plan.selections, |b, k, e| {
+                match b.direct_selection(e) {
+                    Some(Symbol::State(i)) => {
+                        direct.states.push((k, i));
+                        return Ok(());
+                    }
+                    Some(Symbol::Param(i)) => {
+                        direct.parameters.push((k, i));
+                        return Ok(());
+                    }
+                    _ => {}
+                }
                 let flag =
                     b.b.ins()
                         .uload8(types::I32, MemFlagsData::trusted(), mask, k as i32);
@@ -704,6 +744,7 @@ fn compile(
         kernel,
         Code {
             modules: vec![module, kernel_module],
+            direct,
         },
     ))
 }

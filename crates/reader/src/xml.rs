@@ -14,18 +14,29 @@ pub(crate) fn qname(node: Node) -> String {
         .unwrap_or("")
         .to_owned()
 }
-fn escape(value: &str, attribute: bool) -> String {
-    let value = value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('\'', "&apos;")
-        .replace('\"', "&quot;");
-    if attribute {
-        value.replace('"', "&quot;")
-    } else {
-        value
+/// Escape both text and attributes in the canonical report dialect. Borrow
+/// the common case of an identifier, a number or a URI with no special bytes.
+fn escape(value: &str) -> std::borrow::Cow<'_, str> {
+    let mut out = String::new();
+    let mut start = 0;
+    for (i, byte) in value.bytes().enumerate() {
+        let entity = match byte {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'\'' => "&apos;",
+            b'"' => "&quot;",
+            _ => continue,
+        };
+        out.push_str(&value[start..i]);
+        out.push_str(entity);
+        start = i + 1;
     }
+    if start == 0 {
+        return value.into();
+    }
+    out.push_str(&value[start..]);
+    out.into()
 }
 
 fn package_order(name: &str) -> &'static [&'static str] {
@@ -455,14 +466,11 @@ fn render_fragment(
                             .name()
                             .map(|p| format!(":{p}"))
                             .unwrap_or_default();
-                        output.push_str(&format!(
-                            " xmlns{prefix}=\"{}\"",
-                            escape(namespace.uri(), true)
-                        ));
+                        output.push_str(&format!(" xmlns{prefix}=\"{}\"", escape(namespace.uri())));
                     }
                 }
                 for (name, value) in attributes(node, level) {
-                    output.push_str(&format!(" {name}=\"{}\"", escape(&value, true)));
+                    output.push_str(&format!(" {name}=\"{}\"", escape(&value)));
                 }
                 let mut children: Vec<_> = elements(node)
                     .filter(|c| {
@@ -509,7 +517,7 @@ fn render_fragment(
                 if matches!(node.tag_name().name(), "ci" | "csymbol")
                     && node.tag_name().namespace() == Some(MATHML)
                 {
-                    output.push_str(&format!("> {} </{name}>\n", escape(&text(node), false)));
+                    output.push_str(&format!("> {} </{name}>\n", escape(&text(node))));
                     continue;
                 }
                 if node.tag_name().name() == "cn" && node.tag_name().namespace() == Some(MATHML) {
@@ -522,7 +530,7 @@ fn render_fragment(
                             content.push_str(child.text().unwrap_or("").trim());
                         }
                     }
-                    output.push_str(&escape(&content, false).replace("&lt;sep/&gt;", "<sep/>"));
+                    output.push_str(&escape(&content).replace("&lt;sep/&gt;", "<sep/>"));
                     output.push_str(&format!(" </{name}>\n"));
                     continue;
                 }
@@ -540,7 +548,7 @@ fn render_fragment(
                     if text.is_empty() {
                         output.push_str("/>\n");
                     } else {
-                        output.push_str(&format!(">{}</{name}>\n", escape(&text, false)));
+                        output.push_str(&format!(">{}</{name}>\n", escape(&text)));
                     }
                 } else {
                     let mixed = node.children().any(|n| {
@@ -553,7 +561,9 @@ fn render_fragment(
                         stack.push(Work::Raw(format!("</{name}>\n")));
                         for child in node.children().collect::<Vec<_>>().into_iter().rev() {
                             if child.is_text() {
-                                stack.push(Work::Raw(escape(child.text().unwrap_or(""), false)));
+                                stack.push(Work::Raw(
+                                    escape(child.text().unwrap_or("")).into_owned(),
+                                ));
                             } else if child.is_element() {
                                 stack.push(Work::TrimNewline);
                                 stack.push(Work::Open(child, 0, current_math));
@@ -638,7 +648,7 @@ fn node_fragment_at(root: Node, initial_indent: usize) -> String {
                     out.push('>');
                     pending = false;
                 }
-                out.push_str(&escape(text, false));
+                out.push_str(&escape(text));
                 in_text = true;
                 skip = true;
             }
@@ -664,12 +674,12 @@ fn node_fragment_at(root: Node, initial_indent: usize) -> String {
                         || explicit_namespace(node, ns.name())
                     {
                         let prefix = ns.name().map(|n| format!(":{n}")).unwrap_or_default();
-                        out.push_str(&format!(" xmlns{prefix}=\"{}\"", escape(ns.uri(), true)));
+                        out.push_str(&format!(" xmlns{prefix}=\"{}\"", escape(ns.uri())));
                     }
                 }
                 for attr in node.attributes() {
                     let name = &node.document().input_text()[attr.range_qname()];
-                    out.push_str(&format!(" {name}=\"{}\"", escape(attr.value(), true)));
+                    out.push_str(&format!(" {name}=\"{}\"", escape(attr.value())));
                 }
                 let children: Vec<_> = node
                     .children()
@@ -707,4 +717,19 @@ fn node_fragment_at(root: Node, initial_indent: usize) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape;
+    use std::borrow::Cow;
+
+    #[test]
+    fn canonical_entities_preserve_unicode_and_escape_exactly_once() {
+        assert!(matches!(escape("μmol/L"), Cow::Borrowed(_)));
+        assert_eq!(
+            escape("α<&'\">β&amp;"),
+            "α&lt;&amp;&apos;&quot;&gt;β&amp;amp;"
+        );
+    }
 }

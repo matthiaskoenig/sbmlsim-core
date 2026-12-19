@@ -142,6 +142,7 @@ fn compare_functions(c: &CModel, j: &CModel, desc: &ModelDescription, rounds: us
         });
         let half: Vec<u8> = (0..selections).map(|k| (k % 2) as u8).collect();
         run("selections masked", selections, &|m, o| {
+            o.fill(-1234.5);
             m.selections(t, &y, &p, &half, o)
         });
         for (i, &n) in sizes.assignments.iter().enumerate() {
@@ -234,6 +235,29 @@ fn compare_simulations(c: &CModel, j: &CModel, desc: &ModelDescription, req: &Si
         (Err(a), Err(b)) => assert_eq!(a.to_string(), b.to_string()),
         (a, b) => panic!("C {:?}, JIT {:?}", a.map(|r| r.n_rows), b.map(|r| r.n_rows)),
     }
+}
+
+#[test]
+fn activations_across_batches_and_dependencies_match_the_c_target() {
+    let mut parameters = String::new();
+    let mut rules = String::new();
+    // Cross a batch boundary, then consume a just-written output in the next layer.
+    for i in 0..40 {
+        let input = if i < 36 { "x" } else { "a35" };
+        parameters.push_str(&format!(r#"<parameter id="a{i}" constant="false"/>"#));
+        rules.push_str(&format!(
+            r#"<assignmentRule variable="a{i}"><math {}><apply><tanh/><apply><times/><ci>{input}</ci><cn>{i}</cn></apply></apply></math></assignmentRule>"#,
+            common::MATH
+        ));
+    }
+    let sbml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+        <model><listOfParameters><parameter id="x" value="0.03" constant="false"/>{parameters}</listOfParameters>
+        <listOfRules>{rules}<rateRule variable="x"><math {}><ci>a39</ci></math></rateRule></listOfRules></model></sbml>"#,
+        common::MATH
+    );
+    let (c, j, desc) = both(&sbml).unwrap();
+    compare_functions(&c, &j, &desc, 8);
 }
 
 #[test]

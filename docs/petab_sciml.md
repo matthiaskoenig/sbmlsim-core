@@ -13,12 +13,12 @@
 | Burn on CPU or CUDA | Dense networks, likelihood gradients and neural ODEs | Posterior values and gradients |
 | Standalone prediction | NN YAML inference, including convolution, pooling and normalization | Reuse for fixed initial networks |
 
-The standard Python wheel includes CPU execution. Burn and CUDA require a native source build. In a browser, use the 0.95.0 JavaScript modules and matching WebAssembly runtime together.
+The standard Python wheel includes CPU execution. Burn and CUDA require a native source build. In a browser, use the 0.96.0 JavaScript modules and matching WebAssembly runtime together.
 
 ## Fit a problem in Python
 
 ```bash
-pip install "sbmlsim-core>=0.95.0"
+pip install "sbmlsim-core>=0.96.0"
 ```
 
 Download the [Lotka-Volterra example folder](https://github.com/matthiaskoenig/sbmlsim/tree/develop/examples/sciml/lotka_volterra) and run this code from its parent directory. Keep the relative paths in the YAML. The wheel uses NumPy for its array interface. It reads HDF5 directly, without h5py, SymPy or PyTorch.

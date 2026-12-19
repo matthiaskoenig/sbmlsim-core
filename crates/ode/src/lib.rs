@@ -42,7 +42,8 @@ struct Quantity {
     value: Option<f64>,
     // The value was supplied by the model before applying export fallbacks.
     value_declared: bool,
-    species: bool,
+    /// Index in model.species when this quantity represents a species.
+    species: Option<usize>,
     compartment: Option<String>,
     amount: bool,
 }
@@ -202,7 +203,7 @@ impl<'a> Analysis<'a> {
             constant,
             value,
             value_declared: value.is_some(),
-            species: false,
+            species: None,
             compartment: None,
             amount: false,
         }
@@ -330,7 +331,7 @@ impl<'a> Analysis<'a> {
             }
         }
         self.continuity(&reacting);
-        for s in &self.model.species {
+        for (index, s) in self.model.species.iter().enumerate() {
             let sid = id(&s.element);
             let amount = s.has_only_substance_units.unwrap_or(false);
             if s.compartment.is_empty() && (!amount || s.initial_concentration.is_some()) {
@@ -363,7 +364,7 @@ impl<'a> Analysis<'a> {
                 constant,
                 value,
                 value_declared: value.is_some(),
-                species: true,
+                species: Some(index),
                 compartment: (!s.compartment.is_empty()).then(|| s.compartment.clone()),
                 amount,
             };
@@ -548,12 +549,9 @@ impl<'a> Analysis<'a> {
                     });
                     let reacting_state = reacting.contains(&q.sid)
                         && !q.constant
-                        && self
-                            .model
-                            .species
-                            .iter()
-                            .find(|s| s.element.id.as_deref() == Some(&q.sid))
-                            .is_some_and(|s| s.boundary_condition != Some(true));
+                        && q.species.is_some_and(|i| {
+                            self.model.species[i].boundary_condition != Some(true)
+                        });
                     if reacting_state {
                         let divided = node(K::Divide, vec![reaction_terms, name(cid)]);
                         if let Some(dilution) = dilution {
@@ -591,14 +589,13 @@ impl<'a> Analysis<'a> {
     }
     fn resolve(
         &mut self,
-        math: &Ast,
+        mut out: Ast,
         element: &str,
         stack: &mut BTreeSet<String>,
     ) -> Result<Ast, String> {
         if stack.len() > 256 {
             return Err("The rates exceed the equation dependency limit.".into());
         }
-        let mut out = math.clone();
         let mut pending = vec![&mut out];
         while let Some(a) = pending.pop() {
             if a.kind == K::FunctionRateOf {
@@ -613,13 +610,13 @@ impl<'a> Analysis<'a> {
                                 list_text(&stack.iter().cloned().collect::<Vec<_>>())
                             ));
                         }
-                        let result = self.resolve(&rhs, element, stack)?;
+                        let result = self.resolve(rhs, element, stack)?;
                         stack.remove(&sid);
                         Some(result)
                     } else if let Some(q) = self.quantities.get(&sid) {
                         if q.role == Role::Constant {
                             Some(number(0.0))
-                        } else if !q.species
+                        } else if q.species.is_none()
                             && self
                                 .model
                                 .compartments
@@ -665,7 +662,7 @@ impl<'a> Analysis<'a> {
             ));
         }
         let result = if let Some(rhs) = self.rhs.get(sid).cloned() {
-            Some(self.resolve(&rhs, element, &mut BTreeSet::new())?)
+            Some(self.resolve(rhs, element, &mut BTreeSet::new())?)
         } else if self.algebraic_unknowns.contains(sid)
             || self.size_rates.values().any(|s| s == sid)
         {
@@ -681,7 +678,7 @@ impl<'a> Analysis<'a> {
             })
             .cloned()
         {
-            let math = self.resolve(&math, element, &mut BTreeSet::new())?;
+            let math = self.resolve(math, element, &mut BTreeSet::new())?;
             let math = self.expand_functions(&math, 0)?;
             check_depth(&math, element)?;
             if let Some(by_time) = derivative::derivative(&math, "@time", 0) {
@@ -809,17 +806,18 @@ impl Analysis<'_> {
     fn prepare(&mut self) -> Result<PreparedSystem, String> {
         let mut state_rhs = IndexMap::new();
         for (sid, rhs) in self.rhs.clone() {
-            let resolved = self.resolve(&rhs, &sid, &mut BTreeSet::from([sid.clone()]))?;
+            let resolved = self.resolve(rhs, &sid, &mut BTreeSet::from([sid.clone()]))?;
             state_rhs.insert(sid, resolved);
         }
         for i in 0..self.reactions.len() {
             let sid = self.reactions[i].sid.clone();
-            let rate = self.resolve(&self.reactions[i].rate.clone(), &sid, &mut BTreeSet::new())?;
+            let rate = std::mem::take(&mut self.reactions[i].rate);
+            let rate = self.resolve(rate, &sid, &mut BTreeSet::new())?;
             self.reactions[i].rate = rate;
         }
         let mut assignments = Vec::new();
         for (sid, math) in self.assignments.clone() {
-            let math = self.resolve(&math, &sid, &mut BTreeSet::new())?;
+            let math = self.resolve(math, &sid, &mut BTreeSet::new())?;
             assignments.push(Assignment {
                 sid,
                 math,
@@ -828,7 +826,7 @@ impl Analysis<'_> {
         }
         for i in 0..self.algebraic.len() {
             let (_, label, math) = self.algebraic[i].clone();
-            self.algebraic[i].2 = self.resolve(&math, &label, &mut BTreeSet::new())?;
+            self.algebraic[i].2 = self.resolve(math, &label, &mut BTreeSet::new())?;
         }
         let events = self.analyze_events()?;
         let mut initial = Vec::new();
@@ -846,14 +844,9 @@ impl Analysis<'_> {
                 .or_else(|| self.initial.get(&q.sid))
                 .cloned()
             {
-                Some(self.resolve(&a, &q.sid, &mut BTreeSet::new())?)
-            } else if q.species {
-                let s = self
-                    .model
-                    .species
-                    .iter()
-                    .find(|s| s.element.id.as_deref() == Some(&q.sid))
-                    .unwrap();
+                Some(self.resolve(a, &q.sid, &mut BTreeSet::new())?)
+            } else if let Some(index) = q.species {
+                let s = &self.model.species[index];
                 if !q.amount
                     && let Some(amount) = s.initial_amount
                 {
@@ -980,7 +973,13 @@ impl Analysis<'_> {
     }
     fn output(&mut self, include_expansion: bool) -> Result<Value, String> {
         let prepared = self.prepare()?;
-        self.typeset_prepared(&prepared, Dialect::Latex, false, include_expansion)
+        let (plain, symbols) = self.presentation_symbols(&prepared, Dialect::Latex, false)?;
+        self.typeset_prepared(
+            &prepared,
+            Dialect::Latex,
+            (&plain, &symbols),
+            include_expansion,
+        )
     }
     fn named_symbols(
         &self,
@@ -1073,7 +1072,7 @@ impl Analysis<'_> {
             plain.insert(rate.clone(), dialect.derivative(symbol, symbol));
         }
         for q in self.quantities.values() {
-            if q.species
+            if q.species.is_some()
                 && let Some(cid) = &q.compartment
                 && !plain.contains_key(cid)
             {
@@ -1133,7 +1132,7 @@ impl Analysis<'_> {
         &self,
         prepared: &PreparedSystem,
         dialect: Dialect,
-        by_name: bool,
+        (plain, symbols): (&SymbolMap, &SymbolMap),
         include_expansion: bool,
     ) -> Result<Value, String> {
         let PreparedSystem {
@@ -1143,7 +1142,6 @@ impl Analysis<'_> {
             initial,
             ..
         } = prepared;
-        let (plain, symbols) = self.presentation_symbols(prepared, dialect, by_name)?;
         let mut ode_rows = Vec::new();
         for ode in &self.odes {
             if !self.shows_ode(ode, prepared) {
@@ -1151,7 +1149,7 @@ impl Analysis<'_> {
             }
             let rhs = state_rhs.get(&ode.sid).unwrap_or(&ode.rhs);
             let lines = if let (Some(terms), Some(volume)) = (&ode.terms, &ode.volume) {
-                let mut lines = dialect.lines(terms, &symbols)?;
+                let mut lines = dialect.lines(terms, symbols)?;
                 let dilution = ode.size_rate.as_ref().map(|rate| {
                     node(
                         K::Times,
@@ -1165,11 +1163,11 @@ impl Analysis<'_> {
                     let divided = node(K::Divide, vec![terms.clone(), name(volume)]);
                     let rhs =
                         dilution.map_or(divided.clone(), |d| sum(vec![(1, divided), (-1, d)]));
-                    lines = vec![dialect.print(&rhs, &symbols, false)?];
+                    lines = vec![dialect.print(&rhs, symbols, false)?];
                 } else {
                     let factor = dialect.print(
                         &node(K::Divide, vec![number(1.0), name(volume)]),
-                        &symbols,
+                        symbols,
                         false,
                     )?;
                     lines[0] = format!(
@@ -1188,12 +1186,12 @@ impl Analysis<'_> {
                         r" \Bigr)"
                     });
                     if let Some(d) = dilution {
-                        lines.push(format!("- {}", dialect.print(&d, &symbols, false)?));
+                        lines.push(format!("- {}", dialect.print(&d, symbols, false)?));
                     }
                 }
                 lines
             } else {
-                dialect.lines(rhs, &symbols)?
+                dialect.lines(rhs, symbols)?
             };
             let lhs = dialect.derivative(&plain[&ode.sid], &symbols[&ode.sid]);
             ode_rows.push(equation(self.pks.get(&ode.sid), &lhs, lines, ode.origin));
@@ -1215,7 +1213,7 @@ impl Analysis<'_> {
                 Ok(equation(
                     pk,
                     "0",
-                    dialect.lines(math, &symbols)?,
+                    dialect.lines(math, symbols)?,
                     "algebraic_rule",
                 ))
             })
@@ -1227,7 +1225,7 @@ impl Analysis<'_> {
                 Ok(equation(
                     self.pks.get(&r.sid),
                     &symbols[&r.sid],
-                    dialect.lines(&r.rate, &symbols)?,
+                    dialect.lines(&r.rate, symbols)?,
                     "reaction",
                 ))
             })
@@ -1251,7 +1249,7 @@ impl Analysis<'_> {
                             .and_then(|(cid, _)| self.pks.get(cid))
                     }),
                     &symbols[&a.sid],
-                    dialect.lines(&a.math, &symbols)?,
+                    dialect.lines(&a.math, symbols)?,
                     a.origin,
                 ))
             })
@@ -1267,7 +1265,7 @@ impl Analysis<'_> {
                 Ok(equation(
                     self.pks.get(&a.sid),
                     &symbols[&a.sid],
-                    dialect.lines(&a.math, &symbols)?,
+                    dialect.lines(&a.math, symbols)?,
                     a.origin,
                 ))
             })
@@ -1301,7 +1299,7 @@ impl Analysis<'_> {
                 ));
             }
         }
-        let events = self.events(events, &symbols, dialect)?;
+        let events = self.events(events, symbols, dialect)?;
         let unsupported = self
             .unsupported
             .iter()
@@ -1329,10 +1327,20 @@ impl Analysis<'_> {
         let (export_warnings, unsupported): (Vec<_>, Vec<_>) = unsupported
             .into_iter()
             .partition(|item| matches!(item["kind"].as_str(), Some("algebraic rule" | "delay")));
-        let mut result = json!({"algebraic":algebraic,"exportWarnings":export_warnings,"odes":ode_rows,"reactions":reactions,"assignments":assignments,"functions":functions,"initial":initial,"events":events,"unsupported":unsupported});
+        let mut result = Value::Object(serde_json::Map::from_iter([
+            ("algebraic".into(), Value::Array(algebraic)),
+            ("exportWarnings".into(), Value::Array(export_warnings)),
+            ("odes".into(), Value::Array(ode_rows)),
+            ("reactions".into(), Value::Array(reactions)),
+            ("assignments".into(), Value::Array(assignments)),
+            ("functions".into(), Value::Array(functions)),
+            ("initial".into(), Value::Array(initial)),
+            ("events".into(), Value::Array(events)),
+            ("unsupported".into(), Value::Array(unsupported)),
+        ]));
         if include_expansion && !self.reactions.is_empty() {
             result["expansionPlan"] =
-                expansion::plan(self, prepared, &symbols).map_or(Value::Null, Value::String);
+                expansion::plan(self, prepared, symbols).map_or(Value::Null, Value::String);
         }
         Ok(result)
     }
@@ -1346,7 +1354,7 @@ impl Analysis<'_> {
                 .unwrap_or_else(|| self.unique(&format!("event{i}")));
             let trigger = if let Some(math) = event.trigger.as_ref().and_then(|t| t.math.as_ref()) {
                 let math = self.math(&eid, math);
-                self.resolve(&math, &eid, &mut BTreeSet::new())?
+                self.resolve(math, &eid, &mut BTreeSet::new())?
             } else {
                 node(K::ConstantFalse, vec![])
             };
@@ -1362,7 +1370,7 @@ impl Analysis<'_> {
             ] {
                 optional.push(if let Some(math) = math {
                     let math = self.math(&eid, math);
-                    let math = self.resolve(&math, &eid, &mut BTreeSet::new())?;
+                    let math = self.resolve(math, &eid, &mut BTreeSet::new())?;
                     Some(math)
                 } else {
                     None
@@ -1383,7 +1391,7 @@ impl Analysis<'_> {
                         self.unsupported("event assignment to an assigned variable", &eid);
                     } else {
                         let math = self.math(&eid, math);
-                        let math = self.resolve(&math, &eid, &mut BTreeSet::new())?;
+                        let math = self.resolve(math, &eid, &mut BTreeSet::new())?;
                         assigned.insert(a.variable.clone(), math);
                     }
                 }

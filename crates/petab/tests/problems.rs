@@ -1097,3 +1097,83 @@ fn a_slow_steady_state_is_reached_to_the_accuracy_of_the_integration() {
         );
     }
 }
+
+/// Compare the executor with fresh named requests. Include a later change,
+/// both species quantities and a nonlinear first-period formula.
+#[test]
+fn repeated_likelihood_matches_named_requests() {
+    let mut files = files(PARAMETERS, &exact(0.8, 0.6, 2.0));
+    files.insert(
+        "model.xml".into(),
+        MODEL.replace("size=\"1\"", "size=\"3\"").into_bytes(),
+    );
+    files.insert(
+        "conditions.tsv".into(),
+        CONDITIONS
+            .replace("high\tA\ta_high", "high\tA\ta_high + exp(k1) - k2")
+            .into_bytes(),
+    );
+    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+    let mut plan = Plan::new(&problem, &Options::default()).unwrap();
+    plan.simulations[0].initial[0].target = "A".into();
+    plan.simulations[1].initial[0].target = "[A]".into();
+    let executor = Executor::new(plan).unwrap();
+    let mut native = executor
+        .loaded_models()
+        .next()
+        .unwrap()
+        .instantiate_native()
+        .unwrap();
+    let x = executor.plan().nominal();
+    let mut y = x.clone();
+    y[0] = 1.25;
+    y[1] = 0.5;
+    let points = [x.clone(), y, x.clone()];
+    let batch = executor.evaluate_many(&points);
+    assert_eq!(batch.len(), points.len());
+    for (point, evaluation) in points.iter().zip(batch) {
+        let expected = executor
+            .plan()
+            .requests(point)
+            .iter()
+            .map(|r| Ok(native.simulate(r).unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(executor.simulate(point), expected);
+        let reference = executor.plan().evaluate(point, &expected);
+        assert!(reference.llh.is_finite());
+        assert_eq!(evaluation.llh, reference.llh);
+        assert_eq!(evaluation.simulated, reference.simulated);
+    }
+    for invalid in [f64::NAN, 1000.] {
+        let mut bad = x.clone();
+        bad[0] = invalid;
+        let request = executor.plan().request(1, &bad);
+        let expected = native.simulate(&request).unwrap_err();
+        let failures = executor.simulate(&bad);
+        assert_eq!(failures[1].as_ref().unwrap_err(), &expected.to_string());
+    }
+    assert!(executor.evaluate(&x).failures.is_empty());
+}
+
+#[test]
+fn repeated_likelihood_rejects_duplicate_species_quantities() {
+    let problem =
+        PetabProblem::read("problem.yaml", &files(PARAMETERS, &exact(0.8, 0.6, 2.0))).unwrap();
+    let mut plan = Plan::new(&problem, &Options::default()).unwrap();
+    let first = &mut plan.simulations[0].initial;
+    first[0].target = "A".into();
+    let mut duplicate = first[0].clone();
+    duplicate.target = "[A]".into();
+    first.push(duplicate);
+    let executor = Executor::new(plan).unwrap();
+    for _ in 0..2 {
+        let results = executor.simulate(&executor.plan().nominal());
+        assert!(
+            results[0]
+                .as_ref()
+                .unwrap_err()
+                .contains("A is set more than once")
+        );
+        assert!(results[1].is_ok());
+    }
+}

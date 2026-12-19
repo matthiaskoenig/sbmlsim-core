@@ -81,7 +81,9 @@ impl Analysis<'_> {
         let mut divided = vec![];
         for (sid, math) in assigned {
             let q = &self.quantities[sid];
-            if q.species && !q.amount && q.compartment.as_ref().is_some_and(|c| resized.contains(c))
+            if q.species.is_some()
+                && !q.amount
+                && q.compartment.as_ref().is_some_and(|c| resized.contains(c))
             {
                 let cid = q.compartment.as_ref().unwrap();
                 divided.push(EventAssignment {
@@ -100,7 +102,7 @@ impl Analysis<'_> {
             }
         }
         for (sid, q) in &self.quantities {
-            if q.species
+            if q.species.is_some()
                 && !q.amount
                 && q.role != Role::Assigned
                 && !assigned.contains_key(sid)
@@ -195,6 +197,7 @@ fn root(ast: &Ast) -> Result<Ast, String> {
 struct Context<'a> {
     analysis: &'a Analysis<'a>,
     prepared: &'a PreparedSystem,
+    rules: HashMap<&'a str, &'a Ast>,
     target: Target,
     codes: HashMap<String, String>,
     taken: HashSet<String>,
@@ -232,13 +235,7 @@ impl Context<'_> {
         constants: &[Value],
         assignments: &[Value],
     ) -> Value {
-        let rules = self
-            .prepared
-            .assignments
-            .iter()
-            .map(|a| (a.sid.as_str(), &a.math))
-            .collect();
-        let used = needed(maths.iter().flat_map(|a| names(a)), &rules);
+        let used = needed(maths.iter().flat_map(|a| names(a)), &self.rules);
         let time = maths.iter().any(|a| uses_time(a))
             || self
                 .prepared
@@ -390,6 +387,11 @@ pub(super) fn build(
         .chain(target.reserved().iter().map(|s| (*s).into()))
         .collect();
     let mut ctx = Context {
+        rules: prepared
+            .assignments
+            .iter()
+            .map(|a| (a.sid.as_str(), &a.math))
+            .collect(),
         analysis,
         prepared,
         target,
@@ -543,8 +545,43 @@ pub(super) fn build(
         Some(sid) => format!("{}{}", sid[..1].to_ascii_uppercase(), &sid[1..]),
     };
     let module = ctx.unique(module);
-    let mut context = json!({"model":{"id":sid,"name":analysis.model.element.name.as_deref().map(metadata::single_line),"level":document.level,"version":document.version,"source":source.map(metadata::single_line),"units":model_units,"generator":env!("CARGO_PKG_VERSION"),"module":module},"states":states,"constants":constants,"assigned":assigned,"initial":initial,"assignments":assignments,"odes":odes,"functions":functions,"events":events,"event_constants":event_constants,"scopes":{"initial":initial_scope,"dxdt":dxdt,"y":y,"triggers":triggers,"roots":root_scope},"options":{"simulator":simulator}});
-    let text = context.to_string();
+    let mut context = json!({"model":{"id":sid,"name":analysis.model.element.name.as_deref().map(metadata::single_line),"level":document.level,"version":document.version,"source":source.map(metadata::single_line),"units":model_units,"generator":env!("CARGO_PKG_VERSION"),"module":module},"options":{"simulator":simulator}});
+    // Move the prepared rows into the template. Serializing them a second
+    // time used to duplicate every expression and identifier.
+    context["event_constants"] = json!(event_constants);
+    for (key, rows) in [
+        ("states", states),
+        ("constants", constants),
+        ("assigned", assigned),
+        ("initial", initial),
+        ("assignments", assignments),
+        ("odes", odes),
+        ("functions", functions),
+        ("events", events),
+    ] {
+        context[key] = Value::Array(rows);
+    }
+    for (key, value) in [
+        ("initial", initial_scope),
+        ("dxdt", dxdt),
+        ("y", y),
+        ("triggers", triggers),
+        ("roots", root_scope),
+    ] {
+        context["scopes"][key] = value;
+    }
+    // Module names cannot span a JSON delimiter or an escape sequence.
+    // Inspect the strings directly instead of formatting the entire context.
+    fn contains(value: &Value, needle: &str) -> bool {
+        match value {
+            Value::String(s) => s.contains(needle),
+            Value::Array(rows) => rows.iter().any(|v| contains(v, needle)),
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(k, v)| k.contains(needle) || contains(v, needle)),
+            _ => false,
+        }
+    }
     let modules = match target {
         Target::Python => vec!["math", "np"],
         Target::Diffrax => vec!["jax", "jnp"],
@@ -554,9 +591,9 @@ pub(super) fn build(
     .into_iter()
     .filter(|module| {
         if *module == "SpecialFunctions" {
-            text.contains("gamma(")
+            contains(&context, "gamma(")
         } else {
-            text.contains(&format!("{module}."))
+            contains(&context, &format!("{module}."))
         }
     })
     .collect::<Vec<_>>();

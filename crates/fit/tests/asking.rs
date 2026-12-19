@@ -341,13 +341,14 @@ fn a_stopped_fit_of_an_optimizer_of_basin_ends_at_the_step_it_reached() {
         };
         let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
         let mut asking = Asking::open(opening, settings.clone(), Vec::new());
-        let mut asks = 0;
         let fit = loop {
             match asking.ask().unwrap() {
                 Ask::Simulate(simulations) => {
-                    asks += 1;
+                    // Stop after a completed step. A cost and its gradient can now
+                    // arrive in one batch, so the number of asks is solver dependent.
+                    let progressed = asking.trace().len() >= 3;
                     asking.tell(simulate(&simulations)).unwrap();
-                    if asks == 20 {
+                    if progressed {
                         asking.stop();
                     }
                 }
