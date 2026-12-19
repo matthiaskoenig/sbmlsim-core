@@ -70,7 +70,9 @@ The `sbml` module provides the same `sbmlutils/1` interface as the lightweight s
 ```python
 from sbmlsim_core import sbml
 
-xml = sbml.build({"id": "m", "parameters": [{"id": "k", "units": "second", "value": 2}]})
+xml = sbml.build(
+    {"id": "m", "parameters": [{"id": "k", "units": "second", "value": 2}]}
+)
 changed = sbml.edit(xml, [{"op": "set_parameter", "id": "k", "value": 3}])
 assert sbml.inspect(changed)["parameters"][0]["value"] == 3
 report = sbml.validate(changed)
