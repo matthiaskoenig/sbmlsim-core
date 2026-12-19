@@ -11,7 +11,6 @@ pub type Packages = BTreeMap<String, u8>;
 type Attributes = BTreeMap<String, String>;
 
 const BASE: &str = "http://www.sbml.org/sbml/level3/version1/";
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,7 +173,7 @@ fn check_name(name: &str, packages: &Packages, allow_core: bool) -> Result<()> {
     }
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -216,34 +215,6 @@ fn metadata(raw: &str, tag: &str, version: u8) -> Result<()> {
     Ok(())
 }
 
-fn cv_annotation(terms: &[CvTerm], meta: Option<&str>) -> Result<String> {
-    let id = meta
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| invalid("CV terms require meta_id"))?;
-    let mut out = format!(
-        r##"<annotation><rdf:RDF xmlns:rdf="{RDF}" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/"><rdf:Description rdf:about="#{}">"##,
-        escape(id)
-    );
-    for term in terms {
-        let q = &term.qualifier;
-        if !matches!(q.split_once(':'), Some(("bqbiol"|"bqmodel",n)) if valid_sid(n))
-            || term.resources.is_empty()
-        {
-            return Err(invalid(q));
-        }
-        write!(out, "<{q}><rdf:Bag>").unwrap();
-        for resource in &term.resources {
-            if resource.trim().is_empty() {
-                return Err(invalid("empty RDF resource"));
-            }
-            write!(out, r#"<rdf:li rdf:resource="{}"/>"#, escape(resource)).unwrap();
-        }
-        write!(out, "</rdf:Bag></{q}>").unwrap();
-    }
-    out.push_str("</rdf:Description></rdf:RDF></annotation>");
-    Ok(out)
-}
-
 fn write_metadata(
     notes: Option<&str>,
     annotation: Option<&str>,
@@ -262,7 +233,7 @@ fn write_metadata(
         if annotation.is_some() {
             return Err(invalid("choose annotation or cv_terms"));
         }
-        out.push_str(&cv_annotation(terms, meta_id)?);
+        out.push_str(&crate::annotation::cv_annotation(terms, meta_id)?);
     }
     Ok(())
 }
@@ -524,73 +495,13 @@ impl Extensions {
 /// Refuse mixed history, additional descriptions, attributes or nested RDF
 /// so the host can choose its preservation policy before changing the model.
 pub fn annotation_terms(xml: &str, meta_id: &str) -> Result<Vec<CvTerm>> {
-    fn only_child<'a>(parent: Node<'a, 'a>, name: &str) -> Result<Node<'a, 'a>> {
-        let mut children = parent.children().filter(Node::is_element);
-        let child = children
-            .next()
-            .ok_or_else(|| invalid("missing RDF child"))?;
-        if children.next().is_some() || !child.has_tag_name((RDF, name)) {
-            return Err(invalid("mixed RDF"));
-        }
-        Ok(child)
-    }
-    let doc = parse_xml(xml)?;
-    let root = doc.root_element();
-    if !root.has_tag_name("annotation")
-        || root.attributes().len() != 0
-        || root.descendants().any(|c| {
-            !c.is_element() && (!c.is_text() || c.text().is_some_and(|s| !s.trim().is_empty()))
-        })
+    let data = crate::annotation::decode(xml, meta_id)?;
+    if data.history.is_some()
+        || data.extra.is_some()
+        || !data.key_value_pairs.is_empty()
+        || data.cv_terms.is_empty()
     {
-        return Err(invalid("mixed annotation"));
+        return Err(invalid("expected only flat RDF qualifiers"));
     }
-    let rdf = only_child(root, "RDF")?;
-    let description = only_child(rdf, "Description")?;
-    if rdf.attributes().len() != 0
-        || description.attributes().len() != 1
-        || meta_id.is_empty()
-        || description
-            .attribute((RDF, "about"))
-            .and_then(|v| v.strip_prefix('#'))
-            != Some(meta_id)
-    {
-        return Err(invalid("RDF description target"));
-    }
-    let mut terms = Vec::new();
-    for q in description.children().filter(Node::is_element) {
-        let prefix = match q.tag_name().namespace() {
-            Some("http://biomodels.net/biology-qualifiers/") => "bqbiol",
-            Some("http://biomodels.net/model-qualifiers/") => "bqmodel",
-            _ => return Err(invalid("RDF qualifier")),
-        };
-        let bag = only_child(q, "Bag")?;
-        if q.attributes().len() != 0 || bag.attributes().len() != 0 {
-            return Err(invalid("RDF attributes"));
-        }
-        let mut resources = Vec::new();
-        for li in bag.children().filter(Node::is_element) {
-            if !li.has_tag_name((RDF, "li"))
-                || li.attributes().len() != 1
-                || li.first_element_child().is_some()
-            {
-                return Err(invalid("nested RDF"));
-            }
-            let uri = li
-                .attribute((RDF, "resource"))
-                .filter(|v| !v.trim().is_empty())
-                .ok_or_else(|| invalid("RDF resource"))?;
-            resources.push(uri.to_owned());
-        }
-        if resources.is_empty() {
-            return Err(invalid("empty RDF bag"));
-        }
-        terms.push(CvTerm {
-            qualifier: format!("{prefix}:{}", q.tag_name().name()),
-            resources,
-        });
-    }
-    if terms.is_empty() {
-        return Err(invalid("empty RDF description"));
-    }
-    Ok(terms)
+    Ok(data.cv_terms)
 }

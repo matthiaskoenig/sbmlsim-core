@@ -6994,6 +6994,7 @@ dependencies = [
 name = "sbmlsim-utils"
 version = "0.97.0"
 dependencies = [
+ "chrono",
  "roxmltree",
  "sbmlsim-document",
  "sbmlsim-reader",

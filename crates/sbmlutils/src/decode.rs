@@ -741,3 +741,128 @@ fn project(xml: &str, extended: bool) -> Result<Value> {
     }
     Ok(Value::Object(definition))
 }
+
+/// Project an FBC v1 model into the v2 definitions used by the mutable factory.
+/// Preserve the raw v1 tree in document(). Bounds are ordered as in the source,
+/// including a single shared parameter for an equality. Version 1 makes no
+/// strictness claim. Ambiguous symbols and unsupported metadata require the host.
+pub fn fbc_v2(xml: &str) -> Result<Value> {
+    let mut model = document(xml)?;
+    if model["packages"]["fbc"] != 1 {
+        return Ok(model);
+    }
+    if model["packages"].as_object().is_none_or(|p| p.len() != 1) {
+        return Err(unsupported("mixed FBC v1 packages"));
+    }
+    let mut ids = HashSet::new();
+    let mut stack = vec![&model];
+    while let Some(item) = stack.pop() {
+        match item {
+            Value::Object(object) => {
+                for name in ["id", "fbc:id"] {
+                    if let Some(id) = object.get(name).and_then(Value::as_str) {
+                        ids.insert(id.to_owned());
+                    }
+                }
+                stack.extend(object.values());
+            }
+            Value::Array(values) => stack.extend(values),
+            _ => (),
+        }
+    }
+    let mut reactions = HashMap::new();
+    for (index, r) in model["reactions"].as_array().unwrap().iter().enumerate() {
+        let id = r["id"]
+            .as_str()
+            .ok_or_else(|| unsupported("reaction without id"))?;
+        if reactions.insert(id.to_owned(), index).is_some() {
+            return Err(unsupported("duplicate reaction"));
+        }
+    }
+    let mut bounds = None;
+    if let Some(groups) = model
+        .get_mut("extensions")
+        .and_then(|e| e.get_mut("children"))
+        .and_then(Value::as_array_mut)
+    {
+        for i in (0..groups.len()).rev() {
+            match groups[i]["tag"].as_str() {
+                Some("fbc:listOfFluxBounds") if bounds.is_none() => bounds = Some(groups.remove(i)),
+                Some("fbc:listOfObjectives") => (),
+                _ => return Err(unsupported("FBC v1 extension")),
+            }
+        }
+    }
+    if let Some(group) = bounds {
+        if group.as_object().unwrap().len() != 2 {
+            return Err(unsupported("flux bound list metadata"));
+        }
+        for bound in group["children"]
+            .as_array()
+            .ok_or_else(|| unsupported("empty flux bounds"))?
+        {
+            if bound["tag"] != "fbc:fluxBound" || bound.as_object().unwrap().len() != 2 {
+                return Err(unsupported("flux bound metadata"));
+            }
+            let attrs = bound["attributes"]
+                .as_object()
+                .ok_or_else(|| unsupported("flux bound attributes"))?;
+            if attrs.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "id" | "fbc:id" | "fbc:reaction" | "fbc:operation" | "fbc:value"
+                )
+            }) || attrs
+                .get("id")
+                .is_some_and(|id| Some(id) != attrs.get("fbc:id"))
+            {
+                return Err(unsupported("flux bound attributes"));
+            }
+            let attr = |name: &str| {
+                attrs
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| unsupported("incomplete flux bound"))
+            };
+            let reaction = attr("fbc:reaction")?;
+            let index = *reactions
+                .get(reaction)
+                .ok_or_else(|| unsupported("unresolved flux bound"))?;
+            let op = attr("fbc:operation")?;
+            let keys: &[&str] = match op {
+                "greaterEqual" => &["fbc:lowerFluxBound"],
+                "lessEqual" => &["fbc:upperFluxBound"],
+                "equal" => &["fbc:lowerFluxBound", "fbc:upperFluxBound"],
+                _ => return Err(unsupported("flux bound operation")),
+            };
+            let id = format!("fb_{reaction}_{op}");
+            if !ids.insert(id.clone()) {
+                return Err(unsupported("flux bound identifier collision"));
+            }
+            let raw = attr("fbc:value")?;
+            let value = match raw {
+                "INF" | "-INF" => Value::String(raw.into()),
+                _ => raw
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .map(Value::from)
+                    .ok_or_else(|| unsupported("flux bound value"))?,
+            };
+            for key in keys {
+                let dest = &mut model["reactions"][index]["extensions"]["attributes"][*key];
+                if !dest.is_null() {
+                    return Err(unsupported("duplicate flux bound"));
+                }
+                *dest = Value::String(id.clone());
+            }
+            model["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"id":id,"value":value,"constant":true,"sbo_term":625}));
+        }
+    }
+    model["packages"]["fbc"] = 2.into();
+    model["extensions"]["attributes"]["fbc:strict"] = "false".into();
+    Ok(model)
+}

@@ -54,3 +54,5 @@ After initialization, calls are synchronous. For large models, create the instan
 ## Buffer ABI v1
 
 Check `sbml_abi_version()` and `sbml_request_limit()`. Call `sbml_alloc(len)` and write exactly that many bytes to the returned address in exported memory. Then call `sbml_run()` once to obtain the response length and read that many bytes starting at `sbml_output()`. Refresh the memory view after allocation and execution. Zero from allocation or execution signals failure. The JSON response envelope contains either `ok: true` and `result`, or `ok: false` and `error`. Call `sbml_release()` after copying the response. Another allocation, execution or release invalidates prior buffers.
+
+Use `decodeAnnotation(xml, meta_id)` and `buildAnnotation(annotation, meta_id, version)` to edit creator history, CV terms and FBC key-value pairs. Preserve the returned `extra` field to retain unrelated XML. Use `decodeFbcV2(xml)` for a v2 projection of supported legacy FBC flux bounds or `decodeDocument(xml)` to retain the package version.

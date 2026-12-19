@@ -1,3 +1,14 @@
+export interface Annotation {
+  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
+  key_value_pairs?: readonly { key: string; value: string; uri?: string | null }[];
+  history?: {
+    creators: readonly { family_name?: string; given_name?: string; email?: string; organization?: string }[];
+    created?: string | null;
+    modified?: readonly string[];
+  };
+  extra?: string;
+}
+
 export interface PackageElement {
   tag: string;
   text?: string;
@@ -191,11 +202,13 @@ export type Request = { contract?: "sbmlutils/1" } & (
   | { op: "merge"; models: readonly Model[] }
   | { op: "edit"; xml: string; edits: readonly Edit[] }
   | { op: "inspect"; xml: string }
-  | { op: "decode" | "decode_document"; xml: string }
+  | { op: "decode" | "decode_document" | "decode_fbc_v2"; xml: string }
   | { op: "format_unit"; factors: readonly UnitFactor[]; format?: "str" | "latex" }
   | { op: "parse_equation" | "parse_factory_equation" | "parse_unit"; text: string }
   | { op: "formula_mathml"; text: string; symbols?: readonly string[] }
   | { op: "mathml_formula"; xml: string }
+  | { op: "decode_annotation"; xml: string; meta_id?: string }
+  | { op: "build_annotation"; annotation: Annotation; meta_id?: string; version?: 1 | 2 }
   | { op: "annotation_terms"; xml: string; meta_id: string }
   | { op: "promote_local_variables"; xml: string; suffix?: string }
   | { op: "flatten"; xml: string; sources?: Readonly<Record<string, string>> }
@@ -205,9 +218,10 @@ export type Request = { contract?: "sbmlutils/1" } & (
 
 export type Result<T extends Request> = T extends { op: "summary" } ? Summary :
   T extends { op: "validate" } ? ValidationReport :
-  T extends { op: "decode" | "decode_document" } ? DecodedModel :
+  T extends { op: "decode" | "decode_document" | "decode_fbc_v2" } ? DecodedModel :
   T extends { op: "parse_equation" | "parse_factory_equation" } ? ParsedEquation :
   T extends { op: "parse_unit" } ? UnitFactor[] :
+  T extends { op: "decode_annotation" } ? Annotation :
   T extends { op: "annotation_terms" } ? NonNullable<Extensions["cv_terms"]> :
   T extends { op: "inspect" } ? Inspection : string;
 
@@ -217,7 +231,10 @@ export interface SbmlUtils {
   edit(xml: string, edits: readonly Edit[]): string;
   inspect(xml: string): Inspection;
   decode(xml: string): DecodedModel;
+  decodeFbcV2(xml: string): DecodedModel;
   decodeDocument(xml: string): DecodedModel;
+  decodeAnnotation(xml: string, meta_id?: string): Annotation;
+  buildAnnotation(annotation: Annotation, meta_id?: string, version?: 1 | 2): string;
   annotationTerms(xml: string, meta_id: string): NonNullable<Extensions["cv_terms"]>;
   mathmlFormula(xml: string): string;
   promoteLocalVariables(xml: string, suffix?: string): string;

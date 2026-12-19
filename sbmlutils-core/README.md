@@ -73,6 +73,9 @@ echo '{"contract":"sbmlutils/1","op":"build","model":{"id":"m"}}' | cargo run -q
 | `parse_factory_equation` | `text` | Factory reaction syntax including symbolic stoichiometry |
 | `format_unit` | `factors`, optional `format` (`str` or `latex`) | Formatted unit expression |
 | `mathml_formula` | `xml` | Editable infix text for a MathML expression |
+| `decode_annotation` | `xml`, optional `meta_id` | [Editable history, qualifiers, FBC pairs and residual XML](../crates/sbmlutils/DOCUMENT.md#editing-mixed-annotations) |
+| `build_annotation` | `annotation`, optional `meta_id` and `version` | One annotation wrapper for Level 3 Version 1 or 2 |
+| `decode_fbc_v2` | `xml` | Portable definition with plain FBC v1 flux bounds converted to v2 parameters |
 | `annotation_terms` | `xml`, `meta_id` | Flat CV terms from an annotation targeting the given metaid |
 | `promote_local_variables` | `xml`, optional `suffix` (default `_promoted`) | Level 3 Core XML with local parameters moved to model scope |
 | `flatten` | `xml`, optional `sources` map | Bounded comp expansion with ports removed |

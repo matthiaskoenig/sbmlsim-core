@@ -75,3 +75,32 @@ xml = core.build(model)
 Supply one complete `<annotation>` fragment or set `extensions.cv_terms` to an array such as `[{"qualifier":"bqbiol:is","resources":["https://identifiers.org/chebi:15377"]}]`. The latter requires a `meta_id` on the enclosing object or `attributes.metaid` on a package element. Use `annotation_terms(xml, meta_id)` to extract flat CV terms with a matching target. Mixed RDF, nested qualifiers and history require retaining the complete XML. It writes the resources as given. Use the host to check registry identifiers. The decoder always returns raw annotation XML, including model history and application data. When changing a meta ID, also update RDF references to that ID.
 
 The decoder keeps complete notes and annotation fragments, adding inherited namespace bindings to their wrappers when required. Rebuilding normalizes surrounding whitespace, package prefixes, attribute order and numeric spellings. Use targeted edits on the original XML when exact source layout matters. Unsupported structures raise errors. Work with trusted input and validate the final XML in the intended environment. External files are never opened.
+
+### Editing mixed annotations
+
+`decode_annotation` selects the RDF description whose `rdf:about` matches the enclosing element's metaid. It extracts flat biological and model qualifiers, creators, creation time, ordered modification times and FBC key-value pairs. Other subjects, nested qualifiers and application XML stay in `extra`. Keep that field intact during edits. The writer merges recognized fields into the same annotation wrapper. It rejects conflicting metadata in `extra`.
+
+```python
+import sbmlutils_core as core
+
+metadata = {
+    "history": {
+        "creators": [{"family_name": "Ng", "given_name": "Ana", "organization": "Lab A"}],
+        "created": "2024-01-02T03:04:05Z",
+        "modified": [],
+    },
+    "cv_terms": [{"qualifier": "bqmodel:isDescribedBy", "resources": ["urn:miriam:pubmed:123"]}],
+    "extra": '<annotation><entry xmlns="urn:example">local</entry></annotation>',
+}
+raw = core.build_annotation(metadata, "meta_m", version=2)
+parsed = core.decode_annotation(raw, "meta_m")
+parsed["history"]["modified"].append("2025-01-01T04:05:06Z")
+raw = core.build_annotation(parsed, "meta_m", version=2)
+xml = core.build({"id": "m", "meta_id": "meta_m", "version": 2, "extensions": {"annotation": raw}})
+```
+
+The native interface supplies no implicit timestamps. Use whole-second W3CDTF values. Version 1 emits vCard 3 and Version 2 emits vCard 4. A metaid is required to generate RDF. A complex creator record that cannot be mapped safely raises an error. Keep the unmodified annotation XML in that case.
+
+### Importing legacy FBC bounds
+
+Use `decode_fbc_v2` to project plain FBC v1 documents into the v2 representation. It converts each supported flux bound to a constant parameter with SBO term 625, assigns the corresponding reaction attribute and sets `fbc:strict` to false. Equality shares a parameter between both bounds. Mixed packages, ambiguous IDs and unsupported bound attributes require a reference converter. Use `decode_document` to preserve the original FBC version.

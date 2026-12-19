@@ -217,3 +217,22 @@ test("shared factory operations work without a Python host", async () => {
   assert.deepEqual(sbml.annotationTerms(promoted.extensions.annotation, "meta_m"), terms);
   assert.equal(sbml.decode(sbml.flatten(sbml.build(model))).id, "m");
 });
+
+test("edit structured history and retain application XML", async () => {
+  const sbml = await createSbmlUtils(module);
+  const history = {
+    creators: [{ family_name: "Müller", given_name: "Ana", email: "", organization: "A & B" }],
+    created: "2024-02-29T01:02:03Z", modified: [],
+  };
+  const extra = '<annotation><x xmlns="urn:test">keep</x></annotation>';
+  const terms = [{ qualifier: "bqmodel:is", resources: ["urn:id"] }];
+  for (const version of [1, 2]) {
+    const annotation = sbml.buildAnnotation({ history, cv_terms: terms, extra }, "meta", version);
+    const xml = sbml.build({ id: "m", version, meta_id: "meta", extensions: { annotation } });
+    const parsed = sbml.decodeAnnotation(sbml.decodeFbcV2(xml).extensions.annotation, "meta");
+    assert.deepEqual(parsed.history, history);
+    assert.deepEqual(parsed.cv_terms, terms);
+    assert.equal(parsed.extra, extra);
+  }
+  assert.throws(() => sbml.buildAnnotation({ history }, ""), SbmlError);
+});

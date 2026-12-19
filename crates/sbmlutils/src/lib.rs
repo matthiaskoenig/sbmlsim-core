@@ -1,4 +1,5 @@
 //! Portable SBML authoring and editing. Full validation belongs to the host.
+pub mod annotation;
 pub mod build;
 pub mod decode;
 pub mod edit;

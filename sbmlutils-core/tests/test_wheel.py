@@ -204,3 +204,49 @@ def test_factory_operations():
         request("annotation_terms", xml=annotation, meta_id="meta_m")["result"] == terms
     )
     assert core.flatten(xml) == request("flatten", xml=xml)["result"]
+
+
+def test_mixed_annotation():
+    """History and qualifiers use the same schema in Python and the byte contract."""
+    metadata = {
+        "history": {
+            "creators": [
+                {
+                    "family_name": "A",
+                    "given_name": "B",
+                    "organization": "Lab & Co",
+                    "email": "",
+                }
+            ],
+            "created": "2021-08-03T01:02:03+01:00",
+            "modified": [],
+        },
+        "key_value_pairs": [{"key": "x", "value": "1", "uri": None}],
+        "cv_terms": [{"qualifier": "bqmodel:is", "resources": ["urn:a"]}],
+        "extra": '<annotation><tool xmlns="urn:tool"/></annotation>',
+    }
+    for version in [1, 2]:
+        xml = core.build_annotation(metadata, "meta", version=version)
+        assert (
+            xml
+            == request(
+                "build_annotation", annotation=metadata, meta_id="meta", version=version
+            )["result"]
+        )
+        assert core.decode_annotation(xml, "meta") == metadata
+        assert (
+            request("decode_annotation", xml=xml, meta_id="meta")["result"] == metadata
+        )
+        model = core.build(
+            {
+                "id": "m",
+                "meta_id": "meta",
+                "extensions": {"annotation": xml},
+                "version": version,
+            }
+        )
+        assert (
+            core.decode_fbc_v2(model) == request("decode_fbc_v2", xml=model)["result"]
+        )
+    with pytest.raises(ValueError):
+        core.build_annotation(metadata, "")

@@ -1,7 +1,7 @@
 //! Versioned byte interface shared by the Python, CLI and WebAssembly hosts.
 pub use sbmlsim_utils::{
-    Error, MAX_INPUT, Result, build, decode, edit, equation, extensions, flatten, formula, inspect,
-    merge, promote, unit_expression, validate,
+    Error, MAX_INPUT, Result, annotation, build, decode, edit, equation, extensions, flatten,
+    formula, inspect, merge, promote, unit_expression, validate,
 };
 use serde_json::{Value, json};
 
@@ -99,6 +99,20 @@ fn execute(input: &[u8]) -> Result<Value> {
         Value::String(build::write(
             &serde_json::from_value(model).map_err(request_error)?,
         )?)
+    } else if op == "build_annotation" {
+        let data = fields
+            .remove("annotation")
+            .ok_or_else(|| Error::Request("missing annotation".into()))?;
+        let data = serde_json::from_value(data).map_err(request_error)?;
+        let version = serde_json::from_value(fields.remove("version").unwrap_or(json!(2)))
+            .map_err(request_error)?;
+        let meta = fields.remove("meta_id").unwrap_or(json!(""));
+        Value::String(annotation::build(
+            &data,
+            meta.as_str()
+                .ok_or_else(|| Error::Request("expected meta_id".into()))?,
+            version,
+        )?)
     } else if op == "merge" {
         let models = fields
             .remove("models")
@@ -111,6 +125,15 @@ fn execute(input: &[u8]) -> Result<Value> {
         };
         match op.as_str() {
             Some("mathml_formula") => Value::String(formula::infix(&xml)?),
+            Some("decode_annotation") => {
+                let meta = fields.remove("meta_id").unwrap_or(json!(""));
+                serde_json::to_value(annotation::decode(
+                    &xml,
+                    meta.as_str()
+                        .ok_or_else(|| Error::Request("expected meta_id".into()))?,
+                )?)
+                .map_err(request_error)?
+            }
             Some("annotation_terms") => {
                 let Some(Value::String(meta)) = fields.remove("meta_id") else {
                     return Err(Error::Request("expected meta_id".into()));
@@ -153,6 +176,7 @@ fn execute(input: &[u8]) -> Result<Value> {
             }
             Some("summary") => inspect::summary(&xml)?,
             Some("inspect") => inspect::inspect(&xml)?,
+            Some("decode_fbc_v2") => decode::fbc_v2(&xml)?,
             Some("decode_document") => decode::document(&xml)?,
             Some("decode") => decode::decode(&xml)?,
             Some("edit") => {
@@ -214,6 +238,7 @@ pub fn query(operation: &str, xml: &str) -> Result<Vec<u8>> {
         "validate" => return serde_json::to_vec(&validate::validate(xml)?).map_err(request_error),
         "inspect" => inspect::inspect(xml)?,
         "summary" => inspect::summary(xml)?,
+        "decode_fbc_v2" => decode::fbc_v2(xml)?,
         "decode_document" => decode::document(xml)?,
         "parse_equation" => {
             return serde_json::to_vec(&equation::parse(xml)?).map_err(request_error);

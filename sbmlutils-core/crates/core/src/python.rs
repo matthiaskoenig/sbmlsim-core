@@ -102,6 +102,12 @@ fn decode_document<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<
     query(py, "decode_document", source)
 }
 
+/// Decode a document, converting plain FBC v1 bounds to v2 parameters.
+#[pyfunction]
+fn decode_fbc_v2<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    query(py, "decode_fbc_v2", source)
+}
+
 /// Parse reaction participants, modifiers and reversibility.
 #[pyfunction]
 fn parse_equation<'py>(py: Python<'py>, text: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -137,6 +143,38 @@ fn summary<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'p
 #[pyfunction]
 fn mathml_formula(py: Python<'_>, xml: &str) -> PyResult<String> {
     py.detach(|| core::formula::infix(xml)).map_err(failure)
+}
+
+/// Extract CV terms, creator history, FBC pairs and residual annotation XML.
+#[pyfunction(signature=(xml, meta_id=""))]
+fn decode_annotation<'py>(
+    py: Python<'py>,
+    xml: &str,
+    meta_id: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let data = py
+        .detach(|| {
+            let annotation = core::annotation::decode(xml, meta_id)?;
+            serde_json::to_vec(&annotation).map_err(core::request_error)
+        })
+        .map_err(failure)?;
+    decode_json(py, data)
+}
+
+/// Build one annotation for the given SBML Level 3 version.
+#[pyfunction(signature=(annotation,meta_id="",*,version=2))]
+fn build_annotation(
+    py: Python<'_>,
+    annotation: &Bound<'_, PyAny>,
+    meta_id: &str,
+    version: u8,
+) -> PyResult<String> {
+    let data = encode(annotation)?;
+    py.detach(|| {
+        let annotation = serde_json::from_str(&data).map_err(core::request_error)?;
+        core::annotation::build(&annotation, meta_id, version)
+    })
+    .map_err(failure)
 }
 
 /// Read flat biological and model qualifiers from a complete annotation.
@@ -221,11 +259,14 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(promote_local_variables, module)?)?;
     module.add_function(wrap_pyfunction!(flatten, module)?)?;
     module.add_function(wrap_pyfunction!(mathml_formula, module)?)?;
+    module.add_function(wrap_pyfunction!(decode_annotation, module)?)?;
+    module.add_function(wrap_pyfunction!(build_annotation, module)?)?;
     module.add_function(wrap_pyfunction!(annotation_terms, module)?)?;
     module.add_function(wrap_pyfunction!(edit, module)?)?;
     module.add_function(wrap_pyfunction!(inspect, module)?)?;
     module.add_function(wrap_pyfunction!(summary, module)?)?;
     module.add_function(wrap_pyfunction!(decode, module)?)?;
+    module.add_function(wrap_pyfunction!(decode_fbc_v2, module)?)?;
     module.add_function(wrap_pyfunction!(decode_document, module)?)?;
     module.add_function(wrap_pyfunction!(parse_equation, module)?)?;
     module.add_function(wrap_pyfunction!(parse_factory_equation, module)?)?;

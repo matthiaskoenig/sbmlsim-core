@@ -7,8 +7,11 @@ from ._core import VALIDATION_SPECIFICATION as VALIDATION_SPECIFICATION
 from ._core import __version__ as __version__
 from ._core import annotation_terms as annotation_terms
 from ._core import build as build
+from ._core import build_annotation as build_annotation
 from ._core import decode as decode
+from ._core import decode_annotation as decode_annotation
 from ._core import decode_document as decode_document
+from ._core import decode_fbc_v2 as decode_fbc_v2
 from ._core import edit as edit
 from ._core import flatten as flatten
 from ._core import format_unit as format_unit

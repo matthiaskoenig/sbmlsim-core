@@ -9,6 +9,7 @@ description = "SBML authoring, source-preserving edits and model inspection"
 publish = false
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false }
 sbmlsim-document = { path = "../document" }
 sbmlsim-reader = { path = "../reader" }
 sbmlsim-sbml = { path = "../sbml" }
