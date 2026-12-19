@@ -1,5 +1,7 @@
 # PEtab
 
+![PEtab](images/PEtab.png){ .petab-logo width="228" height="71" }
+
 sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem ([Schmiester et al. 2021](references.md#schmiester2021), [Pathirana et al. 2026a](references.md#pathirana2026a)), simulates it, evaluates its likelihood and fits it, without Python or sympy (the crate `sbmlsim-petab`).
 
 !!! tip "PEtab in the browser"

@@ -54,3 +54,7 @@
   min-width: 0;
   padding: .75em .8em;
 }
+
+[data-md-color-scheme="slate"] .petab-logo {
+  filter: brightness(1.5) contrast(0.85);
+}
