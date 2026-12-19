@@ -1,4 +1,4 @@
-# Partial Level 3 Core validation
+# Level 3 Core and package validation
 
 `sbmlsim_utils::validate::validate(xml)` checks an in-memory Level 3 Version 1 or 2 SBML document. This pure Rust pass runs without libSBML, Python, file access or network access. The simulation wheel exports `sbmlsim_core.validate_sbml(xml)`. The utilities wheel, CLI and JavaScript adapter call the same Rust function.
 
@@ -14,16 +14,17 @@ fn screen(xml: &str) -> sbmlsim_utils::Result<Report> {
 }
 ```
 
-The `sbml-core/1` profile always sets `complete` to false. Empty findings mean that the implemented checks found nothing to report. Use full libSBML validation before relying on model validity. Malformed XML and unsupported inputs return an error. The input limits are 64 MiB and two million XML nodes. The report holds up to 1,024 findings sorted by source position. More findings set `truncated` to true. Errors take precedence over warnings at the limit. Each entry has a libSBML rule code, severity, one-based line and column, XML element, optional identifier and an independently written message.
+Each Rust profile sets `complete` to false. Empty findings mean that the implemented checks found nothing to report. Use full libSBML validation before relying on model validity. Malformed XML and unsupported inputs return an error. The input limits are 64 MiB and two million XML nodes. The report holds up to 1,024 findings sorted by source position. More findings set `truncated` to true. Errors take precedence over warnings at the limit. Each entry has a libSBML rule code, severity, one-based line and column, XML element, optional identifier and an independently written message.
 
 ## Selecting checks
 
-`validate_with_options(xml, &sources, options)` takes a `ValidationOptions` value. `ValidationOptions::full()` is the default and runs every implemented pass. `ValidationOptions::fast()` skips dimensional inference but still checks unit identifiers. The same settings apply to the hierarchy and flattened result. XML parsing and required field checks always run. Internal consistency also reports errors that persist in the model after reading, such as a malformed identifier.
+`validate_with_options(xml, &sources, options)` takes a `ValidationOptions` value. `ValidationOptions::full()` is the default and selects all reference consistency categories. `ValidationOptions::fast()` skips dimensional inference but still checks unit identifiers. The same settings apply to the hierarchy and flattened result. XML parsing and required field checks always run. Internal consistency also reports errors that persist in the model after reading, such as a malformed identifier.
 
-The Python and JSON interfaces accept an `options` object. Omitted switches default to true. Unknown names and non-Boolean values are errors.
+The Python and JSON interfaces accept an `options` object. The `specification` switch defaults to false. The remaining switches default to true. Unknown names and non-Boolean values are errors.
 
 | Switch | Checks |
 | --- | --- |
+| `specification` | Additional Level 3 constraints, including checks omitted by the reference reader |
 | `internal_consistency` | Recheck persisted fields |
 | `general_consistency` | Component constraints, targets, dependencies and cycles |
 | `identifier_consistency` | Unique identifiers and unit references |
@@ -33,6 +34,8 @@ The Python and JSON interfaces accept an `options` object. Omitted switches defa
 | `overdetermined_model` | Equation matching |
 | `modeling_practice` | Missing initial values and shadowing warnings |
 | `comp_flat_model` | Instantiate and check the flat model after checking definitions |
+
+Use `ValidationOptions::specification()` in Rust, `core.validate(xml, options={"specification": True})` in Python or `sbml.validate(xml, {}, { specification: true })` in JavaScript. The report identifies this profile as `sbml-specification/1`. Its checks include document headers and namespaces, annotation text, numeric and MathML syntax, dependencies, assignment dimensions, package constraints and replacement units. It can report additional findings when the reference profile would have stopped after an earlier error.
 
 ## Coverage
 
@@ -45,12 +48,12 @@ The Python and JSON interfaces accept an `options` object. Omitted switches defa
 | Mathematics | MathML operators, arity, structure, selected type checks, scope, lambda arguments, function recursion and Level 3 Version 2 rateOf arguments, assignment targets and concentration compartments (10223 through 10225) |
 | Equation structure | Non-boundary species conflicts and iterative bipartite matching for algebraic rules |
 | Dependencies | Cycles between assignment rules, initial assignments and kinetic laws (20906), user functions (20303) and derivatives (20912) |
-| Packages | [FBC, comp and distrib checks](PACKAGES.md) on in-memory definitions |
+| Packages | [Ten Level 3 packages](PACKAGES.md) across twelve namespace versions |
 | Units | [Declarations and dimensional comparisons](UNITS.md) for a subset of expressions |
 
 The checker indexes symbols before resolving them, so forward references work. The dependency graph uses dense integer indexes. Its iterative traversal distinguishes a rate-rule variable's current value from its derivative. A back edge identifies a cycle without following recursive calls on the stack. The number of diagnostics for a single cycle can differ from libSBML.
 
-The symbol pass ignores annotations, notes and package subtrees. Separate package checks use explicit XML namespaces. Full schema coverage, general package semantics, algebraic simplification, arbitrary MathML and package-specific ontology constraints remain outside the profile. A referenced but undeclared unit suppresses derived dimensional findings. Multiple defects can still produce different results from libSBML because validation phases may stop at different points.
+The symbol pass ignores annotations, notes and package subtrees. Separate package checks use explicit XML namespaces. Full schema coverage, general package semantics, algebraic simplification, arbitrary MathML and package-specific ontology constraints remain outside the profile. In the reference profile, a referenced but undeclared unit suppresses derived dimensional findings. Multiple defects can still produce different results from libSBML because validation phases may stop at different points.
 
 ## Equation matching
 
@@ -72,7 +75,19 @@ Compositions have an additional `hierarchy` field. Inspect `status` before using
 | `unresolved` | `source` names the first required document absent from the source map. |
 | `failed` | `message` describes a malformed dependency, unsupported operation, cycle or limit encountered during flattening. |
 
-The checker does not verify external digests or independently certify all external documents. Unused external documents are never loaded. Both reports remain partial. Run `cargo test --locked -p sbmlsim-utils --test validation_hierarchy` for regression coverage.
+The checker does not verify external digests or independently certify all external documents. The specification profile follows declared external definitions in the supplied map even when flattening is disabled. It checks document level, model selection, alias cycles and submodel cycles separately. Both reports remain partial. Run `cargo test --locked -p sbmlsim-utils --test validation_hierarchy` for regression coverage.
+
+## Specification fixtures
+
+Build and install the local sbmlutils-core wheel. From the simulation repository root, run the following command against the `src/sbml` directory of the [libSBML v5.22.0 source](https://github.com/sbmlteam/libsbml/tree/v5.22.0/src/sbml).
+
+```bash
+python sbmlutils-core/scripts/specification_conformance.py /path/to/libsbml/src/sbml --check
+```
+
+The runner compares the presence or absence of the primary rule number encoded in each Level 3 fixture filename. It exercises 4,358 documents and 951 rule numbers, including reader diagnostics and modeling recommendations. It does not compare secondary errors, severity or multiplicity. The independent semantic sweep in sbmlutils compares those diagnostic counts by code and severity.
+
+The pinned run has 4,357 agreements. The fixture `7021407-pass-00-01.xml` omits the list of values on two species features. [Multi rule 21407](https://sbml.org/specifications/sbml-level-3/version-1/multi/sbml-multi-version-1-release-2.pdf#page=69) requires one list on each. The specification profile reports this violation. The default profile accepts the omission. The runner prints this difference and fails on a change to the expected outcomes or total.
 
 ## Reference tests
 

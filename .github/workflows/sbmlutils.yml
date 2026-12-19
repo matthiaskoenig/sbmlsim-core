@@ -41,6 +41,17 @@ jobs:
           uv run --no-project --python 3.14 python scripts/release.py
           node js/test/types.mts
           uv run --no-project --python 3.14 --with python-libsbml==5.22.0 python scripts/validation_reference.py dist/*/sbmlutils
+      - name: Check Level 3 Core and package fixtures against the wheel
+        working-directory: sbmlutils-core
+        run: |
+          fixtures="$(mktemp -d)"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://codeload.github.com/sbmlteam/libsbml/tar.gz/refs/tags/v5.22.0 -o "$fixtures/source.tar.gz"
+          echo "6e873d9455ebb922e81e12ad7f16bd7f21a01851e973c5ee8118cc62842a6869  $fixtures/source.tar.gz" | sha256sum --check
+          tar -xzf "$fixtures/source.tar.gz" -C "$fixtures" --strip-components=3 --wildcards \
+            '*/src/sbml/validator/test/test-data/*.xml' '*/src/sbml/packages/*/validator/test/test-data/*.xml'
+          uv run --no-project --python 3.14 --with dist/*/sbmlutils_core-*.whl \
+            python scripts/specification_conformance.py "$fixtures" --check
       - uses: actions/upload-artifact@v7
         with:
           name: sbmlutils-core-linux

@@ -173,7 +173,20 @@ fn attributes(
                 | "event"
         );
     for a in node.attributes() {
-        if a.namespace().is_some() && a.namespace() != ns {
+        if let Some(uri) = a.namespace()
+            && Some(uri) != ns
+        {
+            if out.options.specification
+                && tag != "sbml"
+                && !uri.starts_with("http://www.sbml.org/sbml/level3/")
+                && !uri.starts_with("http://www.w3.org/")
+            {
+                out.error(
+                    node,
+                    code,
+                    format!("Undeclared package attribute '{}' on {tag}.", a.name()),
+                );
+            }
             continue;
         }
         let key = a.name();
@@ -314,7 +327,25 @@ fn notes(node: Node, out: &mut Report) {
 
 fn annotation(node: Node, out: &mut Report) {
     let mut namespaces = HashSet::new();
+    if out.options.specification
+        && (node.first_element_child().is_none()
+            || node
+                .children()
+                .any(|c| c.is_text() && c.text().is_some_and(|v| !v.trim().is_empty())))
+    {
+        out.error(node, 99406, "An annotation requires a namespaced element.");
+    }
     for child in node.children().filter(Node::is_element) {
+        if out.options.specification
+            && (child.tag_name().namespace().is_none()
+                || child.tag_name().namespace() == node.tag_name().namespace())
+        {
+            out.error(
+                child,
+                10401,
+                "Use a separate XML namespace for each annotation vocabulary.",
+            );
+        }
         if !namespaces.insert(child.tag_name().namespace()) {
             out.error(child, 10402, "Repeated top-level namespace in annotation.");
         }
@@ -340,6 +371,17 @@ fn visit(
     let math = math_code(tag);
     let mut has_math = false;
     let mut populated = false;
+    if out.options.specification
+        && node
+            .children()
+            .any(|c| c.is_text() && c.text().is_some_and(|s| !s.trim().is_empty()))
+    {
+        out.error(
+            node,
+            10103,
+            "Core elements may not contain bare character data.",
+        );
+    }
     // At most ten model lists and two metadata children. Most elements have no children.
     let mut seen = Vec::new();
     for child in node.children().filter(Node::is_element) {
@@ -366,6 +408,14 @@ fn visit(
             continue;
         }
         if child.tag_name().namespace() != ns {
+            if out.options.specification
+                && (child
+                    .tag_name()
+                    .namespace()
+                    .is_none_or(|uri| uri.ends_with("/core") || uri.contains("/sbml/level2/")))
+            {
+                out.error(child, 10103, format!("Unexpected namespace for {name}."));
+            }
             continue;
         }
         if name == "notes" || name == "annotation" {
@@ -384,7 +434,11 @@ fn visit(
                 if seen.contains(&"annotation") {
                     out.error(child, 10103, "Notes must precede annotation.");
                 }
-                notes(child, out);
+                if out.options.specification {
+                    xhtml(child, out);
+                } else {
+                    notes(child, out);
+                }
             }
             continue;
         }
@@ -422,6 +476,9 @@ fn visit(
             );
         }
         // libSBML recognizes a repeated list once it already contains items.
+        if name == "message" && out.options.specification {
+            xhtml(child, out);
+        }
         let nonempty = name == "message" || visit(child, nested, v1, ns, returns, out);
         if nonempty && !repeated {
             seen.push(name);
@@ -431,7 +488,11 @@ fn visit(
         if !has_math && let Some(code) = math {
             out.error(
                 node,
-                if tag == "kineticLaw" { 21103 } else { code },
+                if tag == "kineticLaw" && !out.options.specification {
+                    21103
+                } else {
+                    code
+                },
                 format!("Level 3 Version 1 requires <math> in <{tag}>."),
             );
         }
@@ -446,7 +507,7 @@ fn visit(
     container.is_none() || populated
 }
 
-pub(super) fn check(root: Node, model: Node, report: &mut Report) {
+pub(super) fn check_root(root: Node, report: &mut Report) {
     visit(
         root,
         None,
@@ -455,6 +516,10 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
         &math::Returns::default(),
         report,
     );
+}
+
+pub(super) fn check(root: Node, model: Node, report: &mut Report) {
+    check_root(root, report);
     check_definition(root, model, report);
 }
 
@@ -474,4 +539,126 @@ pub(super) fn check_definition(root: Node, definition: Node, report: &mut Report
         &returns,
         report,
     );
+}
+
+/// XML parsing already enforces well-formedness, but a Unicode string can
+/// still carry a declaration contradicting the SBML encoding requirement.
+pub(super) fn header(root: Node, xml: &str, out: &mut Report) {
+    if let Some(decl) = xml
+        .trim_start_matches('\u{feff}')
+        .strip_prefix("<?xml")
+        .and_then(|tail| tail.split_once("?>"))
+        .map(|(decl, _)| decl)
+        && let Some((_, encoding)) = decl.split_once("encoding")
+        && let Some(value) = encoding.trim_start().strip_prefix('=')
+        && let Some(encoding) = value.split(['\'', '"']).nth(1)
+        && !encoding.eq_ignore_ascii_case("utf-8")
+    {
+        out.error(root, 10101, "SBML documents must be encoded in UTF-8.");
+    }
+    if !out.options.specification {
+        return;
+    }
+    if xml.contains("xmlns:") {
+        for node in root.descendants().filter(Node::is_element) {
+            if node
+                .namespaces()
+                .any(|ns| ns.name().is_some() && ns.uri().is_empty())
+            {
+                out.error(
+                    node,
+                    1013,
+                    "A namespace prefix cannot bind to an empty URI.",
+                );
+                break;
+            }
+        }
+    }
+    for declaration in root.namespaces() {
+        let uri = declaration.uri();
+        if uri == root.tag_name().namespace().unwrap_or_default() {
+            continue;
+        }
+        let required = root.attribute((uri, "required"));
+        if required.is_none() && !uri.starts_with("http://www.sbml.org/sbml/level3/") {
+            continue;
+        }
+        if super::PACKAGE_NAMESPACES.contains(&uri) {
+            continue;
+        }
+        if !uri.ends_with("/core") {
+            if required.is_none() {
+                out.error(
+                    root,
+                    20104,
+                    format!("Package '{uri}' lacks the required attribute."),
+                );
+            }
+            if matches!(required, Some("true" | "1")) {
+                out.error(
+                    root,
+                    99107,
+                    format!("Required package '{uri}' is unsupported."),
+                );
+            } else {
+                out.warning(
+                    root,
+                    99108,
+                    format!("Optional package '{uri}' is unsupported."),
+                );
+            }
+        }
+    }
+}
+
+fn xhtml(node: Node, out: &mut Report) {
+    let code = if node.has_tag_name("message") {
+        21003
+    } else {
+        10801
+    };
+    let mut html = false;
+    let mut body = false;
+    let mut count = 0;
+    for child in node.children().filter(Node::is_element) {
+        count += 1;
+        html |= child.has_tag_name("html");
+        body |= child.has_tag_name("body");
+        if child.has_tag_name("html") {
+            let mut elems = child.children().filter(Node::is_element);
+            if !elems.next().is_some_and(|h| {
+                h.has_tag_name("head") && h.children().any(|e| e.has_tag_name("title"))
+            }) || !elems.next().is_some_and(|b| b.has_tag_name("body"))
+                || elems.next().is_some()
+            {
+                out.error(
+                    child,
+                    code,
+                    "An XHTML document requires a head with title followed by a body.",
+                );
+            }
+        }
+    }
+    if (html || body) && count != 1 {
+        out.error(
+            node,
+            code,
+            "An XHTML document or body must be the only top-level element.",
+        );
+    }
+    if node
+        .children()
+        .any(|c| c.is_text() && c.text().is_some_and(|s| !s.trim().is_empty()))
+    {
+        out.error(node, code, "Wrap text in an XHTML element.");
+    }
+    if let Some(n) = node.descendants().skip(1).find(|n| {
+        n.is_element() && n.tag_name().namespace() != Some("http://www.w3.org/1999/xhtml")
+    }) {
+        out.error(
+            n,
+            code,
+            "Every element in this content must use the XHTML namespace.",
+        );
+    }
 }

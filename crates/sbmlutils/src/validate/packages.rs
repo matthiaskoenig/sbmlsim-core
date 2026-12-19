@@ -1,6 +1,13 @@
 //! Package checks on the supplied XML only. See PACKAGES.md for coverage.
 mod comp;
+pub(super) mod distributions;
 mod fbc;
+mod groups;
+mod layout;
+mod multi;
+mod qual;
+mod render;
+mod spatial;
 use super::numeric::real;
 use super::{Report, symbols::attr};
 use crate::valid_sid;
@@ -10,10 +17,19 @@ const FBC1: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version1";
 const FBC2: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version2";
 const FBC3: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version3";
 pub(super) const COMP: &str = "http://www.sbml.org/sbml/level3/version1/comp/version1";
+const GROUPS: &str = "http://www.sbml.org/sbml/level3/version1/groups/version1";
+const LAYOUT: &str = "http://www.sbml.org/sbml/level3/version1/layout/version1";
+const RENDER: &str = "http://www.sbml.org/sbml/level3/version1/render/version1";
+const MULTI: &str = "http://www.sbml.org/sbml/level3/version1/multi/version1";
+const SPATIAL: &str = "http://www.sbml.org/sbml/level3/version1/spatial/version1";
+const QUAL: &str = "http://www.sbml.org/sbml/level3/version1/qual/version1";
 const DISTRIB: &str = "http://www.sbml.org/sbml/level3/version1/distrib/version1";
+const EXTENDED: &str = "http://www.sbml.org/sbml/level3/version1/l3v2extendedmath/version1";
 
 /// Supported package namespaces for callers choosing a validation backend.
-pub const NAMESPACES: [&str; 5] = [FBC1, FBC2, FBC3, COMP, DISTRIB];
+pub const NAMESPACES: [&str; 12] = [
+    LAYOUT, RENDER, FBC1, FBC2, FBC3, COMP, DISTRIB, GROUPS, QUAL, MULTI, SPATIAL, EXTENDED,
+];
 
 type Element<'a> = Node<'a, 'a>;
 
@@ -49,9 +65,72 @@ fn elements<'a>(parent: Element<'a>) -> impl Iterator<Item = Element<'a>> {
     })
 }
 
-pub(super) fn check(root: Node, model: Node, report: &mut Report) {
+pub(super) fn check(
+    root: Node,
+    model: Option<Node>,
+    sources: Option<&std::collections::HashMap<String, String>>,
+    report: &mut Report,
+) {
     for ns in NAMESPACES {
         if !root.namespaces().any(|decl| decl.uri() == ns) {
+            continue;
+        }
+        let code = match ns {
+            LAYOUT => 6020101,
+            RENDER => 1320101,
+            GROUPS => 4020101,
+            QUAL => 3020101,
+            MULTI => 7020101,
+            SPATIAL => 1220101,
+            EXTENDED => 1420101,
+            _ => 0,
+        };
+        if code != 0 {
+            match root.attribute((ns, "required")) {
+                None => report.unset(root, "required", code, true),
+                Some("true" | "1") if matches!(ns, GROUPS | LAYOUT | RENDER) => {
+                    report.persistent_id_error(root, code + 2, "This package must be optional.")
+                }
+                Some("false" | "0") if matches!(ns, MULTI | SPATIAL | EXTENDED) => {
+                    report.persistent_id_error(root, code + 2, "This package must be required.")
+                }
+                Some("false" | "0")
+                    if ns == QUAL
+                        && model.is_some_and(|m| {
+                            items(m, QUAL, "listOfTransitions", "transition")
+                                .next()
+                                .is_some()
+                        }) =>
+                {
+                    report.error(
+                        root,
+                        3020103,
+                        "Qualitative transitions require the Qual package.",
+                    )
+                }
+                Some("true" | "false" | "0" | "1") => {}
+                _ => {
+                    report.error(root, code + 1, "The package required flag must be Boolean.");
+                    report.unset(root, "required", code, false);
+                }
+            }
+            for scope in model.into_iter().chain(items(
+                root,
+                COMP,
+                "listOfModelDefinitions",
+                "modelDefinition",
+            )) {
+                match ns {
+                    LAYOUT => layout::check(scope, report),
+                    RENDER => render::check(scope, report),
+                    GROUPS => groups::check(scope, report),
+                    QUAL => qual::check(scope, report),
+                    MULTI => multi::check(scope, report),
+                    SPATIAL => spatial::check(scope, report),
+                    EXTENDED => (),
+                    _ => unreachable!(),
+                }
+            }
             continue;
         }
         let (package, missing, wrong) = match ns {
@@ -83,13 +162,13 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
             }
         }
         if ns == COMP {
-            comp::check(root, model, report);
+            comp::check(root, model, sources, report);
             continue;
         }
         // Each definition owns an independent symbol table. Check unused
         // definitions too, before they can disappear during flattening.
         let definitions = items(root, COMP, "listOfModelDefinitions", "modelDefinition");
-        for scope in std::iter::once(model).chain(definitions) {
+        for scope in model.into_iter().chain(definitions) {
             if ns == DISTRIB {
                 distrib(scope, report);
             } else {
@@ -191,5 +270,81 @@ fn distrib(model: Node, report: &mut Report) {
                 report.error(n, 1520303, "Missing valid uncertainty type.");
             }
         }
+    }
+}
+
+// Groups and Qual extend the model-wide SId namespace. Local parameters and
+// unit definitions have separate namespaces. Exclude opaque extension payloads.
+fn global_ids<'a>(model: Element<'a>, ns: &str) -> std::collections::HashMap<&'a str, Element<'a>> {
+    let core = model.document().root_element().tag_name().namespace();
+    elements(model)
+        .filter_map(|n| {
+            let uri = n.tag_name().namespace();
+            if uri == Some(ns) || matches!(n.tag_name().name(), "localParameter" | "unitDefinition")
+            {
+                return None;
+            }
+            let id = if uri == core {
+                attr(n, "id")?
+            } else {
+                let uri = uri.filter(|u| NAMESPACES.contains(u))?;
+                n.attribute((uri, "id"))?
+            };
+            Some((id, n))
+        })
+        .collect()
+}
+
+// The package and Core vocabularies use distinct rule numbers even when
+// the unexpected attribute has the same local name.
+fn package_attributes(
+    n: Node,
+    ns: &str,
+    allowed: &[&str],
+    core_code: u32,
+    package_code: u32,
+    out: &mut Report,
+) {
+    for a in n.attributes() {
+        let code = match a.namespace() {
+            None if !matches!(a.name(), "metaid" | "sboTerm") => core_code,
+            Some(uri) if uri == ns && !allowed.contains(&a.name()) => package_code,
+            _ => continue,
+        };
+        out.error(
+            n,
+            code,
+            format!(
+                "Unexpected attribute '{}' on {}.",
+                a.name(),
+                n.tag_name().name()
+            ),
+        );
+    }
+}
+
+fn package_children(
+    n: Node,
+    ns: &str,
+    allowed: &[&str],
+    core_code: u32,
+    package_code: u32,
+    out: &mut Report,
+) {
+    let core = n.document().root_element().tag_name().namespace();
+    for child in n.children().filter(Node::is_element) {
+        let tag = child.tag_name();
+        let code = if tag.namespace() == core && !matches!(tag.name(), "notes" | "annotation") {
+            core_code
+        } else if tag.namespace() == Some(ns) && !allowed.contains(&tag.name()) {
+            package_code
+        } else {
+            continue;
+        };
+        out.error(
+            child,
+            code,
+            format!("Unexpected {} inside {}.", tag.name(), n.tag_name().name()),
+        );
     }
 }

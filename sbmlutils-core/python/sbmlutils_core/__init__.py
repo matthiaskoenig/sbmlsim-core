@@ -3,6 +3,7 @@
 from ._core import CONTRACT as CONTRACT
 from ._core import VALIDATION_OPTIONS as VALIDATION_OPTIONS
 from ._core import VALIDATION_PACKAGES as VALIDATION_PACKAGES
+from ._core import VALIDATION_SPECIFICATION as VALIDATION_SPECIFICATION
 from ._core import __version__ as __version__
 from ._core import build as build
 from ._core import decode as decode

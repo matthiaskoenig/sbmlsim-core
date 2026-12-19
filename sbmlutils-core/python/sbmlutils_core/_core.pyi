@@ -2,6 +2,7 @@ from typing import Any
 
 CONTRACT: str
 VALIDATION_OPTIONS: bool
+VALIDATION_SPECIFICATION: bool
 VALIDATION_PACKAGES: list[str]
 __version__: str
 

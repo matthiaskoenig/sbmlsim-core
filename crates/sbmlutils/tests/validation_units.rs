@@ -429,3 +429,53 @@ fn scale_and_multiplier_apply_before_the_unit_exponent() {
     assert!(check(&alternate).is_empty());
     assert_eq!(check(&alternate.replace("100", "10")), [10513]);
 }
+
+fn specification(body: &str) -> Vec<u32> {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let xml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model timeUnits="second" extentUnits="mole">{body}</model></sbml>"#
+    );
+    let options = ValidationOptions {
+        specification: true,
+        ..Default::default()
+    };
+    validate_with_options(&xml, &Default::default(), options)
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|f| f.code)
+        .collect()
+}
+
+#[test]
+fn event_target_and_declared_spatial_unit_families() {
+    let source = format!(
+        r#"{PARAMS}<listOfEvents><event useValuesFromTriggerTime="true"><listOfEventAssignments><eventAssignment variable="y"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></eventAssignment></listOfEventAssignments></event></listOfEvents>"#
+    );
+    assert!(specification(&source).contains(&10563));
+    assert!(!check(&source).contains(&10563));
+    assert!(!specification(&source.replace("litre", "mole")).contains(&10563));
+    let c = r#"<listOfCompartments><compartment id="c" spatialDimensions="1" size="1" units="second" constant="false"/></listOfCompartments>"#;
+    assert!(specification(c).contains(&20507));
+    assert!(specification(&c.replace("Dimensions=\"1", "Dimensions=\"2")).contains(&20508));
+}
+
+#[test]
+fn stoichiometry_and_reaction_conversion_use_separate_units() {
+    let source = r#"<listOfCompartments><compartment id="c" spatialDimensions="3" size="1" units="litre" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="s" compartment="c" initialAmount="1" conversionFactor="factor" substanceUnits="mole" constant="false" boundaryCondition="false" hasOnlySubstanceUnits="false"/></listOfSpecies>
+    <listOfParameters><parameter id="factor" value="1" units="second" constant="true"/></listOfParameters>
+    <listOfRules><assignmentRule variable="stoich"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>factor</ci></math></assignmentRule></listOfRules>
+    <listOfReactions><reaction id="rx" reversible="false"><listOfProducts><speciesReference id="stoich" species="s" constant="false"/></listOfProducts></reaction></listOfReactions>"#;
+    let errors = check(source);
+    assert!(errors.contains(&10514) && errors.contains(&10542));
+    assert!(check(&source.replace("second", "dimensionless")).is_empty());
+}
+
+#[test]
+fn unit_references_inside_function_definitions() {
+    let body = r#"<listOfFunctionDefinitions><functionDefinition id="f"><math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:s="http://www.sbml.org/sbml/level3/version2/core"><lambda><cn s:units="unknown">2</cn></lambda></math></functionDefinition></listOfFunctionDefinitions>"#;
+    assert_eq!(check(body), [10221]);
+    assert_eq!(check(&body.replace("unknown", "1invalid")), [10311]);
+    assert!(check(&body.replace("unknown", "mole")).is_empty());
+}

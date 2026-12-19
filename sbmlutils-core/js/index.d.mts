@@ -143,6 +143,7 @@ export type Edit =
   | { op: "set_units"; id: string; units: string };
 
 export interface ValidationOptions {
+  specification?: boolean;
   internal_consistency?: boolean;
   general_consistency?: boolean;
   identifier_consistency?: boolean;
@@ -155,7 +156,8 @@ export interface ValidationOptions {
 }
 
 export interface ValidationFinding {
-  package?: "comp" | "distrib" | "fbc";
+  package?: "comp" | "distrib" | "fbc" | "groups" | "layout" | "l3v2extendedmath"
+    | "multi" | "qual" | "render" | "spatial";
   code: number;
   severity: "error" | "warning";
   line: number;
@@ -167,7 +169,7 @@ export interface ValidationFinding {
 
 /** Partial checks only. Use libSBML for a full validation verdict. */
 export interface ValidationReport {
-  profile: "sbml-core/1";
+  profile: "sbml-core/1" | "sbml-specification/1";
   complete: false;
   findings: ValidationFinding[];
   skipped: string[];

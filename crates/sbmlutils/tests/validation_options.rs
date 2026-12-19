@@ -80,3 +80,33 @@ fn validate_nested_operations_even_without_a_target_dimension() {
     assert_eq!(codes(model, ValidationOptions::full()), [10501]);
     assert!(codes(model, ValidationOptions::fast()).is_empty());
 }
+
+#[test]
+fn specification_checks_the_header_even_without_a_model() {
+    let xml = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core"
+ xmlns:groups="http://www.sbml.org/sbml/level3/version1/groups/version1"
+ level="3" version="2" groups:required="true"/>"#;
+    let run = |xml: &str| {
+        sbmlsim_utils::validate::validate_with_options(
+            xml,
+            &Default::default(),
+            sbmlsim_utils::validate::ValidationOptions::specification(),
+        )
+        .unwrap()
+    };
+    let report = run(xml);
+    assert!(!report.complete);
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.package == Some("groups") && f.code == 4020103)
+    );
+    assert!(run(&xml.replace("true", "false")).findings.is_empty());
+    assert!(
+        run(&xml.replace("level=\"3\"", "level=\"2\""))
+            .findings
+            .iter()
+            .any(|f| f.code == 20102)
+    );
+}

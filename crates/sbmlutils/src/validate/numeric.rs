@@ -77,13 +77,11 @@ pub(super) fn real(text: &str) -> bool {
 }
 
 pub(super) fn valid_metaid(text: &str) -> bool {
-    !text.is_empty()
-        && !text.bytes().enumerate().any(|(i, b)| {
-            b.is_ascii()
-                && !(b.is_ascii_alphabetic()
-                    || matches!(b, b'_' | b':')
-                    || i != 0 && (b.is_ascii_digit() || matches!(b, b'.' | b'-')))
-        })
+    super::xml_id::valid(text)
+}
+
+pub(super) fn root(node: Node, report: &mut Report) {
+    record(node, report);
 }
 
 fn record(node: Node, report: &mut Report) {

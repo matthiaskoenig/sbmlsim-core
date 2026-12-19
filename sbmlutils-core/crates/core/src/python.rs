@@ -144,6 +144,7 @@ fn run<'py>(py: Python<'py>, request: &Bound<'_, PyBytes>) -> Bound<'py, PyBytes
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CONTRACT", core::CONTRACT)?;
     module.add("VALIDATION_OPTIONS", true)?;
+    module.add("VALIDATION_SPECIFICATION", true)?;
     module.add(
         "VALIDATION_PACKAGES",
         core::validate::PACKAGE_NAMESPACES.to_vec(),

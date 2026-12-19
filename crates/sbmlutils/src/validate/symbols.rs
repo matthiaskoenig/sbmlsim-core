@@ -29,7 +29,7 @@ fn scope(node: Node, kind: &str) -> Option<NodeId> {
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
-    global: HashMap<&'a str, Element<'a>>,
+    pub(super) global: HashMap<&'a str, Element<'a>>,
     locals: HashSet<(NodeId, &'a str)>,
     participants: HashSet<(NodeId, &'a str)>,
     local_names: HashSet<&'a str>,
@@ -279,6 +279,14 @@ impl<'a> Index<'a> {
                     out.warning(n, 80601, "Species has no initial quantity.")
                 }
                 _ => {}
+            }
+        }
+        if kind == "localParameter" && out.options.specification && out.options.modeling_practice {
+            if nonempty(n, "value").is_none() {
+                out.warning(n, 80702, "Local parameter has no initial value.");
+            }
+            if nonempty(n, "units").is_none() {
+                out.warning(n, 80701, "Local parameter has no units.");
             }
         }
         match kind {

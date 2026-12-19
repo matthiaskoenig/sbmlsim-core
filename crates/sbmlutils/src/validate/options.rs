@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ValidationOptions {
+    /// Enforce additional specification constraints beyond reference diagnostics.
+    pub specification: bool,
     pub internal_consistency: bool,
     pub general_consistency: bool,
     pub identifier_consistency: bool,
@@ -26,6 +28,7 @@ impl ValidationOptions {
     /// Run all implemented passes. See the report for remaining coverage limits.
     pub const fn full() -> Self {
         Self {
+            specification: false,
             internal_consistency: true,
             general_consistency: true,
             identifier_consistency: true,
@@ -35,6 +38,14 @@ impl ValidationOptions {
             overdetermined_model: true,
             modeling_practice: true,
             comp_flat_model: true,
+        }
+    }
+
+    /// Include normative checks outside the default reference profile.
+    pub const fn specification() -> Self {
+        Self {
+            specification: true,
+            ..Self::full()
         }
     }
 
@@ -51,11 +62,12 @@ impl ValidationOptions {
     // Codes describe the pass that runs the rule, not its catalog label.
     pub(super) fn enabled(self, code: u32) -> bool {
         match code {
+            1010501 => self.units_consistency,
             10301..=10307 | 10313 => self.identifier_consistency,
             10208..=10219 | 10221 | 10223..=10225 => self.mathml_consistency,
             10601 => self.overdetermined_model,
             10701..=10719 | 99701..=99702 => self.sbo_consistency,
-            80501 | 80601 | 80702 | 81121 => self.modeling_practice,
+            80501 | 80601 | 80701 | 80702 | 81121 => self.modeling_practice,
             10402
             | 10801
             | 20204
@@ -63,6 +75,8 @@ impl ValidationOptions {
             | 20301
             | 20303
             | 20304
+            | 20305
+            | 20308
             | 20401
             | 20601
             | 20609..=20611

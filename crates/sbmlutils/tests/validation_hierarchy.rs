@@ -131,3 +131,45 @@ fn switches_apply_to_definitions_and_instantiations() {
     };
     assert!(report.findings.is_empty());
 }
+
+#[test]
+fn specification_checks_supplied_model_chain_without_flattening() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let mut options = ValidationOptions::specification();
+    options.comp_flat_model = false;
+    let root =
+        external("models/alias.xml").replace("comp:source=", r#"comp:modelRef="def" comp:source="#);
+    let mut sources = HashMap::from([("models/alias.xml".into(), external("../leaf.xml"))]);
+    let codes = |sources: &HashMap<String, String>| {
+        let r = validate_with_options(&root, sources, options).unwrap();
+        assert_eq!(r.profile, "sbml-specification/1");
+        assert!(r.hierarchy.is_none());
+        r.findings.into_iter().map(|f| f.code).collect::<Vec<_>>()
+    };
+    assert!(codes(&sources).contains(&1090101));
+    sources.insert("leaf.xml".into(), XML.into());
+    assert!(!codes(&sources).contains(&1090101));
+    sources.insert("leaf.xml".into(), root.clone());
+    assert!(codes(&sources).contains(&1020617));
+    sources.insert(
+        "models/alias.xml".into(),
+        root.replace("models/alias.xml", "../leaf.xml"),
+    );
+    assert!(codes(&sources).contains(&1020310));
+    sources.insert("leaf.xml".into(), "<sbml level='2' version='4'/>".into());
+    assert!(codes(&sources).contains(&1020304));
+}
+
+#[test]
+fn compare_replacement_dimensions_in_the_owning_model() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let xml=XML.replace("<comp:listOfSubmodels>",r#"<listOfParameters>
+    <parameter id="k" units="metre" constant="true"><comp:replacedBy comp:submodelRef="s" comp:idRef="k"/></parameter>
+    </listOfParameters><comp:listOfSubmodels>"#);
+    let mut options = ValidationOptions::specification();
+    for enabled in [true, false] {
+        options.units_consistency = enabled;
+        let r = validate_with_options(&xml, &HashMap::new(), options).unwrap();
+        assert_eq!(r.findings.iter().any(|f| f.code == 1010501), enabled);
+    }
+}

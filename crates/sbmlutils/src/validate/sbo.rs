@@ -62,3 +62,9 @@ pub(super) fn check(n: Node, out: &mut Report) {
         );
     }
 }
+
+/// Known ontology branches used to detect conflicting group classifications.
+/// Ignore term status and avoid inferring incompatibility for unclassified terms.
+pub(super) fn branch(id: usize) -> Option<u16> {
+    TERMS.get(id).map(|v| v & !(KNOWN | OBSOLETE))
+}

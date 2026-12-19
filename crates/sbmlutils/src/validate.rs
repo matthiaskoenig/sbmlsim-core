@@ -11,6 +11,7 @@ mod sbo;
 mod schema;
 mod symbols;
 mod units;
+mod xml_id;
 use crate::{Error, Result, parse_xml};
 pub use hierarchy::Hierarchy;
 use roxmltree::Node;
@@ -72,6 +73,13 @@ impl Report {
 
         buffer.push(Finding {
             package: match code {
+                1_200_000..=1_299_999 => Some("spatial"),
+                1_400_000..=1_499_999 => Some("l3v2extendedmath"),
+                1_300_000..=1_399_999 => Some("render"),
+                3_000_000..=3_099_999 => Some("qual"),
+                4_000_000..=4_099_999 => Some("groups"),
+                6_000_000..=6_099_999 => Some("layout"),
+                7_000_000..=7_099_999 => Some("multi"),
                 1_000_000..=1_099_999 => Some("comp"),
                 1_500_000..=1_599_999 => Some("distrib"),
                 2_000_000..=2_099_999 => Some("fbc"),
@@ -209,29 +217,63 @@ fn document(
 ) -> Result<Report> {
     let doc = parse_xml(xml)?;
     let root = doc.root_element();
-    let ns = core_namespace(root)?;
-    let mut report = Report {
-        options,
-        profile: "sbml-core/1",
-        complete: false,
-        findings: Vec::new(),
-        warnings: Vec::new(),
-        truncated: false,
-        hierarchy: None,
-        skipped: vec![
-            "full package semantics and external document consistency",
-            "full XML schema and MathML checks",
-            "unresolved dimensions and non-positive unit multipliers",
-            "complete modeling practice and package ontology checks",
-            "general algebraic dependencies and MathML type inference",
-        ],
+    let mut report = Report::new(options);
+    let ns = match core_namespace(root) {
+        Ok(ns) => ns,
+        Err(_)
+            if options.specification
+                && root.has_tag_name("sbml")
+                && (attr(root, "level") == Some("3")
+                    || root
+                        .tag_name()
+                        .namespace()
+                        .is_some_and(|ns| ns.starts_with("http://www.sbml.org/sbml/level3/"))) =>
+        {
+            report.error(
+                root,
+                20101,
+                "SBML namespace and declared Level or Version disagree.",
+            );
+            if attr(root, "level") != Some("3") {
+                report.error(root, 20102, "Missing or inconsistent Level.");
+            }
+            if !matches!(attr(root, "version"), Some("1" | "2"))
+                || root
+                    .tag_name()
+                    .namespace()
+                    .is_some_and(|ns| ns.ends_with("/core"))
+            {
+                report.error(root, 20103, "Missing or inconsistent Version.");
+            }
+            for (name, code) in [("level", 20105), ("version", 20106)] {
+                if attr(root, name).is_some_and(|x| !x.parse::<u32>().is_ok_and(|v| v > 0)) {
+                    report.error(root, code, format!("{name} must be a positive integer."));
+                }
+            }
+            report.locate(xml);
+            return Ok(report);
+        }
+        Err(e) => return Err(e),
     };
+    schema::header(root, xml, &mut report);
     let mut models = root.children().filter(|n| n.has_tag_name((ns, "model")));
-    let model = models
-        .next()
-        .ok_or_else(|| Error::Unsupported("expected a model".into()))?;
-    if models.next().is_some() {
-        return Err(Error::Invalid("multiple models".into()));
+    let Some(model) = models.next() else {
+        schema::check_root(root, &mut report);
+        numeric::root(root, &mut report);
+        packages::check(root, None, sources, &mut report);
+        if attr(root, "version") == Some("1") {
+            report.error(root, 20201, "Level 3 Version 1 requires a model.");
+        } else {
+            sbo::check(root, &mut report);
+        }
+        report.locate(xml);
+        return Ok(report);
+    };
+    if let Some(extra) = models.next() {
+        report.error(extra, 20201, "Multiple models in the Core namespace.");
+        if attr(root, "version") == Some("1") {
+            report.error(extra, 10103, "Level 3 Version 1 permits exactly one model.");
+        }
     }
     for attr in root.attributes() {
         if attr.namespace().is_some()
@@ -242,7 +284,7 @@ fn document(
             break;
         }
     }
-    packages::check(root, model, &mut report);
+    packages::check(root, Some(model), sources, &mut report);
     let comp_errors = report
         .findings
         .iter()
@@ -267,7 +309,13 @@ fn document(
         matches!(
             f.code,
             20307 | 20419 | 20421 | 20517 | 20614 | 20623 | 20706 | 20805 | 20908 | 20909 | 21214
-        )
+        ) || (!options.specification
+            && matches!(f.package, Some("groups" | "qual"))
+            && f.severity == "error"
+            && !matches!(
+                f.code,
+                4010301 | 4020313 | 4020405 | 4020406 | 3010301 | 4020403
+            ))
     }) {
         report
             .warnings
@@ -304,6 +352,9 @@ fn document(
         .iter()
         .any(|f| matches!(f.code, 10601 | 20610 | 20611))
     {
+        if options.specification {
+            units::check_definition(model, &mut report);
+        }
         report
             .skipped
             .push("unit analysis after conflicting equations");
@@ -332,19 +383,23 @@ fn document(
     }
     // libSBML stops before dimensional analysis when a referenced unit is
     // undeclared. Keep errors from the unit identifier checks in this case.
-    if report.findings[first_unit..]
-        .iter()
-        .any(|f| f.code == 10313)
+    if !options.specification
+        && report.findings[first_unit..]
+            .iter()
+            .any(|f| f.code == 10313)
     {
         report.findings.retain(|f| !f.strict_unit);
         report
             .skipped
             .push("unit analysis after unresolved unit references");
     }
-    if report.findings.len() > first_unit
-        && report.findings[..first_unit]
-            .iter()
-            .any(|f| (2020000..2030000).contains(&f.code) || (1010301..1090105).contains(&f.code))
+    if !options.specification
+        && report.findings.len() > first_unit
+        && report.findings[..first_unit].iter().any(|f| {
+            (2020000..2030000).contains(&f.code)
+                || (1010301..1090105).contains(&f.code)
+                || (f.package.is_some() && f.severity == "error")
+        })
     {
         report.findings.retain(|f| !f.strict_unit);
         report
@@ -356,4 +411,29 @@ fn document(
     }
     report.locate(xml);
     Ok(report)
+}
+
+impl Report {
+    fn new(options: ValidationOptions) -> Self {
+        Self {
+            options,
+            profile: if options.specification {
+                "sbml-specification/1"
+            } else {
+                "sbml-core/1"
+            },
+            complete: false,
+            findings: Vec::new(),
+            warnings: Vec::new(),
+            truncated: false,
+            hierarchy: None,
+            skipped: vec![
+                "full package semantics and external document consistency",
+                "full XML schema and MathML checks",
+                "unresolved dimensions and non-positive unit multipliers",
+                "complete modeling practice and package ontology checks",
+                "general algebraic dependencies and MathML type inference",
+            ],
+        }
+    }
 }

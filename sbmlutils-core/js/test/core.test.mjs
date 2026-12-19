@@ -121,6 +121,10 @@ test("validation returns partial findings and distinguishes input errors", async
   const report = sbml.validate(xml);
   assert.deepEqual(sbml.run({ op: "validate", xml }), report);
   assert.equal(report.profile, "sbml-core/1");
+  const spec = sbml.validate(xml, {}, { specification: true });
+  assert.equal(spec.profile, "sbml-specification/1");
+  assert.ok(spec.findings.some(f => f.code === 10301));
+  assert.equal(spec.complete, false);
   assert.equal(report.complete, false);
   assert.equal(report.truncated, false);
   assert.ok(Array.isArray(report.skipped));
