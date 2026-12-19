@@ -21,7 +21,7 @@ npm --prefix js run build
 npm --prefix js test
 ```
 
-For a release build, run `python scripts/release.py` from this directory. The script packages the wheel, source distribution, npm module with embedded WebAssembly, and command line in `dist/0.2.0/` and writes SHA-256 checksums. It does not publish to registries.
+For a release build, run `python scripts/release.py` from this directory. The script packages the wheel, source distribution, npm module with embedded WebAssembly, and command line in `dist/0.3.0/` and writes SHA-256 checksums. It does not publish to registries.
 
 For the high-level Python integration, install the resulting wheel in the sbmlutils environment **after** syncing its locked dependencies. The simulation wheel built from this checkout exposes the same interface as `from sbmlsim_core import sbml as core`. You need only one of these providers. See the sbmlutils performance guide for `use_rust()`, fallbacks, benchmarks and validation.
 

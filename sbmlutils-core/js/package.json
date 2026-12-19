@@ -1,6 +1,6 @@
 {
   "name": "@sbmlutils/core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Build, inspect, edit and check SBML with Rust and WebAssembly",
   "repository": {
     "type": "git",
