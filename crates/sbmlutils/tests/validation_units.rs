@@ -647,3 +647,16 @@ fn dimensional_scale_checks_distinguish_small_factors() {
     assert_eq!(check(&source), [10513]);
     assert!(check(&source.replace("1.2", "1.000001")).is_empty());
 }
+
+#[test]
+fn product_and_quotient_declarations_follow_libsbml_operand_order() {
+    let literal = r#"<cn xmlns:s="http://www.sbml.org/sbml/level3/version2/core" s:units="dimensionless">60</cn>"#;
+    let log = "<apply><ln/><cn>2</cn></apply>";
+    let missing = |e: &str| check(&format!("{PARAMS}{}", rule("assignment", e))).contains(&99505);
+    assert!(missing(log));
+    for op in ["times", "divide"] {
+        assert!(!missing(&format!("<apply><{op}/>{log}{literal}</apply>")));
+        assert!(missing(&format!("<apply><{op}/>{literal}{log}</apply>")));
+    }
+    assert!(missing(&format!("<apply><plus/>{log}{literal}</apply>")));
+}

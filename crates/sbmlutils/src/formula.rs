@@ -72,7 +72,17 @@ impl Scope {
         if p.peek() != "" {
             return Err(p.invalid("unexpected trailing token"));
         }
-        if let Some(args) = arguments {
+        if let Some(args) = arguments
+            && p.nodes[root].op() == "lambda"
+            && !args.is_empty()
+        {
+            return Err(Error::Request(
+                "supply a lambda without separate arguments".into(),
+            ));
+        }
+        if let Some(args) = arguments
+            && p.nodes[root].op() != "lambda"
+        {
             let mut ids = Vec::new();
             for a in args {
                 ids.push(p.symbol(a));

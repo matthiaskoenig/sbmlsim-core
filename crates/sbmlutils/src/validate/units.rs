@@ -1251,6 +1251,19 @@ impl<'a> Expressions<'a> {
                         self.literal(e, locals).is_none() && self.undeclared(e, locals, depth + 1)
                     });
                 }
+                if op.has_tag_name((MATH, "times")) || op.has_tag_name((MATH, "divide")) {
+                    // libSBML evaluates products and quotients in order. A number
+                    // with known units resets the undeclared flag for earlier factors.
+                    return args
+                        .rev()
+                        .take_while(|x| {
+                            !x.has_tag_name((MATH, "cn"))
+                                || !x
+                                    .attribute((self.namespace, "units"))
+                                    .is_some_and(|id| builtin(id) || self.defs.contains_key(id))
+                        })
+                        .any(|x| self.undeclared(x, locals, depth + 1));
+                }
                 if op.has_tag_name((MATH, "rem"))
                     || attr(op, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/delay")
                 {

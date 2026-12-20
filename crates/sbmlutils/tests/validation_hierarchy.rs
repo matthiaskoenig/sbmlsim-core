@@ -408,3 +408,32 @@ fn external_strict_units_do_not_invalidate_the_parent() {
     );
     assert!(!report.skipped.contains(&"required package semantics"));
 }
+
+#[test]
+fn flatten_renames_distrib_unit_and_variable_references() {
+    let xml = XML.replace("<sbml ", r#"<sbml xmlns:d="http://www.sbml.org/sbml/level3/version1/distrib/version1" d:required="true" "#)
+        .replace("<listOfParameters>", r#"<listOfUnitDefinitions><unitDefinition id="duration"><listOfUnits>
+        <unit kind="second" exponent="1" scale="0" multiplier="1"/></listOfUnits></unitDefinition></listOfUnitDefinitions><listOfParameters>"#)
+        .replace(r#"id="k" units="second" constant="true"/>"#, r#"id="k" units="duration" constant="true">
+        <d:listOfUncertainties><d:uncertainty>
+        <d:uncertParameter d:type="mean" d:units="duration" d:var="q"/>
+        <d:uncertSpan d:type="range" d:units="duration" d:varLower="q" d:varUpper="r"/>
+        </d:uncertainty></d:listOfUncertainties></parameter>
+        <parameter id="q" constant="true" value="1" units="duration"/>
+        <parameter id="r" constant="true" value="2" units="duration"/>"#);
+    let flat = sbmlsim_utils::validate::flatten(&xml, &HashMap::new()).unwrap();
+    let doc = roxmltree::Document::parse(&flat).unwrap();
+    let d = "http://www.sbml.org/sbml/level3/version1/distrib/version1";
+    let get = |name| {
+        doc.descendants()
+            .find(|n| n.has_tag_name((d, name)))
+            .unwrap()
+    };
+    let mean = get("uncertParameter");
+    let range = get("uncertSpan");
+    assert_eq!(mean.attribute((d, "units")), Some("s__duration"));
+    assert_eq!(range.attribute((d, "units")), Some("s__duration"));
+    assert_eq!(mean.attribute((d, "var")), Some("s__q"));
+    assert_eq!(range.attribute((d, "varLower")), Some("s__q"));
+    assert_eq!(range.attribute((d, "varUpper")), Some("s__r"));
+}
