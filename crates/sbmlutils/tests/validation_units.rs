@@ -658,5 +658,12 @@ fn product_and_quotient_declarations_follow_libsbml_operand_order() {
         assert!(!missing(&format!("<apply><{op}/>{log}{literal}</apply>")));
         assert!(missing(&format!("<apply><{op}/>{literal}{log}</apply>")));
     }
+    let ratio = format!("<apply><divide/><ci>k</ci>{literal}</apply>");
+    assert!(!missing(&format!(
+        "<apply><exp/><apply><times/><cn>0.02958</cn>{ratio}</apply></apply>"
+    )));
+    assert!(missing(&format!(
+        "<apply><times/>{log}<apply><divide/>{literal}<cn>2</cn></apply></apply>"
+    )));
     assert!(missing(&format!("<apply><plus/>{log}{literal}</apply>")));
 }

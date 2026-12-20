@@ -1202,10 +1202,31 @@ impl<'a> Expressions<'a> {
     // contribute to the value's dimensions. A missing declaration elsewhere
     // is reported once per formula, independently of dimensional inference.
     fn undeclared(&self, n: Node, locals: &Symbols, depth: u8) -> bool {
+        self.factor_undeclared(n, locals, depth, false)
+    }
+
+    // libSBML carries one undeclared flag through nested products and quotients.
+    // A numeric literal with known units clears the flag, even in a denominator.
+    fn factor_undeclared(&self, n: Node, locals: &Symbols, depth: u8, prior: bool) -> bool {
         if depth >= 48 || n.tag_name().namespace() != Some(MATH) {
-            return false;
+            return prior;
         }
         let mut args = n.children().filter(Node::is_element);
+        if n.has_tag_name((MATH, "apply"))
+            && args.clone().next().is_some_and(|op| {
+                op.has_tag_name((MATH, "times")) || op.has_tag_name((MATH, "divide"))
+            })
+        {
+            return args.skip(1).fold(prior, |missing, arg| {
+                self.factor_undeclared(arg, locals, depth + 1, missing)
+            });
+        }
+        if prior {
+            return !n.has_tag_name((MATH, "cn"))
+                || !n
+                    .attribute((self.namespace, "units"))
+                    .is_some_and(|id| builtin(id) || self.defs.contains_key(id));
+        }
         match n.tag_name().name() {
             "ci" => {
                 let name = n.text().unwrap_or_default().trim();
@@ -1250,19 +1271,6 @@ impl<'a> Expressions<'a> {
                     return args.next().is_some_and(|e| {
                         self.literal(e, locals).is_none() && self.undeclared(e, locals, depth + 1)
                     });
-                }
-                if op.has_tag_name((MATH, "times")) || op.has_tag_name((MATH, "divide")) {
-                    // libSBML evaluates products and quotients in order. A number
-                    // with known units resets the undeclared flag for earlier factors.
-                    return args
-                        .rev()
-                        .take_while(|x| {
-                            !x.has_tag_name((MATH, "cn"))
-                                || !x
-                                    .attribute((self.namespace, "units"))
-                                    .is_some_and(|id| builtin(id) || self.defs.contains_key(id))
-                        })
-                        .any(|x| self.undeclared(x, locals, depth + 1));
                 }
                 if op.has_tag_name((MATH, "rem"))
                     || attr(op, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/delay")
