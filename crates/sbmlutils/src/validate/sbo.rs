@@ -20,7 +20,7 @@ pub(super) fn check(n: Node, out: &mut Report) {
         return;
     };
     let flags = TERMS.get(term).copied().unwrap_or_default();
-    let tag = n.tag_name().name();
+    let tag = super::packages::core_kind(n);
     let (branch, code) = match tag {
         "sbml" => (FRAMEWORK, 10719),
         "model" | "modelDefinition" => (FRAMEWORK | INTERACTION, 10701),

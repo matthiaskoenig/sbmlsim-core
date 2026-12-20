@@ -60,3 +60,15 @@ fn strict_assignments_and_legacy_flux_lists() {
         [2020608]
     );
 }
+
+#[test]
+fn sbase_identifiers_resolve_for_version_two_packages() {
+    let xml = MODEL.replace(" f:id=\"obj\"", "").replace(
+        "</model>",
+        r#"<f:listOfGeneProducts><f:geneProduct id="g" name="gene" f:label="g"/></f:listOfGeneProducts></model>"#,
+    );
+    assert_eq!(codes(&xml), codes(MODEL));
+    assert!(codes(&xml.replace("id=\"g\"", "id=\"sr\"")).contains(&2010301));
+    assert!(codes(&xml.replace("id=\"g\"", "id=\"2bad\"")).contains(&2010302));
+    assert!(codes(&xml.replace(" id=\"g\"", "")).contains(&2021203));
+}

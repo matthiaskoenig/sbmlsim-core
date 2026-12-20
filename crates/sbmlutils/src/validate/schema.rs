@@ -173,28 +173,47 @@ fn attributes(
                 | "event"
         );
     for a in node.attributes() {
+        let key = a.name();
         if let Some(uri) = a.namespace()
             && Some(uri) != ns
         {
-            if out.options.specification
-                && tag != "sbml"
-                && !uri.starts_with("http://www.sbml.org/sbml/level3/")
-                && !uri.starts_with("http://www.w3.org/")
-            {
-                out.error(
-                    node,
-                    code,
-                    format!("Undeclared package attribute '{}' on {tag}.", a.name()),
-                );
+            // Package declarations belong on the root. Do not treat arbitrary
+            // W3C namespaces or locally introduced prefixes as package data.
+            if tag == "sbml" {
+                if key == "required"
+                    || (key == "schemaLocation"
+                        && uri == "http://www.w3.org/2001/XMLSchema-instance")
+                {
+                    continue;
+                }
+            } else {
+                let root = node.document().root_element();
+                if uri.starts_with("http://www.sbml.org/sbml/level3/")
+                    && !uri.ends_with("/core")
+                    && root.namespaces().any(|decl| decl.uri() == uri)
+                {
+                    if node.tag_name().namespace() == ns
+                        && super::packages::misplaced_attribute(uri, tag)
+                    {
+                        out.error(
+                            node,
+                            10103,
+                            format!("Unexpected package attribute '{key}' on <{tag}>."),
+                        );
+                    }
+                    continue;
+                }
             }
-            continue;
         }
-        let key = a.name();
         if a.namespace().is_none()
             && (matches!(key, "metaid" | "sboTerm")
                 || named && matches!(key, "id" | "name")
                 || allowed.contains(&key))
         {
+            if a.value().is_empty() && (key == "id" || (tag == "reaction" && key == "compartment"))
+            {
+                out.error(node, 10103, format!("Empty identifier '{key}'."));
+            }
             continue;
         }
         out.error(
@@ -214,8 +233,10 @@ fn attributes(
         _ => &[],
     };
     for key in required {
-        if attr(node, key).is_none() {
-            out.unset(node, key, code, true);
+        match attr(node, key) {
+            None => out.unset(node, key, code, true),
+            Some("") if matches!(*key, "id" | "kind") => out.unset(node, key, code, false),
+            _ => {}
         }
     }
 }
@@ -327,17 +348,21 @@ fn notes(node: Node, out: &mut Report) {
 
 fn annotation(node: Node, out: &mut Report) {
     let mut namespaces = HashSet::new();
-    if out.options.specification
-        && (node.first_element_child().is_none()
-            || node
-                .children()
-                .any(|c| c.is_text() && c.text().is_some_and(|v| !v.trim().is_empty())))
+    if node
+        .children()
+        .any(|c| c.is_text() && c.text().is_some_and(|v| !v.trim().is_empty()))
     {
-        out.error(node, 99406, "An annotation requires a namespaced element.");
+        // Bare text survives the internal consistency round trip. Text in a
+        // vocabulary element belongs to its owner and is deliberately opaque.
+        let message = "Wrap annotation text in a namespaced element.";
+        out.warning(node, 99406, message);
+        if out.options.internal_consistency {
+            out.warning(node, 99406, format!("Internal consistency: {message}"));
+        }
     }
     for child in node.children().filter(Node::is_element) {
         if out.options.specification
-            && (child.tag_name().namespace().is_none()
+            && (child.tag_name().namespace().is_none_or(str::is_empty)
                 || child.tag_name().namespace() == node.tag_name().namespace())
         {
             out.error(
@@ -365,7 +390,7 @@ fn visit(
     let tag = if node.has_tag_name("modelDefinition") {
         "model"
     } else {
-        node.tag_name().name()
+        super::packages::core_kind(node)
     };
     attributes(node, tag, container.as_ref(), v1, ns, out);
     let math = math_code(tag);
@@ -385,7 +410,7 @@ fn visit(
     // At most ten model lists and two metadata children. Most elements have no children.
     let mut seen = Vec::new();
     for child in node.children().filter(Node::is_element) {
-        let name = child.tag_name().name();
+        let name = super::packages::core_kind(child);
         if name == "math"
             && let Some(code) = math
         {
@@ -407,12 +432,19 @@ fn visit(
             has_math = true;
             continue;
         }
-        if child.tag_name().namespace() != ns {
-            if out.options.specification
-                && (child
-                    .tag_name()
-                    .namespace()
-                    .is_none_or(|uri| uri.ends_with("/core") || uri.contains("/sbml/level2/")))
+        if child.tag_name().namespace() != ns && !super::packages::intra_reaction(child) {
+            // A foreign element cannot stand in for an expected Core child.
+            // Leave unrelated extensions to the package validators.
+            let expected = container.as_ref().is_some_and(|l| l.items.contains(&name))
+                || (tag == "sbml" && name == "model")
+                || list(name).is_some_and(|l| l.owner == tag)
+                || singleton(tag, name).is_some();
+            if expected
+                || (out.options.specification
+                    && child
+                        .tag_name()
+                        .namespace()
+                        .is_none_or(|uri| uri.ends_with("/core") || uri.contains("/sbml/level2/")))
             {
                 out.error(child, 10103, format!("Unexpected namespace for {name}."));
             }
@@ -475,12 +507,13 @@ fn visit(
                 format!("Multiple <{name}> elements on <{tag}>."),
             );
         }
-        // libSBML recognizes a repeated list once it already contains items.
         if name == "message" && out.options.specification {
             xhtml(child, out);
         }
         let nonempty = name == "message" || visit(child, nested, v1, ns, returns, out);
-        if nonempty && !repeated {
+        // libSBML recognizes a repeated list only when the earlier one
+        // contains items. The specification counts the containers themselves.
+        if (nonempty || out.options.specification) && !repeated {
             seen.push(name);
         }
     }
@@ -527,7 +560,7 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
 pub(super) fn check_definition(root: Node, definition: Node, report: &mut Report) {
     let v1 = attr(root, "version") == Some("1");
     let returns = if v1 {
-        math::Returns::index(definition)
+        math::Returns::index(definition, report.options.specification)
     } else {
         math::Returns::default()
     };
@@ -539,6 +572,22 @@ pub(super) fn check_definition(root: Node, definition: Node, report: &mut Report
         &returns,
         report,
     );
+    if report.options.specification {
+        for formula in super::packages::formulas(definition, false) {
+            if formula.tag_name().namespace() != Some(MATHML_NS) {
+                report.error(formula, 10201, "Expected the MathML namespace on <math>.");
+                continue;
+            }
+            if let Some(owner) = formula.parent_element() {
+                math::check(formula, owner.tag_name().name(), v1, &returns, report);
+                for literal in
+                    super::dependencies::content(formula).filter(|n| n.has_tag_name("cn"))
+                {
+                    super::numeric::literal(literal, report);
+                }
+            }
+        }
+    }
 }
 
 /// XML parsing already enforces well-formedness, but a Unicode string can

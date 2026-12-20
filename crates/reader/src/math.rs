@@ -180,7 +180,8 @@ fn operands<'a, 'input>(node: Node<'a, 'input>) -> Vec<Node<'a, 'input>> {
     }
 }
 
-pub(crate) fn from_node(root: Node) -> Result<Option<Ast>, ReadError> {
+/// Read an already parsed MathML subtree without losing inherited namespaces.
+pub fn from_node(root: Node) -> Result<Option<Ast>, ReadError> {
     enum Work<'a, 'input> {
         Visit(Node<'a, 'input>, usize),
         Finish(Node<'a, 'input>, usize),

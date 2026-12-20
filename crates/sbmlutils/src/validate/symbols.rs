@@ -1,4 +1,4 @@
-//! Index the Core tree once. Never descend into notes, annotations or package trees.
+//! Index the Core tree once. Skip notes, annotations and opaque package trees.
 use super::{Report, dependencies::Dependencies};
 use crate::valid_sid;
 use roxmltree::{Node, NodeId};
@@ -23,13 +23,27 @@ fn enabled(node: Node, name: &str) -> bool {
 
 fn scope(node: Node, kind: &str) -> Option<NodeId> {
     node.ancestors()
-        .find(|n| n.has_tag_name(kind))
+        .find(|n| super::packages::core_kind(*n) == kind)
         .map(|n| n.id())
+}
+
+// Resolve a MathML identifier to its declaration and its instantaneous
+// dependency in one lookup. A rate rule has a separate derivative vertex.
+struct Global<'a> {
+    declaration: Element<'a>,
+    value: Option<std::num::NonZeroUsize>,
+}
+
+impl Global<'_> {
+    fn position(&self) -> Option<usize> {
+        self.value.map(|position| position.get() - 1)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
-    pub(super) global: HashMap<&'a str, Element<'a>>,
+    global: HashMap<&'a str, Global<'a>>,
+    empty_id: bool,
     locals: HashSet<(NodeId, &'a str)>,
     participants: HashSet<(NodeId, &'a str)>,
     local_names: HashSet<&'a str>,
@@ -40,7 +54,7 @@ pub(super) struct Index<'a> {
 }
 
 fn required(node: Node, v1: bool, report: &mut Report) {
-    let (code, fields): (u32, &[&str]) = match node.tag_name().name() {
+    let (code, fields): (u32, &[&str]) = match super::packages::core_kind(node) {
         "compartment" => (20517, &["id", "constant"]),
         "parameter" => (20706, &["id", "constant"]),
         "species" => {
@@ -75,8 +89,10 @@ fn required(node: Node, v1: bool, report: &mut Report) {
     for &field in fields {
         match attr(node, field) {
             None => report.unset(node, field, code, true),
-            Some("") if field == "id" => {
-                report.error(node, 10103, "Empty identifier.");
+            Some("") if matches!(field, "id" | "species" | "symbol" | "variable") => {
+                if matches!(field, "symbol" | "variable") {
+                    report.error(node, 10103, format!("Empty identifier '{field}'."));
+                }
                 report.unset(node, field, code, false);
             }
             Some(value)
@@ -92,8 +108,24 @@ fn required(node: Node, v1: bool, report: &mut Report) {
 }
 
 impl<'a> Index<'a> {
+    pub(super) fn declaration(&self, name: &str) -> Option<Element<'a>> {
+        self.global.get(name).map(|g| g.declaration)
+    }
+
+    pub(super) fn define(&mut self, name: &str, position: usize) -> bool {
+        let Some(global) = self.global.get_mut(name) else {
+            return false;
+        };
+        global.value = std::num::NonZeroUsize::new(position + 1);
+        true
+    }
+
+    pub(super) fn value_position(&self, name: &str) -> Option<usize> {
+        self.global.get(name)?.position()
+    }
+
     fn record(&mut self, n: Element<'a>, out: &mut Report) {
-        let kind = n.tag_name().name();
+        let kind = super::packages::core_kind(n);
         // Invalid SIdRef syntax is a reader error, independent of resolution.
         let key = match kind {
             "initialAssignment" => "symbol",
@@ -113,8 +145,11 @@ impl<'a> Index<'a> {
         {
             out.error(n, 10307, format!("Repeated metaid '{meta}'."));
         }
-        if let Some(id) = attr(n, "id").filter(|s| !s.is_empty()) {
-            if !valid_sid(id) {
+        if let Some(id) = attr(n, "id") {
+            if id.is_empty() {
+                // Rule 10103 was reported in the schema pass, before this index.
+                self.empty_id = true;
+            } else if !valid_sid(id) {
                 out.persistent_id_error(
                     n,
                     if kind == "unitDefinition" {
@@ -135,8 +170,14 @@ impl<'a> Index<'a> {
                         );
                     }
                 }
-            } else if kind != "unitDefinition" && self.global.insert(id, n).is_some() {
-                out.error(n, 10301, format!("Repeated global identifier '{id}'."));
+            } else if kind != "unitDefinition" {
+                let global = Global {
+                    declaration: n,
+                    value: None,
+                };
+                if self.global.insert(id, global).is_some() {
+                    out.error(n, 10301, format!("Repeated global identifier '{id}'."));
+                }
             }
         }
         match kind {
@@ -170,8 +211,8 @@ impl<'a> Index<'a> {
     }
 
     fn reference(&self, n: Node, key: &str, kind: &str, code: u32, out: &mut Report) {
-        if let Some(id) = attr(n, key)
-            && !self.global.get(id).is_some_and(|x| x.has_tag_name(kind))
+        if let Some(id) = nonempty(n, key)
+            && !self.declaration(id).is_some_and(|x| x.has_tag_name(kind))
         {
             out.error(n, code, format!("'{key}' refers to unknown {kind} '{id}'."));
         }
@@ -181,10 +222,10 @@ impl<'a> Index<'a> {
         let Some(id) = nonempty(n, "conversionFactor") else {
             return;
         };
-        match self.global.get(id) {
+        match self.declaration(id) {
             Some(parameter) if parameter.has_tag_name("parameter") => {
                 if matches!(
-                    attr(*parameter, "constant").map(str::trim_ascii),
+                    attr(parameter, "constant").map(str::trim_ascii),
                     Some("false" | "0")
                 ) {
                     out.error(
@@ -203,7 +244,7 @@ impl<'a> Index<'a> {
     }
 
     fn target(&self, n: Node, out: &mut Report) {
-        let (key, unknown, constant) = match n.tag_name().name() {
+        let (key, unknown, constant) = match super::packages::core_kind(n) {
             "initialAssignment" => ("symbol", 20801, None),
             "assignmentRule" => ("variable", 20901, Some(20903)),
             "rateRule" => ("variable", 20902, Some(20904)),
@@ -211,7 +252,7 @@ impl<'a> Index<'a> {
             _ => return,
         };
         let Some(id) = attr(n, key) else { return };
-        let Some(target) = self.global.get(id).filter(|x| {
+        let Some(target) = self.declaration(id).filter(|x| {
             matches!(
                 x.tag_name().name(),
                 "compartment" | "parameter" | "species" | "speciesReference"
@@ -221,7 +262,7 @@ impl<'a> Index<'a> {
             return;
         };
         if let Some(code) = constant
-            && enabled(*target, "constant")
+            && enabled(target, "constant")
         {
             out.error(n, code, format!("Cannot change constant '{id}'."));
         }
@@ -247,7 +288,7 @@ impl<'a> Index<'a> {
     }
 
     fn check(&self, n: Node, v1: bool, definition: bool, out: &mut Report) {
-        let kind = n.tag_name().name();
+        let kind = super::packages::core_kind(n);
         if out.options.modeling_practice
             && matches!(kind, "parameter" | "species" | "compartment")
             && let Some(id) = attr(n, "id")
@@ -268,7 +309,13 @@ impl<'a> Index<'a> {
                     if nonempty(n, "size").is_none()
                         && attr(n, "spatialDimensions")
                             .and_then(|s| s.parse::<f64>().ok())
-                            .is_some_and(|d| d > 0.) =>
+                            .is_some_and(|d| {
+                                if out.options.specification {
+                                    d > 0.
+                                } else {
+                                    d >= 1.
+                                }
+                            }) =>
                 {
                     out.warning(n, 80501, "Compartment has no initial size.")
                 }
@@ -281,20 +328,20 @@ impl<'a> Index<'a> {
                 _ => {}
             }
         }
-        if kind == "localParameter" && out.options.specification && out.options.modeling_practice {
+        if kind == "localParameter" && out.options.modeling_practice {
             if nonempty(n, "value").is_none() {
                 out.warning(n, 80702, "Local parameter has no initial value.");
             }
-            if nonempty(n, "units").is_none() {
+            if out.options.specification && nonempty(n, "units").is_none() {
                 out.warning(n, 80701, "Local parameter has no units.");
             }
         }
         match kind {
             "localParameter"
                 if attr(n, "id").is_some_and(|id| {
-                    self.global.get(id).is_some_and(|n| {
+                    self.declaration(id).is_some_and(|n| {
                         matches!(
-                            n.tag_name().name(),
+                            super::packages::core_kind(n),
                             "parameter"
                                 | "species"
                                 | "compartment"
@@ -338,7 +385,8 @@ impl<'a> Index<'a> {
                 if v1
                     && !n.children().any(|c| {
                         matches!(c.tag_name().name(), "listOfReactants" | "listOfProducts")
-                            && c.tag_name().namespace() == n.tag_name().namespace()
+                            && c.tag_name().namespace()
+                                == n.document().root_element().tag_name().namespace()
                             && c.children().any(|s| s.has_tag_name("speciesReference"))
                     })
                 {
@@ -356,7 +404,8 @@ impl<'a> Index<'a> {
                 if v1
                     && !n.children().any(|c| {
                         c.has_tag_name("trigger")
-                            && c.tag_name().namespace() == n.tag_name().namespace()
+                            && c.tag_name().namespace()
+                                == n.document().root_element().tag_name().namespace()
                     }) =>
             {
                 out.error(n, 21201, "A Version 1 event requires a trigger.")
@@ -369,8 +418,7 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn is_function(&self, name: &str) -> bool {
-        self.global
-            .get(name)
+        self.declaration(name)
             .is_some_and(|n| n.has_tag_name("functionDefinition"))
     }
 
@@ -381,12 +429,13 @@ impl<'a> Index<'a> {
         derivative: bool,
         name: &str,
         out: &mut Report,
-    ) -> bool {
+    ) -> Option<(Element<'a>, Option<usize>)> {
         if law.is_some_and(|n| self.locals.contains(&(n.id(), name))) {
-            return false;
+            return None;
         }
-        let global = self.global.get(name).copied();
-        let kind = global.map(|n| n.tag_name().name());
+        let entry = self.global.get(name);
+        let global = entry.map(|g| g.declaration);
+        let kind = global.map(super::packages::core_kind);
         if derivative
             && !matches!(
                 kind,
@@ -416,7 +465,7 @@ impl<'a> Index<'a> {
             kind,
             Some("parameter" | "species" | "compartment" | "reaction" | "speciesReference")
         ) {
-            return true;
+            return Some((global?, entry?.position()));
         }
         let code = if self.local_names.contains(name) {
             10216
@@ -424,7 +473,7 @@ impl<'a> Index<'a> {
             10215
         };
         out.error(ci, code, format!("Symbol '{name}' is not in scope."));
-        false
+        None
     }
 }
 
@@ -448,8 +497,13 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
             maths.push(node);
             continue;
         }
-        if node != model && node.tag_name().namespace() != ns
-            || matches!(node.tag_name().name(), "annotation" | "notes" | "message")
+        if node != model
+            && node.tag_name().namespace() != ns
+            && !super::packages::intra_reaction(node)
+            || matches!(
+                super::packages::core_kind(node),
+                "annotation" | "notes" | "message"
+            )
         {
             continue;
         }
@@ -466,9 +520,10 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     }
     // A malformed identifier prevents reliable resolution. Avoid emitting
     // cascades of unknown symbols and missing initial values.
-    if out.findings[before.0..]
-        .iter()
-        .any(|f| matches!(f.code, 10103 | 10310))
+    if index.empty_id
+        || out.findings[before.0..]
+            .iter()
+            .any(|f| matches!(f.code, 10103 | 10310))
     {
         return;
     }
@@ -477,7 +532,7 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     if core.iter().any(|n| n.has_tag_name("kineticLaw")) {
         for &n in &core {
             if matches!(
-                n.tag_name().name(),
+                super::packages::core_kind(n),
                 "speciesReference" | "modifierSpeciesReference"
             ) && let Some(id) = attr(n, "species")
                 && let Some(reaction) = scope(n, "reaction")
@@ -490,7 +545,15 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
         index.check(n, v1, model.has_tag_name("modelDefinition"), out);
     }
     if out.options.general_consistency || out.options.mathml_consistency {
-        let mut dependencies = Dependencies::new(&maths);
+        // Uncertainty expressions use the enclosing model's symbols.
+        // Qual and Spatial introduce package-specific symbol scopes.
+        if out.options.specification {
+            maths.extend(
+                super::packages::formulas(model, true)
+                    .filter(|m| m.tag_name().namespace() == Some(MATHML_NS)),
+            );
+        }
+        let mut dependencies = Dependencies::new(&maths, &mut index);
         for math in maths {
             dependencies.check_math(math, &index, v1, out);
         }
@@ -505,5 +568,5 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     {
         out.warnings.truncate(before.1);
     }
-    super::equations::check(model, &core, &index.global, &index.rules, before, out);
+    super::equations::check(model, &core, &index, &index.rules, before, out);
 }

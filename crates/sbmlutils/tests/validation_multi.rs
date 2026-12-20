@@ -136,3 +136,68 @@ fn specification_requires_the_feature_value_list() {
     let values = r#"<m:listOfSpeciesFeatureValues><m:speciesFeatureValue m:value="on"/></m:listOfSpeciesFeatureValues>"#;
     assert!(codes(&SPECIES.replace(values, "")).contains(&7021407));
 }
+
+#[test]
+fn intra_species_reactions_inherit_core_semantics() {
+    let xml = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1" xmlns:m="http://www.sbml.org/sbml/level3/version1/multi/version1" m:required="true">
+        <model><listOfReactions><m:intraSpeciesReaction id="r" reversible="false" fast="false">
+        <listOfReactants><speciesReference species="absent" constant="true"/></listOfReactants>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>missing</ci></math></kineticLaw>
+        </m:intraSpeciesReaction></listOfReactions></model></sbml>"#;
+    let check = |xml: &str| {
+        validate_with_options(xml, &Default::default(), ValidationOptions::specification())
+            .unwrap()
+            .findings
+            .into_iter()
+            .map(|f| f.code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(check(xml), [21111, 10215]);
+    for test in [
+        xml.to_owned(),
+        xml.replace(" fast=\"false\"", ""),
+        xml.replace("missing", "r"),
+        xml.replace("true\"/>", "bad\"/>"),
+    ] {
+        assert_eq!(
+            check(&test),
+            check(&test.replace("m:intraSpeciesReaction", "reaction"))
+        );
+    }
+}
+
+#[test]
+fn sibling_feature_types_require_a_component_regardless_of_order() {
+    let a = r#"<m:speciesTypeInstance m:id="first" m:speciesType="alpha"/>"#;
+    let b = r#"<m:speciesTypeInstance m:id="second" m:speciesType="beta"/>"#;
+    let start = SPECIES.find("<m:listOfSpeciesFeatureTypes>").unwrap();
+    let end = SPECIES.find("<m:listOfSpeciesTypeInstances>").unwrap();
+    let feature = &SPECIES[start..end];
+    let alpha = format!(r#"<m:speciesType m:id="alpha">{feature}</m:speciesType>"#);
+    let beta = alpha.replace("alpha", "beta").replace("\"on\"", "\"off\"");
+    for instances in [format!("{a}{b}"), format!("{b}{a}")] {
+        let xml = SPECIES
+            .replace(feature, "")
+            .replace(
+                "</m:listOfSpeciesTypes>",
+                &format!("{alpha}{beta}</m:listOfSpeciesTypes>"),
+            )
+            .replace(
+                "</m:listOfSpeciesTypeInstances>",
+                &format!("{instances}</m:listOfSpeciesTypeInstances>"),
+            );
+        assert!(codes(&xml).contains(&7021404));
+        let qualified = xml.replace(
+            "m:speciesFeatureType=",
+            "m:component=\"first\" m:speciesFeatureType=",
+        );
+        assert!(codes(&qualified).is_empty());
+        assert_eq!(
+            codes(&qualified.replace(
+                "\"first\" m:speciesFeatureType",
+                "\"second\" m:speciesFeatureType"
+            )),
+            [7021504]
+        );
+    }
+}

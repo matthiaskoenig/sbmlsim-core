@@ -173,3 +173,238 @@ fn compare_replacement_dimensions_in_the_owning_model() {
         assert_eq!(r.findings.iter().any(|f| f.code == 1010501), enabled);
     }
 }
+
+#[test]
+fn level_three_version_two_core_ids_on_comp_members() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let root = external("child.xml").replace("comp:id=", "id=");
+    let child = XML
+        .replace("comp:id=", "id=")
+        .replace("constant=\"true\"", "constant=\"true\" value=\"2\"")
+        .replace(
+            "</comp:modelDefinition>",
+            r#"<comp:listOfPorts>
+          <comp:port id="exposed" comp:idRef="k"/>
+        </comp:listOfPorts></comp:modelDefinition>"#,
+        );
+    let sources = HashMap::from([("child.xml".to_owned(), child.clone())]);
+    for options in [
+        ValidationOptions::default(),
+        ValidationOptions::specification(),
+    ] {
+        for source in [&root, &child] {
+            let report = validate_with_options(source, &sources, options).unwrap();
+            assert!(report.findings.is_empty(), "{:?}", report.findings);
+            assert!(matches!(
+                report.hierarchy,
+                Some(Hierarchy::Flattened { .. })
+            ));
+        }
+        let v1 = root
+            .replace("version2/core", "version1/core")
+            .replace("version=\"2\"", "version=\"1\"");
+        let report = validate_with_options(&v1, &sources, options).unwrap();
+        for code in [1020607, 1020303] {
+            assert!(report.findings.iter().any(|f| f.code == code));
+        }
+    }
+}
+
+#[test]
+fn ports_resolve_only_fbc_key_value_pair_annotations() {
+    let xml = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core"
+ xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" comp:required="true"
+ xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version3" fbc:required="false" level="3" version="2">
+ <model id="m" fbc:strict="false"><listOfParameters>
+ <parameter id="p" constant="true" value="1"><annotation>
+ <listOfKeyValuePairs xmlns="http://sbml.org/fbc/keyvaluepair">
+ <keyValuePair id="kv" metaid="kv_meta" key="kind" value="x"/>
+ </listOfKeyValuePairs>
+ </annotation></parameter></listOfParameters>
+ <comp:listOfPorts><comp:port comp:id="port" comp:idRef="kv"/></comp:listOfPorts></model></sbml>"#;
+    for input in [
+        xml.to_string(),
+        xml.replace("version2/core", "version1/core")
+            .replace("version=\"2\"", "version=\"1\""),
+    ] {
+        for reference in ["comp:idRef=\"kv\"", "comp:metaIdRef=\"kv_meta\""] {
+            let input = input.replace("comp:idRef=\"kv\"", reference);
+            let unresolved = |xml: &str| {
+                validate(xml)
+                    .unwrap()
+                    .findings
+                    .iter()
+                    .any(|f| matches!(f.code, 1020702 | 1020704))
+            };
+            assert!(!unresolved(&input), "{input}");
+            assert!(unresolved(
+                &input.replace("http://sbml.org/fbc/keyvaluepair", "urn:other")
+            ));
+        }
+    }
+}
+
+#[test]
+fn external_documents_must_match_the_referencing_core_version() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let v1 = |xml: &str| {
+        xml.replace("version2/core", "version1/core")
+            .replace("version=\"2\"", "version=\"1\"")
+    };
+    let root = external("child.xml");
+    for (parent, child) in [(root.clone(), v1(XML)), (v1(&root), XML.to_string())] {
+        let sources = HashMap::from([("child.xml".to_owned(), child)]);
+        let mut options = ValidationOptions::specification();
+        for flatten in [true, false] {
+            options.comp_flat_model = flatten;
+            let report = validate_with_options(&parent, &sources, options).unwrap();
+            let codes: Vec<_> = report.findings.iter().map(|f| f.code).collect();
+            for code in [1020304, 1020615] {
+                assert!(codes.contains(&code), "{codes:?}");
+            }
+            assert_eq!(codes.contains(&1090104), flatten);
+            assert_eq!(
+                matches!(report.hierarchy, Some(Hierarchy::Failed { .. })),
+                flatten
+            );
+        }
+    }
+}
+
+#[test]
+fn external_checksum_uses_the_supplied_utf8_bytes() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let text = "\u{feff}<sbml xmlns=\"http://www.sbml.org/sbml/level3/version2/core\" level=\"3\" version=\"2\">\r\n<model id=\"leaf\" name=\"é\"/></sbml>\r\n";
+    let digest = "c3244a9004052fc089430f999d52b5eb";
+    let with_digest = |digest: &str| {
+        external("child.xml").replace(
+            "comp:source=",
+            &format!("comp:md5=\"{digest}\" comp:source="),
+        )
+    };
+    let sources = HashMap::from([("child.xml".to_string(), text.to_string())]);
+    for mut options in [
+        ValidationOptions::specification(),
+        ValidationOptions::full(),
+    ] {
+        options.comp_flat_model = false;
+        let errors = |md5: &str| {
+            let report = validate_with_options(&with_digest(md5), &sources, options).unwrap();
+            report
+                .findings
+                .iter()
+                .filter(|f| f.severity == "error")
+                .map(|f| f.code)
+                .collect::<Vec<_>>()
+        };
+        assert!(errors(digest).is_empty());
+        assert!(errors(&digest.to_uppercase()).is_empty());
+        assert_eq!(errors("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), [1020306]);
+        if options.specification {
+            assert_eq!(errors("not-md5"), [1020309]);
+        }
+    }
+}
+
+#[test]
+fn external_documents_are_checked_once_before_flattening() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let mut options = ValidationOptions::specification();
+    options.comp_flat_model = false;
+    let root = external("dir/parent.xml");
+    let child = external("../leaf.xml")
+        .replace("comp:source=", "comp:md5=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" comp:source=")
+        .replace("</comp:listOfExternalModelDefinitions>", r#"<comp:externalModelDefinition comp:id="second" comp:source="../leaf.xml"/></comp:listOfExternalModelDefinitions>"#);
+    let sources = HashMap::from([
+        ("dir/parent.xml".to_string(), child),
+        (
+            "leaf.xml".to_string(),
+            XML.replace("units=\"second\"", "units=\"unknown\""),
+        ),
+    ]);
+    let report = validate_with_options(&root, &sources, options).unwrap();
+    for code in [1020306, 10313] {
+        let findings: Vec<_> = report.findings.iter().filter(|f| f.code == code).collect();
+        assert_eq!(findings.len(), 1, "{:?}", report.findings);
+        assert_eq!(findings[0].element, "externalModelDefinition");
+        assert!(findings[0].message.contains("leaf.xml"));
+    }
+    let unused = external("../missing.xml")
+        .replace(r#"<comp:submodel comp:id="s" comp:modelRef="def"/>"#, "")
+        .replace("<comp:listOfSubmodels></comp:listOfSubmodels>", "");
+    let sources = HashMap::from([("dir/parent.xml".to_string(), unused)]);
+    let report = validate_with_options(&root, &sources, options).unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.code == 1090101 && f.message.contains("missing.xml"))
+    );
+}
+
+#[test]
+fn nested_deletions_resolve_in_the_referenced_source() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let mut options = ValidationOptions::specification();
+    options.comp_flat_model = false;
+    let root = external("parent.xml");
+    let child = external("leaf.xml").replace(
+        r#"comp:modelRef="def"/>"#,
+        r#"comp:modelRef="def"><comp:listOfDeletions><comp:deletion comp:idRef="target"/></comp:listOfDeletions></comp:submodel>"#,
+    );
+    let leaf = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+      <model id="leaf"><listOfParameters><parameter id="target" constant="true" value="1" units="dimensionless"/></listOfParameters></model>
+    </sbml>"#;
+    for valid in [false, true] {
+        let sources = HashMap::from([
+            ("parent.xml".to_string(), child.clone()),
+            (
+                "leaf.xml".to_string(),
+                if valid {
+                    leaf.into()
+                } else {
+                    leaf.replace("target", "other")
+                },
+            ),
+        ]);
+        let report = validate_with_options(&root, &sources, options).unwrap();
+        let issues: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.severity == "error")
+            .collect();
+        if valid {
+            assert!(issues.is_empty(), "{issues:?}");
+        } else {
+            assert_eq!(issues.len(), 1, "{issues:?}");
+            assert_eq!(issues[0].code, 1020702);
+            assert!(issues[0].message.contains("parent.xml"));
+        }
+    }
+}
+
+#[test]
+fn external_strict_units_do_not_invalidate_the_parent() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let child = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+        <model><listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments></model></sbml>"#;
+    let sources = HashMap::from([("child.xml".to_string(), child.to_string())]);
+    let report = validate_with_options(
+        &external("child.xml"),
+        &sources,
+        ValidationOptions::specification(),
+    )
+    .unwrap();
+    assert!(
+        report.findings.iter().all(|f| f.severity == "warning"),
+        "{:?}",
+        report.findings
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.code == 99508 && f.message.contains("child.xml"))
+    );
+    assert!(!report.skipped.contains(&"required package semantics"));
+}

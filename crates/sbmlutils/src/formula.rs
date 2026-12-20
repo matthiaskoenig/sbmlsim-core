@@ -614,7 +614,17 @@ pub fn infix(xml: &str) -> Result<String> {
     if xml.len() > crate::MAX_INPUT {
         return Err(Error::Limit("MathML exceeds input limit".into()));
     }
-    let ast = sbmlsim_reader::read_math(xml)
+    display_formula(sbmlsim_reader::read_math(xml))
+}
+
+pub(crate) fn infix_node(node: roxmltree::Node) -> Result<String> {
+    display_formula(sbmlsim_reader::read_math_node(node))
+}
+
+fn display_formula(
+    result: std::result::Result<Option<sbmlsim_document::Ast>, sbmlsim_reader::ReadError>,
+) -> Result<String> {
+    let ast = result
         .map_err(|e| Error::Invalid(e.to_string()))?
         .ok_or_else(|| Error::Invalid("empty MathML expression".into()))?;
     sbmlsim_document::formatting::formula(&ast).map_err(|e| Error::Unsupported(e.to_string()))

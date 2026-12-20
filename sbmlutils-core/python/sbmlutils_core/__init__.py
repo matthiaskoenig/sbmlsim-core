@@ -2,8 +2,11 @@
 
 from ._core import CONTRACT as CONTRACT
 from ._core import VALIDATION_OPTIONS as VALIDATION_OPTIONS
+from ._core import VALIDATION_EXTENDED_REPORT as VALIDATION_EXTENDED_REPORT
+from ._core import VALIDATION_PACKAGE_CORE_IDS as VALIDATION_PACKAGE_CORE_IDS
 from ._core import VALIDATION_PACKAGES as VALIDATION_PACKAGES
 from ._core import VALIDATION_SPECIFICATION as VALIDATION_SPECIFICATION
+from ._core import Document as Document
 from ._core import __version__ as __version__
 from ._core import annotation_terms as annotation_terms
 from ._core import build as build
@@ -11,6 +14,7 @@ from ._core import build_annotation as build_annotation
 from ._core import decode as decode
 from ._core import decode_annotation as decode_annotation
 from ._core import decode_document as decode_document
+from ._core import decode_factory as decode_factory
 from ._core import decode_fbc_v2 as decode_fbc_v2
 from ._core import edit as edit
 from ._core import flatten as flatten

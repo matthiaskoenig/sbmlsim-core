@@ -8,7 +8,7 @@ use sbmlsim_sbml::math::MATHML_NS;
 use std::collections::{HashMap, HashSet};
 
 fn field<'a>(n: Element<'a>, key: &str) -> Option<&'a str> {
-    n.attribute((NS, key))
+    super::package_field(n, NS, key)
 }
 
 fn level(

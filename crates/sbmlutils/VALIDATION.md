@@ -14,16 +14,17 @@ fn screen(xml: &str) -> sbmlsim_utils::Result<Report> {
 }
 ```
 
-Each Rust profile sets `complete` to false. Empty findings mean that the implemented checks found nothing to report. Use full libSBML validation before relying on model validity. Malformed XML and unsupported inputs return an error. The input limits are 64 MiB and two million XML nodes. The report holds up to 1,024 findings sorted by source position. More findings set `truncated` to true. Errors take precedence over warnings at the limit. Each entry has a libSBML rule code, severity, one-based line and column, XML element, optional identifier and an independently written message.
+Each Rust profile sets `complete` to false. Empty findings mean that the implemented checks found nothing to report. Use full libSBML validation before relying on model validity. Malformed XML and unsupported inputs return an error. The input limits are 64 MiB and two million XML nodes. Reports hold up to 1,024 findings sorted by source position. Set `extended_report` to true to raise the limit to 16,384 per document. More findings set `truncated` to true. Errors take precedence over warnings at the limit. Each entry has a libSBML rule code, severity, one-based line and column, XML element, optional identifier and an independently written message.
 
 ## Selecting checks
 
 `validate_with_options(xml, &sources, options)` takes a `ValidationOptions` value. `ValidationOptions::full()` is the default and selects all reference consistency categories. `ValidationOptions::fast()` skips dimensional inference but still checks unit identifiers. The same settings apply to the hierarchy and flattened result. XML parsing and required field checks always run. Internal consistency also reports errors that persist in the model after reading, such as a malformed identifier.
 
-The Python and JSON interfaces accept an `options` object. The `specification` switch defaults to false. The remaining switches default to true. Unknown names and non-Boolean values are errors.
+The Python and JSON interfaces accept an `options` object. The `specification` and `extended_report` switches default to false. The remaining switches default to true. Unknown names and non-Boolean values are errors.
 
 | Switch | Checks |
 | --- | --- |
+| `extended_report` | Collect up to 16,384 findings per document |
 | `specification` | Additional Level 3 constraints, including checks omitted by the reference reader |
 | `internal_consistency` | Recheck persisted fields |
 | `general_consistency` | Component constraints, targets, dependencies and cycles |
@@ -45,7 +46,7 @@ Use `ValidationOptions::specification()` in Rust, `core.validate(xml, options={"
 | Values | [Numeric fields, Booleans, MathML literals, SBO terms, ontology placement and metaids](NUMERIC.md) |
 | Names | Global identifiers, kinetic-law locals, unit definitions, metaids, repeated rule and assignment targets |
 | References | Compartments, kinetic-law species participation (21121), constant conversion factors (20705), assignment and event targets, constant targets and conflicting definitions |
-| Mathematics | MathML operators, arity, structure, selected type checks, scope, lambda arguments, function recursion and Level 3 Version 2 rateOf arguments, assignment targets and concentration compartments (10223 through 10225) |
+| Mathematics | MathML operators, arity, structure, Version 1 type inference across nested calls, scope, lambda arguments, function recursion and Level 3 Version 2 rateOf arguments, assignment targets and concentration compartments (10223 through 10225) |
 | Equation structure | Non-boundary species conflicts and iterative bipartite matching for algebraic rules |
 | Dependencies | Cycles between assignment rules, initial assignments and kinetic laws (20906), user functions (20303) and derivatives (20912) |
 | Packages | [Ten Level 3 packages](PACKAGES.md) across twelve namespace versions |
@@ -53,7 +54,7 @@ Use `ValidationOptions::specification()` in Rust, `core.validate(xml, options={"
 
 The checker indexes symbols before resolving them, so forward references work. The dependency graph uses dense integer indexes. Its iterative traversal distinguishes a rate-rule variable's current value from its derivative. A back edge identifies a cycle without following recursive calls on the stack. The number of diagnostics for a single cycle can differ from libSBML.
 
-The symbol pass ignores annotations, notes and package subtrees. Separate package checks use explicit XML namespaces. Full schema coverage, general package semantics, algebraic simplification, arbitrary MathML and package-specific ontology constraints remain outside the profile. In the reference profile, a referenced but undeclared unit suppresses derived dimensional findings. Multiple defects can still produce different results from libSBML because validation phases may stop at different points.
+The symbol pass skips notes and annotations. It includes Multi reactions and checks distrib expressions in the enclosing model. Separate package checks use explicit XML namespaces. Full schema coverage, general package semantics, algebraic simplification, arbitrary MathML and package-specific ontology constraints remain outside the profile. In the reference profile, a referenced but undeclared unit suppresses derived dimensional findings. Multiple defects can still produce different results from libSBML because validation phases may stop at different points.
 
 ## Equation matching
 
@@ -75,7 +76,9 @@ Compositions have an additional `hierarchy` field. Inspect `status` before using
 | `unresolved` | `source` names the first required document absent from the source map. |
 | `failed` | `message` describes a malformed dependency, unsupported operation, cycle or limit encountered during flattening. |
 
-The checker does not verify external digests or independently certify all external documents. The specification profile follows declared external definitions in the supplied map even when flattening is disabled. It checks document level, model selection, alias cycles and submodel cycles separately. Both reports remain partial. Run `cargo test --locked -p sbmlsim-utils --test validation_hierarchy` for regression coverage.
+The specification profile follows external definitions in the supplied map even when flattening is disabled. It checks each reachable document once, verifies matching SBML levels and versions, resolves nested model, port and deletion references, and detects alias and submodel cycles. External errors point to the referring definition in the original document. Their messages include the dependency name and local position when available. Strict dimensional findings in external models are warnings in the parent view because replacements can change the available units. Invalid unit references remain errors.
+
+An external definition's `comp:md5` is compared with the MD5 digest of the supplied UTF-8 bytes, including any byte order mark and original line endings. A malformed digest triggers 1020309 and a mismatch triggers 1020306. Both reports remain partial. Run `cargo test --locked -p sbmlsim-utils --test validation_hierarchy` for regression coverage.
 
 ## Specification fixtures
 
@@ -87,7 +90,7 @@ python sbmlutils-core/scripts/specification_conformance.py /path/to/libsbml/src/
 
 The runner compares the presence or absence of the primary rule number encoded in each Level 3 fixture filename. It exercises 4,358 documents and 951 rule numbers, including reader diagnostics and modeling recommendations. It does not compare secondary errors, severity or multiplicity. The independent semantic sweep in sbmlutils compares those diagnostic counts by code and severity.
 
-The pinned run has 4,357 agreements. The fixture `7021407-pass-00-01.xml` omits the list of values on two species features. [Multi rule 21407](https://sbml.org/specifications/sbml-level-3/version-1/multi/sbml-multi-version-1-release-2.pdf#page=69) requires one list on each. The specification profile reports this violation. The default profile accepts the omission. The runner prints this difference and fails on a change to the expected outcomes or total.
+The pinned run has 4,357 agreements. The fixture `7021407-pass-00-01.xml` omits the list of values on two species features. [Multi rule 21407](https://sbml.org/specifications/sbml-level-3/version-1/multi/sbml-multi-version-1-release-2.pdf#page=69) requires one list on each. The specification profile reports this violation. The default profile accepts the omission. The runner prints this difference. With `--check`, it requires exactly two violations and runs three controls in memory. Repairing both lists must clear the rule. Removing either list must cause a single violation. The check also pins the number of cases and distinct rule numbers.
 
 ## Reference tests
 

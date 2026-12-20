@@ -13,7 +13,8 @@ mod xml;
 pub use document::read;
 
 pub use formula::read_formula;
-pub use math::read_math;
+pub use math::{from_node as read_math_node, read_math};
+pub use xml::explicit_namespace;
 
 /// An input which cannot be represented by the report's owned SBML model.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

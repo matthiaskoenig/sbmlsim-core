@@ -7,7 +7,11 @@ repository.workspace = true
 description = "Portable SBML authoring, editing and validation API"
 publish.workspace = true
 
+[features]
+pyo3 = ["dep:pyo3", "dep:pythonize"]
+
 [dependencies]
+pythonize = { version = "0.30", optional = true }
 serde_json.workspace = true
 sbmlsim-utils.workspace = true
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"], optional = true }

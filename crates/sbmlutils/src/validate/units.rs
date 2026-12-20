@@ -1,5 +1,5 @@
-//! Strict unit checks for common, statically typed Core expressions. See UNITS.md.
-use super::{Report, packages::distributions, symbols::attr};
+//! Strict dimensional and scale checks for Core expressions. See UNITS.md.
+use super::{Report, numeric::number_parts, packages::distributions, symbols::attr};
 use crate::{decode::UNIT_KINDS, valid_sid};
 use roxmltree::Node;
 use std::cell::Cell;
@@ -9,8 +9,10 @@ const MATH: &str = "http://www.w3.org/1998/Math/MathML";
 
 fn children<'a, 'i>(node: Node<'a, 'i>, tag: &'static str) -> impl Iterator<Item = Node<'a, 'i>> {
     let ns = node.document().root_element().tag_name().namespace();
-    node.children()
-        .filter(move |n| n.tag_name().namespace() == ns && n.has_tag_name(tag))
+    node.children().filter(move |n| {
+        (n.tag_name().namespace() == ns && n.has_tag_name(tag))
+            || (tag == "reaction" && super::packages::intra_reaction(*n))
+    })
 }
 
 fn list<'a, 'i>(
@@ -26,7 +28,7 @@ fn list<'a, 'i>(
 #[derive(Clone, Copy)]
 pub(super) struct Dim {
     powers: [f64; 8],
-    log_factor: f64,
+    log_factor: Option<f64>,
 }
 const fn si(powers: [i16; 8]) -> Dim {
     let mut result = [0.; 8];
@@ -37,7 +39,7 @@ const fn si(powers: [i16; 8]) -> Dim {
     }
     Dim {
         powers: result,
-        log_factor: 0.,
+        log_factor: Some(0.),
     }
 }
 const ONE: Dim = si([0; 8]);
@@ -66,22 +68,34 @@ impl Dim {
         if self.same_dimension(ONE) {
             return true;
         }
-        let distance = (self.log_factor - other.log_factor).abs();
+        // A non-positive multiplier cannot establish a valid SI conversion.
+        // libSBML rejects even matching non-positive factors in strict checks.
+        let (Some(left), Some(right)) = (self.log_factor, other.log_factor) else {
+            return false;
+        };
+        let distance = (left - right).abs();
         // Treat very small differences conservatively. libSBML also
         // rounds absolute factors near zero before comparing them.
-        let largest = self.log_factor.max(other.log_factor);
-        if distance <= 2e-6 || largest < -10. {
+        let largest = left.max(right);
+        if distance <= 4e-6 || largest < -10. {
             return true;
         }
         if largest >= 0. || distance >= std::f64::consts::LOG10_2 {
             return false;
         }
-        (10_f64.powf(self.log_factor) - 10_f64.powf(other.log_factor)).abs() <= 1e-6
+        let difference = (10_f64.powf(left) - 10_f64.powf(right)).abs();
+        difference <= 1e-10 + 1e-5 * 10_f64.powf(largest / 2.)
     }
 
     fn scaled(mut self, scale: f64, multiplier: f64) -> Option<Self> {
-        self.log_factor += scale + multiplier.log10();
-        self.log_factor.is_finite().then_some(self)
+        if !multiplier.is_finite() || !scale.is_finite() {
+            return None;
+        }
+        self.log_factor = self
+            .log_factor
+            .map(|v| v + scale + multiplier.log10())
+            .filter(|v| v.is_finite());
+        Some(self)
     }
 
     pub(super) fn combine(mut self, other: Self, power: i16) -> Option<Self> {
@@ -91,19 +105,29 @@ impl Dim {
                 return None;
             }
         }
-        self.log_factor += other.log_factor * f64::from(power);
-        self.log_factor.is_finite().then_some(self)
+        self.log_factor = self
+            .log_factor
+            .zip(other.log_factor)
+            .map(|(x, y)| x + y * f64::from(power))
+            .filter(|v| v.is_finite());
+        Some(self)
     }
 
     fn raised(mut self, exponent: f64) -> Option<Self> {
+        if exponent == 0. {
+            return Some(ONE);
+        }
         for x in &mut self.powers {
             *x *= exponent;
             if !x.is_finite() || x.abs() > f64::from(i16::MAX) {
                 return None;
             }
         }
-        self.log_factor *= exponent;
-        self.log_factor.is_finite().then_some(self)
+        self.log_factor = self
+            .log_factor
+            .map(|v| v * exponent)
+            .filter(|v| v.is_finite());
+        Some(self)
     }
 }
 
@@ -112,14 +136,14 @@ fn base(name: &str) -> Option<Dim> {
         "dimensionless" | "radian" | "steradian" | "avogadro" => ONE,
         "metre" => LENGTH,
         "litre" => Dim {
-            log_factor: -3.,
+            log_factor: Some(-3.),
             ..VOLUME
         },
         "second" => TIME,
         "mole" => MOLE,
         "item" => ITEM,
         "gram" => Dim {
-            log_factor: -3.,
+            log_factor: Some(-3.),
             ..MASS
         },
         "kilogram" => MASS,
@@ -208,10 +232,10 @@ fn definitions<'a>(model: Node<'a, '_>, report: &mut Report) -> Units<'a> {
             let start = if i == 0 { Some(ONE) } else { dim };
             dim = start.and_then(|d| {
                 let unit = base(kind)?.scaled(
-                    attr(u, "scale")?.parse().ok()?,
-                    attr(u, "multiplier")?.parse().ok()?,
+                    attr(u, "scale")?.trim().parse().ok()?,
+                    attr(u, "multiplier")?.trim().parse().ok()?,
                 )?;
-                d.combine(unit.raised(attr(u, "exponent")?.parse().ok()?)?, 1)
+                d.combine(unit.raised(attr(u, "exponent")?.trim().parse().ok()?)?, 1)
             });
         }
         if defs.insert(id, Definition { dim, kinds }).is_some() {
@@ -341,7 +365,7 @@ pub(super) fn replacement_units<'a>(
     let mut scratch = Report::new(options);
     let defs = definitions(model, &mut scratch);
     let defaults = model_units(model, &defs, &mut scratch);
-    symbols(model, &defs, &defaults, &mut scratch)
+    symbols(model, &defs, &defaults, 0, &mut scratch)
         .into_iter()
         .filter_map(|(id, s)| s.dim.map(|dim| (id, dim)))
         .collect()
@@ -360,9 +384,10 @@ fn symbols<'a>(
     model: Node<'a, '_>,
     defs: &Units,
     u: &ModelUnits,
+    capacity: usize,
     report: &mut Report,
 ) -> Symbols<'a> {
-    let mut symbols = HashMap::new();
+    let mut symbols = HashMap::with_capacity(capacity);
     let mut missing_sizes = HashSet::new();
     for c in list(model, "listOfCompartments", "compartment") {
         let spatial = attr(c, "spatialDimensions").and_then(|s| s.parse::<f64>().ok());
@@ -519,9 +544,11 @@ fn symbols<'a>(
             symbols.insert(
                 id,
                 Symbol {
-                    literal: matches!(attr(p, "constant"), Some("true" | "1"))
-                        .then(|| attr(p, "value")?.parse().ok())
-                        .flatten(),
+                    literal: (dim.is_some_and(|d| d.same_dimension(ONE))
+                        && (!report.options.specification
+                            || matches!(attr(p, "constant"), Some("true" | "1"))))
+                    .then(|| attr(p, "value")?.trim().parse().ok())
+                    .flatten(),
                     dim,
                     kind: 3,
                     missing: unresolved
@@ -542,7 +569,10 @@ fn symbols<'a>(
                 symbols.insert(
                     id,
                     Symbol {
-                        literal: None,
+                        literal: (report.options.specification
+                            && matches!(attr(reference, "constant"), Some("true" | "1")))
+                        .then(|| attr(reference, "stoichiometry")?.trim().parse().ok())
+                        .flatten(),
                         dim: Some(ONE),
                         kind: 4,
                         missing: false,
@@ -589,6 +619,11 @@ struct Lambda<'a> {
     bytes: usize,
 }
 
+struct Alias<'a> {
+    value: Node<'a, 'a>,
+    resolved: Cell<Option<f64>>,
+}
+
 struct Expressions<'a> {
     defs: &'a Units<'a>,
     symbols: &'a Symbols<'a>,
@@ -596,13 +631,61 @@ struct Expressions<'a> {
     namespace: &'a str,
     missing_time: bool,
     unknown_is_missing: bool,
+    check_declarations: bool,
     empty_parameters: HashSet<&'a str>,
     functions: HashMap<&'a str, Lambda<'a>>,
+    specification: bool,
+    aliases: HashMap<&'a str, Alias<'a>>,
+    unresolved: Cell<bool>,
     remaining: Cell<usize>,
     exceeded: Cell<bool>,
 }
 
 impl<'a> Expressions<'a> {
+    // Assignment rules override parameter values throughout a simulation.
+    // An initial assignment only supplies a static power for a constant.
+    fn index_aliases(&mut self, model: Node<'a, 'a>) {
+        let initial = list(model, "listOfInitialAssignments", "initialAssignment");
+        let mut constants = HashSet::new();
+        if children(model, "listOfInitialAssignments").next().is_some() {
+            constants.extend(
+                list(model, "listOfParameters", "parameter")
+                    .chain(
+                        list(model, "listOfReactions", "reaction").flat_map(|reaction| {
+                            list(reaction, "listOfReactants", "speciesReference").chain(list(
+                                reaction,
+                                "listOfProducts",
+                                "speciesReference",
+                            ))
+                        }),
+                    )
+                    .filter(|node| matches!(attr(*node, "constant"), Some("true" | "1")))
+                    .filter_map(|node| attr(node, "id")),
+            );
+        }
+        for rule in initial.chain(list(model, "listOfRules", "assignmentRule")) {
+            let id = if rule.has_tag_name("initialAssignment") {
+                attr(rule, "symbol").filter(|id| constants.contains(id))
+            } else {
+                attr(rule, "variable")
+            };
+            if let Some(id) = id
+                && let Some(value) = rule
+                    .children()
+                    .find(|n| n.has_tag_name((MATH, "math")))
+                    .and_then(|math| math.first_element_child())
+            {
+                self.aliases.insert(
+                    id,
+                    Alias {
+                        value,
+                        resolved: Cell::new(None),
+                    },
+                );
+            }
+        }
+    }
+
     fn index_functions(&mut self, model: Node<'a, 'a>) {
         for f in list(model, "listOfFunctionDefinitions", "functionDefinition") {
             let Some(id) = attr(f, "id") else { continue };
@@ -640,20 +723,24 @@ impl<'a> Expressions<'a> {
         }
     }
 
+    // Bound repeated visits to shared bodies even in a branching graph.
+    fn charge(&self, bytes: usize) -> Option<()> {
+        let Some(left) = self.remaining.get().checked_sub(bytes) else {
+            self.exceeded.set(true);
+            return None;
+        };
+        self.remaining.set(left);
+        Some(())
+    }
+
     // Only the evaluated argument dimensions and literal values cross a call.
-    // Charge for the entire lambda before entering it, bounding repeated visits
-    // to shared bodies even in a branching graph of nested function calls.
     fn bind(
         &self,
         op: Node,
         mut evaluate: impl FnMut(Node) -> Symbol,
     ) -> Option<(Node<'a, 'a>, Symbols<'a>)> {
         let function = self.functions.get(op.text()?.trim())?;
-        let Some(left) = self.remaining.get().checked_sub(function.bytes) else {
-            self.exceeded.set(true);
-            return None;
-        };
-        self.remaining.set(left);
+        self.charge(function.bytes)?;
         let mut args = op.next_siblings().skip(1).filter(Node::is_element);
         let mut bound = Symbols::new();
         for &name in &function.arguments {
@@ -666,18 +753,110 @@ impl<'a> Expressions<'a> {
     }
 
     fn literal(&self, n: Node, locals: &Symbols) -> Option<f64> {
-        if n.has_tag_name((MATH, "ci")) {
-            let name = n.text()?.trim();
-            return locals.get(name).or_else(|| self.symbols.get(name))?.literal;
-        }
-        if !n.has_tag_name((MATH, "cn"))
-            || n.first_element_child().is_some()
-            || n.attribute((self.namespace, "units"))
-                .is_some_and(|u| u != "dimensionless")
-        {
+        self.constant(n, locals, 0)
+    }
+
+    // Evaluate only the numeric subset needed by powers and root degrees.
+    // Never use a kinetic-law local while resolving a model-level alias.
+    fn constant(&self, n: Node, locals: &Symbols, depth: u8) -> Option<f64> {
+        if depth >= 48 || n.tag_name().namespace() != Some(MATH) {
             return None;
         }
-        n.text()?.trim().parse().ok()
+        let value = match n.tag_name().name() {
+            "ci" => {
+                let name = n.text()?.trim();
+                if let Some(local) = locals.get(name) {
+                    local.literal?
+                } else if let Some(alias) = self.aliases.get(name) {
+                    if let Some(value) = alias.resolved.get() {
+                        return Some(value);
+                    }
+                    self.charge(alias.value.range().len())?;
+                    let value = self.constant(alias.value, &Symbols::new(), depth + 1)?;
+                    alias.resolved.set(Some(value));
+                    value
+                } else {
+                    self.symbols.get(name)?.literal?
+                }
+            }
+            "cn" => {
+                if let Some(unit) = cn_units(n)
+                    && !dimension_of(self.defs, unit)?.same_dimension(ONE)
+                {
+                    return None;
+                }
+                let (first, second) = number_parts(n);
+                let number = first.trim().parse::<f64>().ok()?;
+                match (attr(n, "type"), second) {
+                    (Some("rational"), Some(denominator)) => {
+                        number / denominator.trim().parse::<f64>().ok()?
+                    }
+                    (Some("e-notation"), Some(exponent)) => {
+                        number * 10_f64.powi(exponent.trim().parse().ok()?)
+                    }
+                    (Some("integer" | "real") | None, None) => number,
+                    _ => return None,
+                }
+            }
+            "pi" if self.specification => std::f64::consts::PI,
+            "exponentiale" if self.specification => std::f64::consts::E,
+            "apply" if self.specification => self.arithmetic(n, locals, depth + 1)?,
+            _ => return None,
+        };
+        value.is_finite().then_some(value)
+    }
+
+    fn arithmetic(&self, n: Node, locals: &Symbols, depth: u8) -> Option<f64> {
+        let mut args = n.children().filter(Node::is_element);
+        let op = args.next()?;
+        if op.tag_name().namespace() != Some(MATH) {
+            return None;
+        }
+        if op.has_tag_name("ci") {
+            let (body, bound) = self.bind(op, |arg| Symbol {
+                dim: None,
+                literal: self.constant(arg, locals, depth),
+                missing: false,
+                kind: 0,
+            })?;
+            return self.constant(body, &bound, depth);
+        }
+        if op.has_tag_name("root") {
+            let first = args.next()?;
+            let (degree, value) = if first.has_tag_name((MATH, "degree")) {
+                (
+                    self.constant(first.first_element_child()?, locals, depth)?,
+                    args.next()?,
+                )
+            } else {
+                (2., first)
+            };
+            if degree <= 0. || args.next().is_some() {
+                return None;
+            }
+            return Some(self.constant(value, locals, depth)?.powf(1. / degree));
+        }
+        let mut numbers = args.map(|arg| self.constant(arg, locals, depth));
+        match op.tag_name().name() {
+            "plus" => numbers.try_fold(0., |sum, x| Some(sum + x?)),
+            "times" => numbers.try_fold(1., |product, x| Some(product * x?)),
+            operator => {
+                let x = numbers.next()??;
+                let value = match operator {
+                    "minus" => match numbers.next() {
+                        Some(y) => x - y?,
+                        None => -x,
+                    },
+                    "divide" => x / numbers.next()??,
+                    "power" => x.powf(numbers.next()??),
+                    "abs" => x.abs(),
+                    "floor" => x.floor(),
+                    "ceiling" => x.ceil(),
+                    _ => return None,
+                };
+                numbers.next().is_none().then_some(value)
+            }
+        }
     }
 
     fn dimension(
@@ -712,6 +891,7 @@ impl<'a> Expressions<'a> {
             "pi" | "true" | "false" => Some(ONE),
             "piecewise" => {
                 let mut dim: Option<Dim> = None;
+                let mut missing = false;
                 for piece in n.children().filter(Node::is_element) {
                     if piece.tag_name().namespace() != Some(MATH)
                         || !matches!(piece.tag_name().name(), "piece" | "otherwise")
@@ -735,14 +915,18 @@ impl<'a> Expressions<'a> {
                             );
                         }
                     }
-                    let value = self.dimension(branch, locals, report, depth + 1, None)?;
+                    let Some(value) = self.dimension(branch, locals, report, depth + 1, None)
+                    else {
+                        missing = true;
+                        continue;
+                    };
                     if dim.is_some_and(|d| !d.compatible(value)) {
                         report.error(n, 10501, "Piecewise branches require compatible dimensions");
                         return None;
                     }
                     dim = Some(value);
                 }
-                dim
+                if missing { None } else { dim }
             }
             "apply" => {
                 let mut args = n.children().filter(|n| n.is_element());
@@ -767,18 +951,33 @@ impl<'a> Expressions<'a> {
                 if name == "root" {
                     let (degree, radicand) = if first.has_tag_name((MATH, "degree")) {
                         let degree = first.first_element_child()?;
-                        if infer(degree).is_some_and(|d| !d.same_dimension(ONE)) {
+                        let dimension = infer(degree);
+                        let radicand = infer(args.next()?);
+                        if dimension.is_some_and(|d| !d.same_dimension(ONE)) {
                             report.error(degree, 10501, "A root degree must be dimensionless.");
                             return None;
                         }
-                        (self.literal(degree, locals)?, args.next()?)
+                        (self.literal(degree, locals)?, radicand)
                     } else {
-                        (2., first)
+                        (2., infer(first))
                     };
                     if degree <= 0. || !degree.is_finite() || args.next().is_some() {
                         return None;
                     }
-                    return infer(radicand)?.raised(1. / degree);
+                    return radicand?.raised(1. / degree);
+                }
+                if name == "log" {
+                    let (base, argument) = if first.has_tag_name((MATH, "logbase")) {
+                        (infer(first.first_element_child()?), infer(args.next()?))
+                    } else {
+                        (Some(ONE), infer(first))
+                    };
+                    if base.is_some_and(|d| !d.same_dimension(ONE))
+                        || (self.specification && argument.is_some_and(|d| !d.same_dimension(ONE)))
+                    {
+                        report.error(n, 10501, "A logarithm requires dimensionless arguments.");
+                    }
+                    return Some(ONE);
                 }
                 if name == "csymbol"
                     && attr(op, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/delay")
@@ -848,6 +1047,40 @@ impl<'a> Expressions<'a> {
                     return result;
                 }
                 let mut result = infer(first);
+                if name == "power" {
+                    let exponent = args.next()?;
+                    let exponent_dim = infer(exponent);
+                    let dimensional = result.is_some_and(|d| !d.same_dimension(ONE));
+                    if exponent_dim.is_some_and(|d| !d.same_dimension(ONE)) {
+                        report.error(exponent, 10501, "Expected a dimensionless exponent.");
+                        return None;
+                    }
+                    // Computing a number does not establish that its expression
+                    // has valid units. Keep the two checks independent.
+                    if dimensional && exponent.has_tag_name("apply") && exponent_dim.is_none() {
+                        report.error(
+                            exponent,
+                            10501,
+                            "Cannot verify the units of the exponent of a dimensional base.",
+                        );
+                    }
+                    let base = result?;
+                    if !dimensional {
+                        return Some(ONE);
+                    }
+                    let power = self.literal(exponent, locals)?;
+                    if !self.specification
+                        && attr(exponent, "type") == Some("rational")
+                        && power.fract() != 0.
+                    {
+                        report.error(
+                            exponent,
+                            10501,
+                            "Fractional rational power of a dimensional base.",
+                        );
+                    }
+                    return base.raised(power);
+                }
                 if matches!(
                     name,
                     "lt" | "leq"
@@ -864,8 +1097,15 @@ impl<'a> Expressions<'a> {
                     let compare = matches!(name, "lt" | "leq" | "gt" | "geq" | "eq" | "neq");
                     for arg in args {
                         let right = infer(arg);
-                        if right.is_none() {
-                            result = None;
+                        if let Some(d) = right {
+                            if result.is_none() && self.specification {
+                                result = Some(d);
+                            }
+                        } else {
+                            self.unresolved.set(true);
+                            if !self.specification {
+                                result = None;
+                            }
                         }
                         if compare && result.zip(right).is_some_and(|(a, b)| !a.compatible(b)) {
                             report.error(n, 10501, "Comparison requires compatible dimensions");
@@ -880,10 +1120,19 @@ impl<'a> Expressions<'a> {
                 ) {
                     // A missing operand dimension does not prevent checking
                     // independent subexpressions such as k * exp(time).
+                    let additive = matches!(name, "plus" | "minus" | "min" | "max");
+                    let mut incomplete = result.is_none();
+                    let mut incompatible = false;
                     for arg in args {
                         let right = self.dimension(arg, locals, report, depth + 1, None);
+                        if incompatible {
+                            continue;
+                        }
                         let (Some(left), Some(right)) = (result, right) else {
-                            result = None;
+                            // Sums and differences have a shared dimension.
+                            // Products require every factor to be known.
+                            incomplete = true;
+                            result = if additive { result.or(right) } else { None };
                             continue;
                         };
                         result = match name {
@@ -891,6 +1140,7 @@ impl<'a> Expressions<'a> {
                             "divide" | "quotient" => left.combine(right, -1),
                             _ if left.compatible(right) => Some(left),
                             _ => {
+                                incompatible = true;
                                 // Only an incompatible result at the root of a
                                 // formula (possibly a lambda body) also fails
                                 // the declared target dimension.
@@ -920,28 +1170,13 @@ impl<'a> Expressions<'a> {
                             }
                         };
                     }
+                    if incomplete {
+                        self.unresolved.set(true);
+                    }
                     return result;
                 }
                 let result = result?;
                 match name {
-                    "power" => {
-                        let exponent = args.next()?;
-                        let exponent_dim =
-                            self.dimension(exponent, locals, report, depth + 1, None);
-                        if exponent_dim.is_some_and(|d| !d.same_dimension(ONE))
-                            || (exponent.has_tag_name("apply") && !result.same_dimension(ONE))
-                        {
-                            report.error(exponent,10501,"Expected a dimensionless exponent with a known value for a dimensional base.");
-                            return None;
-                        }
-                        if result.same_dimension(ONE) {
-                            return Some(ONE);
-                        }
-                        if let Some(power) = self.literal(exponent, locals) {
-                            return result.raised(power);
-                        }
-                        None
-                    }
                     "abs" | "ceiling" | "floor" | "rem" => Some(result),
                     "ln" | "exp" | "factorial" | "sin" | "cos" | "tan" | "sec" | "csc" | "cot"
                     | "arcsin" | "arccos" | "arctan" | "arcsec" | "arccsc" | "arccot" | "sinh"
@@ -956,7 +1191,6 @@ impl<'a> Expressions<'a> {
                         }
                         Some(ONE)
                     }
-                    "log" => Some(ONE),
                     _ => None,
                 }
             }
@@ -1040,7 +1274,9 @@ impl<'a> Expressions<'a> {
     ) -> Option<Dim> {
         let math = owner.children().find(|n| n.has_tag_name((MATH, "math")))?;
         let value = math.first_element_child()?;
-        if !(self.missing_time && owner.has_tag_name("delay")) && self.undeclared(value, locals, 0)
+        if (self.check_declarations || locals.values().any(|s| s.missing))
+            && !(self.missing_time && owner.has_tag_name("delay"))
+            && self.undeclared(value, locals, 0)
         {
             report.error(
                 owner,
@@ -1048,13 +1284,22 @@ impl<'a> Expressions<'a> {
                 "Cannot fully check the units of this expression.",
             );
         }
-        self.dimension(
-            value,
-            locals,
-            report,
-            0,
-            target_code.map(|code| (owner, code)),
-        )
+        self.infer(value, locals, report, target_code.map(|code| (owner, code)))
+    }
+
+    fn infer(
+        &self,
+        value: Node,
+        locals: &Symbols,
+        report: &mut Report,
+        target: Option<(Node, u32)>,
+    ) -> Option<Dim> {
+        let before = report.findings.len();
+        let dimension = self.dimension(value, locals, report, 0, target);
+        if dimension.is_none() && report.findings.len() == before {
+            self.unresolved.set(true);
+        }
+        dimension
     }
 
     fn target(&self, node: Node, report: &mut Report) {
@@ -1120,9 +1365,16 @@ impl<'a> Expressions<'a> {
     }
 }
 
-// Definitions are checked for identifier consistency before substitution.
-// Strict dimensional analysis belongs to the resulting instantiated model.
-fn check_numbers(math: Node, defs: &Units, report: &mut Report) {
+// Collect these facts while checking numeric unit references. If every
+// symbol has declared units and the MathML cannot introduce untyped values,
+// dimensional inference is the only expression walk required.
+#[derive(Default)]
+struct FormulaFeatures {
+    may_be_untyped: bool,
+    powers: bool,
+}
+
+fn check_numbers(math: Node, defs: &Units, report: &mut Report, features: &mut FormulaFeatures) {
     let mut skip = 0;
     for cn in math.descendants().filter(Node::is_element) {
         if cn.range().start < skip {
@@ -1134,14 +1386,30 @@ fn check_numbers(math: Node, defs: &Units, report: &mut Report) {
             skip = cn.range().end;
             continue;
         }
-        if cn.has_tag_name("cn")
-            && let Some(name) = cn_units(cn)
-        {
-            if !valid_sid(name) {
-                report.error(cn, 10311, "Invalid MathML unit identifier.");
-            } else {
-                resolve(defs, cn, name, 10221, report);
+        match cn.tag_name().name() {
+            "cn" => {
+                if let Some(name) = cn_units(cn) {
+                    if !valid_sid(name) {
+                        report.error(cn, 10311, "Invalid MathML unit identifier.");
+                    } else {
+                        resolve(defs, cn, name, 10221, report);
+                    }
+                }
+                // Explicit units may belong to a different Core version.
+                let core = math
+                    .document()
+                    .root_element()
+                    .tag_name()
+                    .namespace()
+                    .unwrap_or_default();
+                features.may_be_untyped |= cn.attribute((core, "units")).is_none();
             }
+            "csymbol" | "exponentiale" | "infinity" | "notanumber" => {
+                features.may_be_untyped = true
+            }
+            "plus" if cn.next_sibling_element().is_none() => features.may_be_untyped = true,
+            "power" | "degree" => features.powers = true,
+            _ => {}
         }
     }
 }
@@ -1167,7 +1435,7 @@ pub(super) fn check_definition(model: Node, report: &mut Report) {
     let mut pending = vec![model];
     while let Some(n) = pending.pop() {
         if n.has_tag_name((MATH, "math")) {
-            check_numbers(n, &defs, report);
+            check_numbers(n, &defs, report, &mut FormulaFeatures::default());
         }
         if (n != model && n.tag_name().namespace() != ns)
             || matches!(n.tag_name().name(), "annotation" | "notes" | "message")
@@ -1240,12 +1508,21 @@ pub(super) fn check(model: Node, report: &mut Report) {
     let defs = definitions(model, report);
     let before = report.findings.len();
     let mut pending = vec![model];
+    let mut features = FormulaFeatures::default();
+    let mut capacity = 0;
     while let Some(node) = pending.pop() {
         if node.has_tag_name((MATH, "math")) {
-            check_numbers(node, &defs, report);
+            check_numbers(node, &defs, report, &mut features);
         } else if node.tag_name().namespace() == model.tag_name().namespace()
             && !matches!(node.tag_name().name(), "annotation" | "notes" | "message")
         {
+            if matches!(
+                node.tag_name().name(),
+                "parameter" | "species" | "compartment" | "reaction"
+            ) || (node.has_tag_name("speciesReference") && attr(node, "id").is_some())
+            {
+                capacity += 1;
+            }
             if report.options.specification
                 && matches!(
                     node.tag_name().name(),
@@ -1281,9 +1558,12 @@ pub(super) fn check(model: Node, report: &mut Report) {
         return;
     }
     let u = model_units(model, &defs, report);
-    let symbols = symbols(model, &defs, &u, report);
+    let symbols = symbols(model, &defs, &u, capacity, report);
     let mut expr = Expressions {
         functions: HashMap::new(),
+        specification: report.options.specification,
+        aliases: HashMap::new(),
+        unresolved: Cell::new(false),
         remaining: Cell::new(8 * 1024 * 1024),
         exceeded: Cell::new(false),
         defs: &defs,
@@ -1291,13 +1571,26 @@ pub(super) fn check(model: Node, report: &mut Report) {
         time: u.time,
         missing_time: attr(model, "timeUnits").is_none(),
         unknown_is_missing: !report.options.mathml_consistency,
-        empty_parameters: list(model, "listOfParameters", "parameter")
-            .filter(|p| attr(*p, "units").is_some_and(|name| empty(&defs, name)))
-            .filter_map(|p| attr(p, "id"))
-            .collect(),
+        check_declarations: features.may_be_untyped
+            || !report.options.mathml_consistency
+            || children(model, "listOfFunctionDefinitions")
+                .next()
+                .is_some()
+            || symbols.values().any(|s| s.missing),
+        empty_parameters: if defs.values().any(|d| d.kinds.is_none()) {
+            list(model, "listOfParameters", "parameter")
+                .filter(|p| attr(*p, "units").is_some_and(|name| empty(&defs, name)))
+                .filter_map(|p| attr(p, "id"))
+                .collect()
+        } else {
+            HashSet::new()
+        },
         namespace: model.tag_name().namespace().unwrap_or_default(),
     };
     expr.index_functions(model);
+    if expr.specification && (features.powers || !expr.functions.is_empty()) {
+        expr.index_aliases(model);
+    }
     for n in list(model, "listOfInitialAssignments", "initialAssignment")
         .chain(list(model, "listOfRules", "assignmentRule"))
         .chain(list(model, "listOfRules", "rateRule"))
@@ -1326,7 +1619,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
             .find(|n| n.has_tag_name((MATH, "math")))
             .and_then(|math| math.first_element_child())
         {
-            expr.dimension(value, &empty, report, 0, None);
+            expr.infer(value, &empty, report, None);
         }
     }
     for event in list(model, "listOfEvents", "event") {
@@ -1361,7 +1654,9 @@ pub(super) fn check(model: Node, report: &mut Report) {
                 locals.insert(
                     id,
                     Symbol {
-                        literal: None,
+                        literal: dim
+                            .filter(|d| d.same_dimension(ONE))
+                            .and_then(|_| attr(p, "value")?.trim().parse().ok()),
                         dim,
                         kind: 3,
                         missing: attr(p, "units").is_none(),
@@ -1383,9 +1678,16 @@ pub(super) fn check(model: Node, report: &mut Report) {
             .warnings
             .retain(|f| !matches!(f.code, 80501 | 80601 | 80702));
     }
-    if expr.exceeded.get() {
-        report
-            .skipped
-            .push("function unit inference exceeded its document budget");
+    let skipped = if expr.exceeded.get() {
+        Some("function unit inference exceeded its document budget")
+    } else if expr.unresolved.get() {
+        Some("unit analysis for expressions with unresolved dimensions")
+    } else {
+        None
+    };
+    if let Some(reason) = skipped
+        && !report.skipped.contains(&reason)
+    {
+        report.skipped.push(reason);
     }
 }

@@ -10,10 +10,13 @@ publish = false
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false }
+md-5 = "0.11"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 sbmlsim-document = { path = "../document" }
 sbmlsim-reader = { path = "../reader" }
 sbmlsim-sbml = { path = "../sbml" }
 roxmltree.workspace = true
+self_cell = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

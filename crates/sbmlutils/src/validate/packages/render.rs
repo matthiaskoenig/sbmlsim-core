@@ -172,7 +172,7 @@ fn attributes(n: Node, core_code: u32, out: &mut Report) {
             3
         };
     for k in required.split_ascii_whitespace() {
-        if n.attribute((NS, k)).is_none() {
+        if super::package_field(n, NS, k).is_none() {
             out.error(
                 n,
                 code,
@@ -190,7 +190,7 @@ fn attributes(n: Node, core_code: u32, out: &mut Report) {
             "basePoint2_x",
             "basePoint2_y",
         ] {
-            if n.attribute((NS, k)).is_none() {
+            if super::package_field(n, NS, k).is_none() {
                 out.error(
                     n,
                     1322003,
@@ -204,7 +204,7 @@ fn attributes(n: Node, core_code: u32, out: &mut Report) {
         if a.namespace().is_none()
             || a.namespace() == n.document().root_element().tag_name().namespace()
         {
-            if !matches!(key, "metaid" | "sboTerm") {
+            if !matches!(key, "metaid" | "sboTerm") && !super::core_field(n, key) {
                 out.error(
                     n,
                     core_code,
@@ -373,7 +373,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
             report.error(n, 1322803, "Only a local style may have an idList.");
         }
         children(n, global, report);
-        if let Some(id) = n.attribute((NS, "id")) {
+        if let Some(id) = super::package_field(n, NS, "id") {
             if !crate::valid_sid(id) {
                 report.error(n, 1310302, "Render identifiers must be valid SIds.");
             } else if report.options.identifier_consistency && !identifiers.insert(id) {
@@ -400,7 +400,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
             _ => continue,
         };
         for (k, code) in [("startHead", base), ("endHead", base + 1)] {
-            if let Some(id) = n.attribute((NS, k))
+            if let Some(id) = super::package_field(n, NS, k)
                 && id != "none"
                 && !endings.contains(id)
             {

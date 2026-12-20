@@ -254,3 +254,197 @@ fn math_inside_comp_definition() {
       </c:modelDefinition></c:listOfModelDefinitions></sbml>"#);
     assert!(errors(&source).contains(&10218));
 }
+
+#[test]
+fn foreign_attributes_are_checked_by_namespace_and_owner() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    for v in [1, 2] {
+        let doc = xml(v, &format!("<listOfParameters>{PARAM}</listOfParameters>"));
+        let doc = doc.replace(
+            "<sbml ",
+            r#"<sbml xmlns:x="http://www.w3.org/2001/XMLSchema-instance" x:schemaLocation="urn:example schema.xsd" "#,
+        );
+        let cases = [
+            ("sbml", r#"xmlns:p="urn:example" p:hello="x""#, 20108),
+            ("sbml", r#"x:type="oops""#, 20108),
+            ("model", r#"xml:lang="en""#, 20222),
+            (
+                "model",
+                r#"x:schemaLocation="urn:example schema.xsd""#,
+                20222,
+            ),
+            (
+                "model",
+                r#"xmlns:p="http://www.sbml.org/sbml/level3/version1/fbc/version2" p:strict="false""#,
+                20222,
+            ),
+            (
+                "parameter",
+                r#"xmlns:q="http://www.w3.org/custom" q:hello="x""#,
+                20706,
+            ),
+        ];
+        for options in [
+            ValidationOptions::full(),
+            ValidationOptions::specification(),
+        ] {
+            let run = |source: &str| {
+                validate_with_options(source, &Default::default(), options)
+                    .unwrap()
+                    .findings
+                    .into_iter()
+                    .map(|f| f.code)
+                    .collect::<Vec<_>>()
+            };
+            assert!(run(&doc).is_empty());
+            for (tag, attrs, expected) in cases {
+                let source = doc.replace(&format!("<{tag} "), &format!("<{tag} {attrs} "));
+                assert_eq!(run(&source), [expected], "{source}");
+            }
+            let fbc = doc.replace("<sbml ", r#"<sbml xmlns:f="http://www.sbml.org/sbml/level3/version1/fbc/version2" f:required="false" "#).replace("<model ", r#"<model f:strict="false" "#);
+            assert!(run(&fbc).is_empty());
+            assert_eq!(
+                run(&fbc.replace("<sbml ", r#"<sbml f:other="x" "#)),
+                [20108]
+            );
+        }
+    }
+}
+
+#[test]
+fn specification_counts_empty_list_containers() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    for (body, code) in [
+        ("<listOfParameters/><listOfParameters/>", 20205),
+        (
+            r#"<listOfUnitDefinitions><unitDefinition id="u"><listOfUnits/><listOfUnits/></unitDefinition></listOfUnitDefinitions>"#,
+            20414,
+        ),
+    ] {
+        let doc = xml(2, body);
+        let reference =
+            validate_with_options(&doc, &Default::default(), ValidationOptions::full()).unwrap();
+        assert!(reference.findings.is_empty(), "{body}");
+        let report = validate_with_options(
+            &doc,
+            &Default::default(),
+            ValidationOptions::specification(),
+        )
+        .unwrap();
+        assert_eq!(
+            report.findings.iter().map(|f| f.code).collect::<Vec<_>>(),
+            [code],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn package_attributes_on_unsupported_core_owners_are_rejected() {
+    for (package, required) in [
+        ("comp/version1", true),
+        ("distrib/version1", true),
+        ("fbc/version1", false),
+        ("fbc/version2", false),
+        ("fbc/version3", false),
+        ("spatial/version1", true),
+    ] {
+        let doc = xml(2, &format!("<listOfParameters>{PARAM}</listOfParameters>")).replace(
+            "<sbml ",
+            &format!(r#"<sbml xmlns:p="http://www.sbml.org/sbml/level3/version1/{package}" p:required="{required}" "#),
+        );
+        let doc = if matches!(package, "fbc/version2" | "fbc/version3") {
+            doc.replace("<model ", r#"<model p:strict="false" "#)
+        } else {
+            doc
+        };
+        assert!(errors(&doc).is_empty(), "{doc}");
+        let parameter = doc.replace("<parameter ", r#"<parameter p:bogus="true" "#);
+        assert_eq!(errors(&parameter), [10103], "{parameter}");
+        if package != "spatial/version1" {
+            let list = doc.replace("<listOfParameters>", r#"<listOfParameters p:bogus="true">"#);
+            assert_eq!(errors(&list), [10103], "{list}");
+        }
+    }
+}
+
+#[test]
+fn annotation_text_is_a_warning_and_namespace_resets_are_checked() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let run = |body: &str, options| {
+        let doc = xml(
+            2,
+            &format!("<listOfParameters><annotation>{body}</annotation>{PARAM}</listOfParameters>"),
+        );
+        validate_with_options(&doc, &Default::default(), options)
+            .unwrap()
+            .findings
+    };
+    for options in [
+        ValidationOptions::full(),
+        ValidationOptions::specification(),
+    ] {
+        assert!(run("", options).is_empty());
+        assert!(run(r#"<data xmlns="urn:example">ok</data>"#, options).is_empty());
+        let findings = run(r#"<data xmlns="urn:example"/>stray text"#, options);
+        assert_eq!(findings.len(), 2);
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.code == 99406 && f.severity == "warning")
+        );
+    }
+    let findings = run(r#"<data xmlns=""/>"#, ValidationOptions::specification());
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].code, 10401);
+}
+
+#[test]
+fn empty_identifiers_are_not_valid_ids_or_resolvable_references() {
+    for (body, expected) in [
+        (
+            r#"<listOfFunctionDefinitions><functionDefinition id=""/></listOfFunctionDefinitions>"#,
+            &[10103, 20307][..],
+        ),
+        (
+            r#"<listOfUnitDefinitions><unitDefinition id=""/></listOfUnitDefinitions>"#,
+            &[10103, 20419],
+        ),
+        (r#"<listOfParameters id=""/>"#, &[10103]),
+        (
+            r#"<listOfInitialAssignments><initialAssignment symbol=""/></listOfInitialAssignments>"#,
+            &[10103, 20805],
+        ),
+        (
+            r#"<listOfRules><assignmentRule variable=""/></listOfRules>"#,
+            &[10103, 20908],
+        ),
+        (
+            r#"<listOfReactions><reaction id="r" reversible="true" compartment=""/></listOfReactions>"#,
+            &[10103],
+        ),
+        (
+            r#"<listOfReactions><reaction id="r" reversible="true"><listOfReactants><speciesReference species="" constant="true"/></listOfReactants></reaction></listOfReactions>"#,
+            &[21116],
+        ),
+        (
+            r#"<listOfUnitDefinitions><unitDefinition id="u"><listOfUnits><unit kind="" exponent="1" scale="0" multiplier="1"/></listOfUnits></unitDefinition></listOfUnitDefinitions>"#,
+            &[20421],
+        ),
+    ] {
+        assert_eq!(errors(&xml(2, body)), expected, "{body}");
+    }
+}
+
+#[test]
+fn empty_identifiers_suppress_secondary_missing_symbol_errors() {
+    let source = xml(
+        2,
+        r#"<listOfParameters>
+        <parameter id="" constant="true" value="2" units="second"/>
+        <parameter id="y" constant="false" units="second"/>
+    </listOfParameters>
+    <listOfRules><assignmentRule variable="y"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></assignmentRule></listOfRules>"#,
+    );
+    assert_eq!(errors(&source), [10103, 20706]);
+}

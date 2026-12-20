@@ -586,10 +586,8 @@ fn render_fragment(
     output.trim_end_matches('\n').to_owned()
 }
 
-/// XMLNode-style mixed content uses an output state rather than structural depth.
-/// Text does not increase indentation, and closing a text-bearing element does
-/// not decrease it. This preserves the native report's observable XHTML layout.
-fn explicit_namespace(node: Node, prefix: Option<&str>) -> bool {
+/// Whether the start tag declares this namespace rather than inheriting it.
+pub fn explicit_namespace(node: Node, prefix: Option<&str>) -> bool {
     let source = &node.document().input_text()[node.range()];
     let bytes = source.as_bytes();
     let mut i = 1;
@@ -626,6 +624,10 @@ fn explicit_namespace(node: Node, prefix: Option<&str>) -> bool {
     }
     false
 }
+
+/// XMLNode-style mixed content uses an output state rather than structural depth.
+/// Text does not increase indentation, and closing a text-bearing element does
+/// not decrease it. This preserves the native report's observable XHTML layout.
 fn node_fragment(root: Node) -> String {
     node_fragment_at(root, 0)
 }

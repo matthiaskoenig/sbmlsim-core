@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub struct ValidationOptions {
     /// Enforce additional specification constraints beyond reference diagnostics.
     pub specification: bool,
+    /// Retain more diagnostics for hosts that consume individual findings.
+    pub extended_report: bool,
     pub internal_consistency: bool,
     pub general_consistency: bool,
     pub identifier_consistency: bool,
@@ -29,6 +31,7 @@ impl ValidationOptions {
     pub const fn full() -> Self {
         Self {
             specification: false,
+            extended_report: false,
             internal_consistency: true,
             general_consistency: true,
             identifier_consistency: true,

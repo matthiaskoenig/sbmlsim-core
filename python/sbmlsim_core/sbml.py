@@ -4,6 +4,8 @@ from ._core import sbml as _native
 
 CONTRACT = _native.CONTRACT
 VALIDATION_OPTIONS = _native.VALIDATION_OPTIONS
+VALIDATION_EXTENDED_REPORT = _native.VALIDATION_EXTENDED_REPORT
+VALIDATION_PACKAGE_CORE_IDS = _native.VALIDATION_PACKAGE_CORE_IDS
 VALIDATION_SPECIFICATION = _native.VALIDATION_SPECIFICATION
 VALIDATION_PACKAGES = _native.VALIDATION_PACKAGES
 __version__ = _native.__version__
@@ -16,6 +18,8 @@ decode = _native.decode
 validate = _native.validate
 run = _native.run
 decode_fbc_v2 = _native.decode_fbc_v2
+Document = _native.Document
+decode_factory = _native.decode_factory
 decode_document = _native.decode_document
 parse_equation = _native.parse_equation
 parse_factory_equation = _native.parse_factory_equation

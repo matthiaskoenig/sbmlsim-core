@@ -7,6 +7,7 @@ network requests, or files outside the fixture tree are needed.
 import argparse
 import posixpath
 import re
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
@@ -18,6 +19,44 @@ SOURCE = re.compile(r"""\bcomp:source\s*=\s*["']([^"']+)["']""")
 # Multi rule 21407 requires a list even for the two final species features in
 # this positive reference case. Keep reporting the difference on every run.
 MULTI_DIFFERENCE = ("multi", "7021407-pass-00-01.xml")
+
+
+def check_multi_lists(xml: str) -> None:
+    """Test both omissions separately and together, preserving the original fixture."""
+    ns = "{http://www.sbml.org/sbml/level3/version1/multi/version1}"
+    root = ET.fromstring(xml)
+    lists = ns + "listOfSpeciesFeatureValues"
+    missing = [n for n in root.iter(ns + "speciesFeature") if n.find(lists) is None]
+    if len(missing) != 2:
+        raise RuntimeError("Recheck Multi 21407 against the updated fixture")
+    values = {
+        n.attrib[ns + "id"]: next(n.iter(ns + "possibleSpeciesFeatureValue")).attrib[
+            ns + "id"
+        ]
+        for n in root.iter(ns + "speciesFeatureType")
+    }
+    for feature in missing:
+        value = values[feature.attrib[ns + "speciesFeatureType"]]
+        ET.SubElement(
+            ET.SubElement(feature, lists),
+            ns + "speciesFeatureValue",
+            {ns + "value": value},
+        )
+    for omitted in [None, *missing]:
+        if omitted is not None:
+            child = next(omitted.iterfind(lists))
+            omitted.remove(child)
+        report = sbmlutils_core.validate(
+            ET.tostring(root, encoding="unicode"), options={"specification": True}
+        )
+        violations = [f for f in report["findings"] if f["code"] == 7021407]
+        if report["truncated"] or len(violations) != int(omitted is not None):
+            raise RuntimeError(
+                "Unexpected Multi 21407 result after repairing feature values"
+            )
+        if omitted is not None:
+            omitted.append(child)
+    print("Multi 21407 controls passed with both lists and each individual omission")
 
 
 def sources(xml: str, documents: dict[str, str]) -> dict[str, str]:
@@ -86,7 +125,12 @@ def main() -> None:
             )
             if report["truncated"] or report["profile"] != "sbml-specification/1":
                 raise RuntimeError(f"Incomplete run for {path}")
-            present = any(f["code"] == code for f in report["findings"])
+            occurrences = sum(f["code"] == code for f in report["findings"])
+            if args.check and (group, name) == MULTI_DIFFERENCE:
+                if occurrences != 2:
+                    raise RuntimeError("Expected both missing feature value lists")
+                check_multi_lists(text)
+            present = occurrences > 0
             if present != (match[2] == "fail"):
                 print(
                     group, name, f"rule {code} {'reported' if present else 'missing'}"
@@ -100,7 +144,10 @@ def main() -> None:
         f"{total - mismatches.total()}/{total} primary rule outcomes agree across {len(rules)} rule numbers"
     )
     if not total or (
-        args.check and (total != 4358 or unexpected or mismatches.total() != 1)
+        args.check
+        and (
+            total != 4358 or len(rules) != 951 or unexpected or mismatches.total() != 1
+        )
     ):
         raise SystemExit(1)
 

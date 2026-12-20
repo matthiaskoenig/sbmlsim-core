@@ -68,12 +68,14 @@ fn rule_targets_and_conflicts() {
 }
 
 #[test]
-fn ignores_packages_and_qualifiers_without_claiming_completeness() {
+fn checks_qualified_core_names_without_claiming_package_completeness() {
     let xml = model(
         r#"<listOfParameters xmlns:x="urn:x"><x:parameter id="k"/>
 <parameter id="k" value="1" x:constant="true" units="second"/></listOfParameters>"#,
     );
-    assert_eq!(errors(&xml), [20706, 20706]);
+    // The foreign element cannot act as a Core parameter. A prefixed
+    // attribute neither belongs to the parameter nor sets its required field.
+    assert_eq!(errors(&xml), [10103, 20706, 20706, 20706]);
     let xml = model("").replace(
         "level=\"3\"",
         r#"xmlns:x="urn:x" x:required="true" level="3""#,
@@ -103,4 +105,23 @@ fn cap_findings_and_preserve_document_order() {
             .windows(2)
             .all(|pair| pair[0].column < pair[1].column)
     );
+}
+
+#[test]
+fn extended_reports_keep_findings_beyond_the_default_limit() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let p = r#"<parameter id="p" units="second" constant="true" value="1"/>"#;
+    let options = ValidationOptions {
+        extended_report: true,
+        ..Default::default()
+    };
+    for count in [MAX_FINDINGS + 2, MAX_FINDINGS * 16 + 2] {
+        let xml = model(&format!(
+            "<listOfParameters>{}</listOfParameters>",
+            p.repeat(count)
+        ));
+        let r = validate_with_options(&xml, &Default::default(), options).unwrap();
+        assert_eq!(r.truncated, count > MAX_FINDINGS * 16);
+        assert_eq!(r.findings.len(), (count - 1).min(MAX_FINDINGS * 16));
+    }
 }

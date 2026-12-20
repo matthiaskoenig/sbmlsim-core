@@ -41,6 +41,17 @@ assert report["complete"] is False
 
 The Python module accepts UTF-8 bytes or strings for XML. Native work runs with the interpreter detached. It raises `ValueError` on rejected inputs. The portable engine never calls libSBML. Validate the returned XML on the host before trusting model semantics, units or package references.
 
+To reuse the parse tree, create a `Document` from XML or a model dictionary. Only the new snapshot sees the edit. The original XML stays available as `source.xml`. For comp, supply external XML explicitly in the `sources` argument to `validate` and `flatten`.
+
+```python
+source = core.Document.from_model({"id": "m", "parameters": [{"id": "k", "value": 2}]})
+changed = source.edit([{"op": "set_parameter", "id": "k", "value": 3}])
+report = changed.validate()
+assert changed.decode()["parameters"][0]["value"] == 3
+```
+
+`Document.validate()` enables specification checks by default. Pass `options={"specification": False}` for the shared Core checks. The stateless `core.validate` retains its existing default.
+
 ## Rust
 
 Use the reexported types directly to avoid JSON. The same calls are available in sbmlsim-core through `sbmlsim_utils`.
@@ -53,7 +64,7 @@ fn set_rate(xml: &str, value: f64) -> Result<String> {
 }
 ```
 
-For SBML4Humans, `inspect::read` returns the shared `sbmlsim_document::Document`. Use the original XML for edits and send the result to the host's libSBML validator. For VoxStrata, pass the returned XML to `sbmlsim_sbml::read` before compiling a simulation. The prototype does not modify either consumer.
+Use `sbmlutils_core::Document::parse(xml)` with an owned UTF-8 string to share the tree between calls. For newly built models use `Document::from_model(&model)`. Call `validate(&sources, validate::ValidationOptions::specification())` to check a snapshot. For a display projection, `inspect::read` returns a separate `sbmlsim_document::Document`. Pass the XML to `sbmlsim_sbml::read` before compiling a simulation.
 
 ## JSON contract
 

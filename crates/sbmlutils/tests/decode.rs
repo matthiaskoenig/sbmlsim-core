@@ -191,3 +191,60 @@ fn gates_sbase_ids_and_names_by_version() {
     assert!(decode(&source.replace("<model ", "<model metaid='x' ")).is_err());
     assert!(decode(&source.replace("id='rule'", "id='m'")).is_err());
 }
+
+#[test]
+fn factory_math_preserves_inherited_bindings_and_renders_infix() {
+    use sbmlsim_utils::decode::{document, factory_document};
+    for expression in [
+        "<math><cn s:units='second'>1</cn></math>".to_owned(),
+        format!("<m:math xmlns:m = '{MATH}'><m:cn s:units='second'>1</m:cn></m:math>"),
+        "<m:math><m:cn s:units='second'>1</m:cn></m:math>".to_owned(),
+    ] {
+        let source = format!(
+            r#"<s:sbml xmlns="{MATH}" xmlns:s="{CORE}" xmlns:m="{MATH}" level="3" version="2">
+          <s:model id="m"><s:listOfRules><s:algebraicRule>{expression}</s:algebraicRule></s:listOfRules></s:model></s:sbml>"#
+        );
+        assert!(decode(&source).is_err());
+        let decoded = document(&source).unwrap();
+        let fragment = decoded["rules"][0]["math"].as_str().unwrap();
+        let parsed = roxmltree::Document::parse(fragment).unwrap();
+        let token = parsed.root_element().first_element_child().unwrap();
+        assert_eq!(token.tag_name().namespace(), Some(MATH));
+        assert_eq!(token.attribute((CORE, "units")), Some("second"));
+        let factory = factory_document(&source).unwrap();
+        let rendered = &factory["rules"][0]["math"];
+        assert_eq!(rendered["mathml"], fragment);
+        assert_eq!(
+            rendered["formula"],
+            sbmlsim_utils::formula::infix(fragment).unwrap()
+        );
+    }
+}
+
+#[test]
+fn scoped_prefix_redeclarations_remain_verbatim() {
+    let math =
+        format!("<math xmlns='{MATH}'><cn xmlns:s = '{CORE}' s:units='second'>1</cn></math>");
+    let source = xml(&format!(
+        "<listOfRules xmlns:s='{CORE}'><algebraicRule>{math}</algebraicRule></listOfRules>"
+    ));
+    assert_eq!(decode(&source).unwrap()["rules"][0]["math"], math);
+    assert_eq!(
+        sbmlsim_utils::decode::document(&source).unwrap()["rules"][0]["math"],
+        math
+    );
+}
+
+#[test]
+fn irrelevant_default_namespace_does_not_change_prefixed_math() {
+    let math = format!("<m:math xmlns:m='{MATH}'><m:cn>1</m:cn></m:math>");
+    let source = format!(
+        r#"<s:sbml xmlns="{MATH}" xmlns:s="{CORE}" level="3" version="2">
+          <s:model id="m"><s:listOfRules><s:algebraicRule>{math}</s:algebraicRule></s:listOfRules></s:model></s:sbml>"#
+    );
+    assert_eq!(decode(&source).unwrap()["rules"][0]["math"], math);
+    assert_eq!(
+        sbmlsim_utils::decode::document(&source).unwrap()["rules"][0]["math"],
+        math
+    );
+}

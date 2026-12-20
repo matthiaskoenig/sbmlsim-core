@@ -71,7 +71,7 @@ pub(super) fn check(model: Element, out: &mut Report) {
             continue;
         }
         structure(n, out);
-        if let Some(id) = n.attribute((NS, "id")) {
+        if let Some(id) = super::package_field(n, NS, "id") {
             if !valid_sid(id) {
                 out.persistent_id_error(n, 4010302, "Invalid Groups SId.");
             }
