@@ -14,7 +14,7 @@ fn mutable(n: Node) -> bool {
 pub(super) fn check<'a>(
     model: Element<'a>,
     elements: &[Element<'a>],
-    symbols: &Table<'a>,
+    symbols: &super::symbols::Index<'a>,
     rules: &Table<'a>,
     before: (usize, usize),
     out: &mut Report,
@@ -35,7 +35,7 @@ pub(super) fn check<'a>(
         let Some(id) = attr(n, "species") else {
             continue;
         };
-        let Some(&species) = symbols.get(id) else {
+        let Some(species) = symbols.declaration(id) else {
             continue;
         };
         if !species.has_tag_name("species")
@@ -99,22 +99,31 @@ pub(super) fn check<'a>(
         if let Some(id) = target.and_then(|id| variables.get(id)) {
             row.push(*id);
         }
-        let mut stack: Vec<_> = rule
+        // A kinetic law can shadow a mutable model variable. Such a local
+        // constant cannot satisfy another equation in the global system.
+        let mut locals = HashSet::new();
+        if out.options.specification && rule.has_tag_name("kineticLaw") {
+            let ns = rule.tag_name().namespace();
+            locals.extend(
+                rule.children()
+                    .filter(|n| {
+                        n.tag_name().namespace() == ns && n.has_tag_name("listOfLocalParameters")
+                    })
+                    .flat_map(|list| list.children())
+                    .filter(|n| n.tag_name().namespace() == ns && n.has_tag_name("localParameter"))
+                    .filter_map(|n| attr(n, "id")),
+            );
+        }
+        for ci in rule
             .children()
             .filter(|n| n.has_tag_name((MATHML_NS, "math")))
-            .collect();
-        while let Some(node) = stack.pop() {
-            if node.tag_name().namespace() != Some(MATHML_NS)
-                || matches!(node.tag_name().name(), "annotation" | "annotation-xml")
+            .flat_map(super::dependencies::identifiers)
+        {
+            let name = ci.text().unwrap_or_default().trim();
+            if !locals.contains(name)
+                && let Some(&id) = variables.get(name)
             {
-                continue;
-            }
-            if node.has_tag_name("ci") {
-                if let Some(&id) = variables.get(node.text().unwrap_or_default().trim()) {
-                    row.push(id);
-                }
-            } else {
-                stack.extend(node.children().filter(Node::is_element));
+                row.push(id);
             }
         }
         row.sort_unstable();

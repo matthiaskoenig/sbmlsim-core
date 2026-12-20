@@ -16,7 +16,7 @@ use roxmltree::Node as X;
 use crate::{MAX_XML_DEPTH, ReadError, deeper_than};
 
 /// The namespace of the package `distrib`, without its version, which a document names it by.
-const DISTRIB_NS: &str = "http://www.sbml.org/sbml/level3/version1/distrib/";
+pub(crate) const DISTRIB_NS: &str = "http://www.sbml.org/sbml/level3/version1/distrib/";
 
 /// The kind of an element of a model which carries uncertainties.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -322,29 +322,83 @@ impl Extensions {
     }
 }
 
-// Preserve standalone fragments verbatim. Repair inherited namespace bindings
-// at the wrapper so the content inside notes and annotation stays unchanged.
-pub(crate) fn standalone(xml: &str, node: Node) -> Result<String> {
-    let raw = &xml[node.range()];
-    if parse_xml(raw).is_ok() {
-        return Ok(raw.to_owned());
+// The source document was already parsed, so only bindings inherited from
+// outside the fragment can prevent it from being used on its own. Check
+// actual qualified names, not prefixes embedded in text or attribute values.
+fn uses_inherited_binding(xml: &str, root: Node, prefix: Option<&str>) -> bool {
+    let marker = prefix.map(|p| format!("{p}:"));
+    if marker
+        .as_ref()
+        .is_some_and(|p| !xml[root.range()].contains(p))
+        || sbmlsim_reader::explicit_namespace(root, prefix)
+    {
+        return false;
     }
-    let mut out = raw.to_owned();
+    let mut skip = 0;
+    for n in root.descendants().filter(Node::is_element) {
+        if n.range().start < skip {
+            continue;
+        }
+        if n != root && sbmlsim_reader::explicit_namespace(n, prefix) {
+            // A nested declaration covers its entire subtree, even when it
+            // binds the same URI as the outer declaration.
+            skip = n.range().end;
+            continue;
+        }
+        let start = &xml[n.range().start + 1..];
+        if let Some(marker) = &marker {
+            if start.starts_with(marker)
+                || n.attributes()
+                    .any(|a| a.namespace().is_some() && xml[a.range_qname()].starts_with(marker))
+            {
+                return true;
+            }
+        } else if start
+            .strip_prefix(n.tag_name().name())
+            .is_some_and(|tail| tail.starts_with([' ', '\t', '\n', '\r', '/', '>']))
+        {
+            // An unprefixed element uses the default namespace. Attributes
+            // never inherit it.
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn fragment<'a>(xml: &'a str, node: Node) -> Result<std::borrow::Cow<'a, str>> {
+    let raw = &xml[node.range()];
+    let mut bindings = String::new();
+    for ns in node.namespaces() {
+        match ns.name() {
+            Some(p) if uses_inherited_binding(xml, node, Some(p)) => {
+                write!(bindings, r#" xmlns:{p}="{}""#, escape(ns.uri())).unwrap();
+            }
+            // Notes and annotation wrappers are serialized in the Core
+            // namespace. Only MathML needs its inherited default restored.
+            None if ns.uri() == MATHML_NS
+                && node.has_tag_name((MATHML_NS, "math"))
+                && uses_inherited_binding(xml, node, None) =>
+            {
+                write!(bindings, r#" xmlns="{MATHML_NS}""#).unwrap();
+            }
+            _ => {}
+        }
+    }
+    if bindings.is_empty() {
+        return Ok(raw.into());
+    }
     let pos = raw
         .find([' ', '\t', '\n', '\r', '/', '>'])
         .ok_or_else(|| invalid("XML fragment"))?;
-    let mut bindings = String::new();
-    for ns in node.namespaces() {
-        if let Some(p) = ns.name()
-            && raw.contains(&format!("{p}:"))
-            && !raw[..raw.find('>').unwrap()].contains(&format!("xmlns:{p}="))
-        {
-            write!(bindings, r#" xmlns:{p}="{}""#, escape(ns.uri())).unwrap();
-        }
-    }
-    out.insert_str(pos, &bindings);
-    parse_xml(&out)?;
-    Ok(out)
+    let mut out = String::with_capacity(raw.len() + bindings.len());
+    out.push_str(&raw[..pos]);
+    out.push_str(&bindings);
+    out.push_str(&raw[pos..]);
+    Ok(out.into())
+}
+
+pub(crate) fn standalone(xml: &str, node: Node) -> Result<String> {
+    Ok(fragment(xml, node)?.into_owned())
 }
 
 fn text_element(tag: &str) -> bool {

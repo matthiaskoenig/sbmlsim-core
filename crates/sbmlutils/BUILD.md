@@ -1,6 +1,6 @@
 # Authoring Level 3 Core
 
-Deserialize JSON into `sbmlsim_utils::build::Model` and call `build::write(&model)`. The result is a UTF-8 SBML document. Validate the output with libSBML on the host for reference resolution, units, MathML semantics, uniqueness and version-specific restrictions.
+Deserialize JSON into `sbmlsim_utils::build::Model` and call `build::write(&model)`. The result is a UTF-8 SBML document. For an immediate validation pass, build with `Document::from_model(&model)` and call `document.validate(&sources, validate::ValidationOptions::specification())`. This reuses the parsed output and resolves external references only from the supplied map. Use `document.into_xml()` to take ownership of the XML after checking the report. Compare with libSBML when testing coverage.
 
 ```json
 {

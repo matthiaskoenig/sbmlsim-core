@@ -211,6 +211,7 @@ struct Decoder<'a> {
     xml: &'a str,
     version: u8,
     packages: Option<extensions::Packages>,
+    factory: bool,
     core: &'a str,
     ids: HashSet<&'a str>,
     meta_ids: HashSet<&'a str>,
@@ -327,7 +328,7 @@ impl<'a> Decoder<'a> {
     }
 
     // Keep the XML as-is. The host checks expression syntax and arity.
-    fn supports_math_node(&self, node: Node) -> bool {
+    fn supports_math_node(&self, node: Node, root: Node) -> bool {
         const TAGS: &[&str] = &[
             "math",
             "apply",
@@ -412,7 +413,7 @@ impl<'a> Decoder<'a> {
             {
                 return false;
             }
-            "math" if node.parent_element().is_some() => return false,
+            "math" if node != root => return false,
             _ => {}
         }
         if tag == "csymbol"
@@ -451,18 +452,7 @@ impl<'a> Decoder<'a> {
             })
     }
 
-    fn math(&self, node: Node, function: bool) -> Result<Value> {
-        let standalone;
-        let raw = if self.packages.is_some() {
-            standalone = extensions::standalone(self.xml, node)?;
-            &standalone
-        } else {
-            &self.xml[node.range()]
-        };
-        // Reparse in isolation. An inherited prefix or inherited default namespace
-        // would otherwise change meaning when the host reuses this fragment.
-        let fragment = parse_xml(raw)?;
-        let math = fragment.root_element();
+    fn math(&self, math: Node, function: bool) -> Result<Value> {
         let mut expressions = math.children().filter(Node::is_element);
         let first = expressions
             .next()
@@ -475,11 +465,24 @@ impl<'a> Decoder<'a> {
             || !math
                 .descendants()
                 .filter(Node::is_element)
-                .all(|n| self.supports_math_node(n))
+                .all(|n| self.supports_math_node(n, math))
         {
             return Err(unsupported("MathML"));
         }
-        Ok(Value::from(raw))
+        let raw = extensions::fragment(self.xml, math)?;
+        if self.packages.is_none() && matches!(raw, std::borrow::Cow::Owned(_)) {
+            return Err(unsupported("inherited MathML namespace"));
+        }
+        let raw = Value::String(raw.into_owned());
+        if self.factory
+            && let Ok(text) = crate::formula::infix_node(math)
+        {
+            let mut fields = Object::new();
+            fields.insert("mathml".into(), raw);
+            fields.insert("formula".into(), Value::String(text));
+            return Ok(Value::Object(fields));
+        }
+        Ok(raw)
     }
 
     fn list(&mut self, list: Option<Node<'a, '_>>, item: &str) -> Result<Value> {
@@ -526,9 +529,7 @@ impl<'a> Decoder<'a> {
                 }
                 values.push(Value::Object(self.object(node)?));
             }
-            if values.is_empty()
-                && (self.packages.is_none() || self.version != 2 || item != "localParameter")
-            {
+            if values.is_empty() && (self.packages.is_none() || self.version != 2) {
                 return Err(unsupported("empty list"));
             }
         }
@@ -654,18 +655,30 @@ impl<'a> Decoder<'a> {
 
 /// Read a plain Level 3 model. The host validates SBML semantics and MathML.
 pub fn decode(xml: &str) -> Result<Value> {
-    project(xml, false)
+    project(xml, false, false)
 }
 
 /// Project supported package and metadata content into the extended build schema.
 /// The strict decoder stays separate for callers that only consume Core fields.
 pub fn document(xml: &str) -> Result<Value> {
-    project(xml, true)
+    project(xml, true, false)
 }
 
-fn project(xml: &str, extended: bool) -> Result<Value> {
+/// Project for the mutable factory. Each supported Core expression carries
+/// both its original standalone MathML and the formula for display. Expressions
+/// that cannot be formatted retain the plain XML representation.
+pub fn factory_document(xml: &str) -> Result<Value> {
+    project(xml, true, true)
+}
+
+fn project(xml: &str, extended: bool, factory: bool) -> Result<Value> {
     let doc = parse_xml(xml)?;
-    let root = doc.root_element();
+    project_root(doc.root_element(), extended, factory)
+}
+
+pub(crate) fn project_root(root: Node, extended: bool, factory: bool) -> Result<Value> {
+    let doc = root.document();
+    let xml = doc.input_text();
     let (version, core) = match root.attribute("version") {
         Some("1") => (1, "http://www.sbml.org/sbml/level3/version1/core"),
         Some("2") => (2, "http://www.sbml.org/sbml/level3/version2/core"),
@@ -711,6 +724,7 @@ fn project(xml: &str, extended: bool) -> Result<Value> {
         xml,
         version,
         packages,
+        factory,
         core,
         ids: HashSet::new(),
         meta_ids: HashSet::new(),

@@ -609,11 +609,20 @@ impl Renaming {
         }
         let element = e.name.clone();
         let core = e.ns.as_deref().is_some_and(is_sbml_ns);
+        let uncertainty = matches!(element.as_str(), "uncertParameter" | "uncertSpan")
+            && e.ns
+                .as_deref()
+                .is_some_and(|ns| ns.starts_with(crate::uncertainty::DISTRIB_NS));
         for a in &mut e.attrs {
-            if a.ns.is_some() || !core {
+            let renamed = if uncertainty && a.ns == e.ns {
+                match a.name.as_str() {
+                    "units" => self.unit(&a.value),
+                    "var" | "varLower" | "varUpper" => self.sid(&a.value),
+                    _ => continue,
+                }
+            } else if a.ns.is_some() || !core {
                 continue;
-            }
-            let renamed = if a.name == "id" {
+            } else if a.name == "id" {
                 match element.as_str() {
                     "unitDefinition" => self.unit(&a.value),
                     "localParameter" => continue,

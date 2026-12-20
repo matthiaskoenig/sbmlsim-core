@@ -1,8 +1,17 @@
 //! Index the supplied document graph once. Names are relative to the document
 //! declaring the external definition. Never use a filesystem or URL resolver.
 use super::{COMP, Element, HashMap, HashSet, Hierarchy, Report, Scope, attr, field, items};
+use crate::validate::{core_namespace, document_root};
+use md5::{Digest, Md5};
 use roxmltree::Document;
 use sbmlsim_sbml::comp_source_path;
+
+pub(super) fn checksum(value: &str) -> Option<u128> {
+    if value.len() != 32 || value.starts_with('+') {
+        return None;
+    }
+    u128::from_str_radix(value, 16).ok()
+}
 
 pub(super) fn uri(s: &str) -> bool {
     if s.is_empty() || s.matches('#').count() > 1 || s.bytes().any(|b| b.is_ascii_control()) {
@@ -80,6 +89,79 @@ pub(super) fn load<'a>(
     docs
 }
 
+fn model_nodes<'a>(root: Element<'a>, core: &'a str) -> impl Iterator<Item = Element<'a>> {
+    root.children()
+        .filter(move |n| n.has_tag_name((core, "model")))
+        .chain(items(
+            root,
+            COMP,
+            "listOfModelDefinitions",
+            "modelDefinition",
+        ))
+}
+
+// The graph traversal owns all external links. Check each local document
+// without a resolver and anchor its diagnostics in the caller's source.
+fn check_source<'a>(
+    root: Element<'a>,
+    anchor: Element,
+    path: &str,
+    h: &Hierarchy<'a>,
+    indices: &HashMap<Element<'a>, usize>,
+    out: &mut Report,
+) {
+    let xml = root.document().input_text();
+    let local = match document_root(root, xml, None, out.options) {
+        Ok(report) => report,
+        Err(e) => {
+            out.error(
+                anchor,
+                1090103,
+                format!("Invalid external source {path}: {e}"),
+            );
+            return;
+        }
+    };
+    // Only the linked graph can check a nested port, replacement or deletion
+    // against another file. Keep its extra findings in the declaring source.
+    let mut linked = Report::new(out.options);
+    for model in model_nodes(root, root.tag_name().namespace().unwrap_or_default()) {
+        if let Some(&index) = indices.get(&model) {
+            h.check(index, &mut linked);
+        }
+    }
+    if !linked.findings.is_empty() {
+        linked.locate(xml);
+    }
+    out.truncated |= local.truncated || linked.truncated;
+    for reason in local.skipped.into_iter().chain(linked.skipped) {
+        if !out.skipped.contains(&reason) {
+            out.skipped.push(reason);
+        }
+    }
+    let mut reported = HashSet::new();
+    for issue in local.findings.into_iter().chain(linked.findings) {
+        if issue.severity == "error" && reported.insert((issue.offset, issue.code)) {
+            // Replacements can supply missing dimensions. Keep strict unit
+            // diagnostics local to the source view, as for the flattened view.
+            // Undeclared identifiers and illegal units remain errors.
+            out.push(
+                anchor,
+                issue.code,
+                if issue.strict_unit {
+                    "warning"
+                } else {
+                    "error"
+                },
+                format!(
+                    "External source {path}, line {}, column {}: {}",
+                    issue.line, issue.column, issue.message
+                ),
+            );
+        }
+    }
+}
+
 pub(super) fn link<'a>(
     root: Element<'a>,
     docs: &'a HashMap<String, Document>,
@@ -98,14 +180,10 @@ pub(super) fn link<'a>(
         let r = doc.root_element();
         documents.insert(path.as_str(), r);
         paths.insert(r, path.as_str());
-        let Ok(core) = super::super::super::core_namespace(r) else {
+        let Ok(core) = core_namespace(r) else {
             continue;
         };
-        for model in r
-            .children()
-            .filter(|n| n.has_tag_name((core, "model")))
-            .chain(items(r, COMP, "listOfModelDefinitions", "modelDefinition"))
-        {
+        for model in model_nodes(r, core) {
             if model.has_tag_name((core, "model")) {
                 primary.insert(r, model);
             }
@@ -126,6 +204,9 @@ pub(super) fn link<'a>(
     let mut indices = HashMap::new();
     let mut pending: Vec<_> = definitions(root).map(|n| (n, n)).collect();
     let mut visited = HashSet::new();
+    let mut queued = HashSet::new();
+    let mut checks = Vec::new();
+    let mut digests = HashMap::new();
     while let Some((def, anchor)) = pending.pop() {
         if !visited.insert(def) {
             continue;
@@ -168,9 +249,35 @@ pub(super) fn link<'a>(
                 }
                 break None;
             };
-            if super::super::super::core_namespace(next).is_err() {
-                out.error(anchor, 1020304, "External model must be SBML Level 3.");
+            if core_namespace(next).ok() != current.document().root_element().tag_name().namespace()
+            {
+                out.error(
+                    anchor,
+                    1020304,
+                    "External model must match the referring SBML level and version.",
+                );
                 break None;
+            }
+            let xml = next.document().input_text();
+            if let Some(expected) = field(current, "md5").and_then(checksum) {
+                // Hash the original supplied bytes once even if multiple
+                // definitions refer to different models in this document.
+                let actual = digests
+                    .entry(next)
+                    .or_insert_with(|| u128::from_be_bytes(Md5::digest(xml.as_bytes()).into()));
+                if expected != *actual {
+                    out.error(
+                        anchor,
+                        1020306,
+                        format!("MD5 checksum mismatch for external source {path}."),
+                    );
+                }
+            }
+            if queued.insert(next) {
+                pending.extend(definitions(next).map(|child| (child, anchor)));
+                if out.options.specification {
+                    checks.push((next, anchor));
+                }
             }
             let target = if let Some(id) = field(current, "modelRef") {
                 models.get(&(next, id))
@@ -216,5 +323,8 @@ pub(super) fn link<'a>(
         if let Some(id) = field(def, "id").or_else(|| attr(def, "id")) {
             h.models.insert((r, id), scope);
         }
+    }
+    for (doc, anchor) in checks {
+        check_source(doc, anchor, paths[&doc], h, &indices, out);
     }
 }

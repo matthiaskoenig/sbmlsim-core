@@ -85,7 +85,7 @@ pub(super) fn root(node: Node, report: &mut Report) {
 }
 
 fn record(node: Node, report: &mut Report) {
-    let kind = node.tag_name().name();
+    let kind = super::packages::core_kind(node);
     for a in node.attributes().filter(|a| a.namespace().is_none()) {
         let text = a.value();
         match a.name() {
@@ -162,7 +162,7 @@ fn real_prefix(text: &str) -> Option<f64> {
     s[..s.len() - rest.len()].parse().ok()
 }
 
-fn literal(node: Node, report: &mut Report) {
+pub(super) fn number_parts<'a>(node: Node<'a, '_>) -> (Cow<'a, str>, Option<Cow<'a, str>>) {
     // XML comments can split text. Borrow the common single text node.
     let mut parts = [Cow::Borrowed(""), Cow::Borrowed("")];
     let mut at = 0;
@@ -181,8 +181,14 @@ fn literal(node: Node, report: &mut Report) {
             }
         }
     }
-    let first = parts[0].as_ref();
-    let second = (at == 1).then_some(parts[1].as_ref());
+    let [first, second] = parts;
+    (first, (at == 1).then_some(second))
+}
+
+pub(super) fn literal(node: Node, report: &mut Report) {
+    let (first, second) = number_parts(node);
+    let first = first.as_ref();
+    let second = second.as_deref();
     let integer = |s| integer_prefix(s).is_some_and(|v| i32::try_from(v).is_ok());
     let error = match attr(node, "type").unwrap_or("real") {
         "integer" => (!integer(first)).then_some(99221),
@@ -227,7 +233,9 @@ pub(super) fn check(root: Node, model: Node, report: &mut Report) {
                 continue;
             }
         } else {
-            if node != model && node.tag_name().namespace() != ns
+            if node != model
+                && node.tag_name().namespace() != ns
+                && !super::packages::intra_reaction(node)
                 || matches!(node.tag_name().name(), "annotation" | "notes" | "message")
             {
                 continue;

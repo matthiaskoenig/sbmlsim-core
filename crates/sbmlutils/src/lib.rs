@@ -2,6 +2,8 @@
 pub mod annotation;
 pub mod build;
 pub mod decode;
+mod document;
+pub use document::Document;
 pub mod edit;
 pub mod equation;
 pub mod extensions;

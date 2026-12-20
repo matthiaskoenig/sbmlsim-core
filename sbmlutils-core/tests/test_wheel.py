@@ -87,6 +87,10 @@ def test_explicit_comp_sources() -> None:
         "ok": True,
         "result": report,
     }
+    doc = core.Document(xml)
+    assert doc.validate()["hierarchy"]["status"] == "unresolved"
+    assert doc.validate(sources=sources, options={"specification": False}) == report
+    assert doc.flatten(sources=sources) == core.flatten(xml, sources=sources)
     assert report["hierarchy"]["status"] == "flattened"
     assert not report["hierarchy"]["report"]["findings"]
     assert request("validate", xml=xml, sources={"nested.xml": 0})["ok"] is False
@@ -250,3 +254,20 @@ def test_mixed_annotation():
         )
     with pytest.raises(ValueError):
         core.build_annotation(metadata, "")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"id": "m", "version": True},
+        {"id": "m", "parameters": [{"id": "k", "constant": 1}]},
+        {"id": "m", "parameters": [{"id": "k", "value": False}]},
+    ],
+)
+def test_document_retains_json_types(data):
+    """Treat booleans and numeric fields as distinct input types."""
+    assert request("build", model=data)["ok"] is False
+    with pytest.raises(ValueError):
+        core.build(data)
+    with pytest.raises(ValueError):
+        core.Document.from_model(data)

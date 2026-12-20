@@ -52,3 +52,84 @@ fn mesh_indices_and_orientation() {
     let errors = codes(&data.replace("0 1 4", "1 0 3"));
     assert!(!errors.contains(&1222155) && !errors.contains(&1222156));
 }
+
+fn compress(data: &[u8], gzip: bool) -> Vec<u8> {
+    use flate2::write::{GzEncoder, ZlibEncoder};
+    use std::io::Write;
+    if gzip {
+        let mut writer = GzEncoder::new(Vec::new(), Default::default());
+        writer.write_all(data).unwrap();
+        writer.finish().unwrap()
+    } else {
+        let mut writer = ZlibEncoder::new(Vec::new(), Default::default());
+        writer.write_all(data).unwrap();
+        writer.finish().unwrap()
+    }
+}
+
+fn field(data: &[u8], signed: bool) -> String {
+    let len = data.len();
+    let samples = data
+        .iter()
+        .map(|&v| {
+            if signed {
+                (v as i8).to_string()
+            } else {
+                v.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"<s:listOfSampledFields><s:sampledField s:id="f" s:compression="deflated" s:dataType="uint" s:numSamples1="2" s:interpolationType="linear" s:samplesLength="{len}">{samples}</s:sampledField></s:listOfSampledFields>"#
+    )
+}
+
+#[test]
+fn validate_deflated_samples_and_stream_integrity() {
+    for gzip in [true, false] {
+        let mut stream = compress(b"0 1", gzip);
+        assert!(codes(&field(&stream, !gzip)).is_empty());
+        let errors = codes(&field(&compress(b"0 -1.5", gzip), !gzip));
+        for code in [1221656, 1221657] {
+            assert!(errors.contains(&code), "{errors:?}");
+        }
+        assert!(codes(&field(&compress(b"0", gzip), !gzip)).contains(&1221608));
+        stream.pop();
+        assert!(
+            codes(&field(&stream, !gzip)).contains(&1221607),
+            "gzip={gzip}"
+        );
+    }
+}
+
+#[test]
+fn deflated_mesh_uses_decoded_coordinates_and_indices() {
+    let mut xml = String::from(
+        r#"<s:listOfGeometryDefinitions><s:parametricGeometry s:id="p" s:isActive="true">"#,
+    );
+    let point_bytes = compress(b"0 1 2 3", true);
+    let indices = compress(b"0 1 4; 4 0 1", true);
+    let text = |v: &[u8]| v.iter().map(u8::to_string).collect::<Vec<_>>().join(" ");
+    xml.push_str(&format!(r#"<s:spatialPoints s:id="points" s:compression="deflated" s:arrayDataLength="{}">{}</s:spatialPoints>
+      <s:listOfParametricObjects><s:parametricObject s:id="t" s:polygonType="triangle" s:domainType="missing" s:pointIndexLength="{}" s:compression="deflated">{}</s:parametricObject></s:listOfParametricObjects>
+      </s:parametricGeometry></s:listOfGeometryDefinitions>"#, point_bytes.len(),text(&point_bytes),indices.len(),text(&indices)));
+    let errors = codes(&xml);
+    for code in [1222155, 1222157] {
+        assert!(errors.contains(&code), "{errors:?}");
+    }
+}
+
+#[test]
+fn analytic_volumes_require_a_single_valid_expression() {
+    let volume = r#"<s:listOfGeometryDefinitions><s:analyticGeometry s:id="g1" s:isActive="true">
+        <s:listOfAnalyticVolumes><s:analyticVolume s:id="a1" s:functionType="layered" s:domainType="d">
+        FORMULA</s:analyticVolume></s:listOfAnalyticVolumes></s:analyticGeometry></s:listOfGeometryDefinitions>"#;
+    let math = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><true/></math>"#;
+    for copies in 0..=2 {
+        assert_eq!(
+            codes(&volume.replace("FORMULA", &math.repeat(copies))).contains(&1221904),
+            copies != 1
+        );
+    }
+}

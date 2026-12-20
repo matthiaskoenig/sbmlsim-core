@@ -132,3 +132,19 @@ fn malformed_and_excessive_inputs_return_errors() {
     let xml = mathml(&format!("{}x", "x+".repeat(5000)), &[]).unwrap();
     assert_eq!(xml.matches("<plus/>").count(), 1);
 }
+
+#[test]
+fn explicit_function_lambda_is_wrapped_only_once() {
+    let write = |arguments: Vec<&str>| {
+        let model: build::Model = serde_json::from_value(json!({
+            "id":"m","level3_formulas":true,
+            "functions":[{"id":"f","arguments":arguments,"math":"lambda(x,y,x+y)"}]
+        }))
+        .unwrap();
+        build::write(&model)
+    };
+    let xml = write(vec![]).unwrap();
+    assert_eq!(xml.matches("<lambda>").count(), 1);
+    assert_eq!(xml.matches("<bvar>").count(), 2);
+    assert!(write(vec!["z"]).is_err());
+}

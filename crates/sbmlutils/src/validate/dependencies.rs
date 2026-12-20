@@ -50,19 +50,9 @@ pub(super) fn lambda(math: Element) -> Option<Element> {
     body.has_tag_name((MATHML_NS, "lambda")).then_some(body)
 }
 
-fn rate_of(ci: Node) -> bool {
-    ci.parent_element().is_some_and(|p| {
-        p.has_tag_name((MATHML_NS, "apply"))
-            && p.first_element_child().is_some_and(|op| {
-                op.has_tag_name((MATHML_NS, "csymbol"))
-                    && attr(op, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/rateOf")
-            })
-    })
-}
-
 // Skip the opaque payload of MathML semantic annotations, including nested
 // examples using the same namespace as the actual expression.
-fn content(math: Element) -> impl Iterator<Item = Element> {
+pub(super) fn content(math: Element) -> impl Iterator<Item = Element> {
     let mut end = 0;
     math.descendants().filter(move |n| {
         if !n.is_element() || n.range().start < end {
@@ -82,7 +72,7 @@ pub(super) fn identifiers(math: Element) -> impl Iterator<Item = Element> {
 }
 
 impl<'a> Dependencies<'a> {
-    pub(super) fn new(maths: &[Element<'a>]) -> Self {
+    pub(super) fn new(maths: &[Element<'a>], index: &mut super::symbols::Index<'a>) -> Self {
         let mut graph = Self::default();
         for &math in maths {
             let Some(owner) = math.parent_element() else {
@@ -100,9 +90,14 @@ impl<'a> Dependencies<'a> {
             } else {
                 None
             };
-            graph
-                .positions
-                .insert((kind, name), graph.definitions.len());
+            // The declaration already indexes value definitions. Only
+            // derivative and function vertices or malformed targets need
+            // a separate position in the graph's name table.
+            if kind != Kind::Value || !index.define(name, graph.definitions.len()) {
+                graph
+                    .positions
+                    .insert((kind, name), graph.definitions.len());
+            }
             graph.definitions.push(Definition {
                 kind,
                 name,
@@ -178,17 +173,21 @@ impl<'a> Dependencies<'a> {
         }
     }
 
+    fn value_position(&self, name: &str, index: &super::symbols::Index) -> Option<usize> {
+        index
+            .value_position(name)
+            .or_else(|| self.positions.get(&(Kind::Value, name)).copied())
+    }
+
     fn algebraic_target(&self, name: &str, index: &super::symbols::Index) -> bool {
         self.algebraic.contains(name)
             && !self.positions.contains_key(&(Kind::Rate, name))
             && !self
-                .positions
-                .get(&(Kind::Value, name))
-                .is_some_and(|&i| self.definitions[i].owner.has_tag_name("assignmentRule"))
+                .value_position(name, index)
+                .is_some_and(|i| self.definitions[i].owner.has_tag_name("assignmentRule"))
             && index
-                .global
-                .get(name)
-                .is_some_and(|n| matches!(attr(*n, "constant"), Some("false" | "0")))
+                .declaration(name)
+                .is_some_and(|n| matches!(attr(n, "constant"), Some("false" | "0")))
     }
 
     pub(super) fn check_math(
@@ -201,9 +200,10 @@ impl<'a> Dependencies<'a> {
         let Some(owner) = math.parent_element() else {
             return;
         };
-        let source = target(owner)
-            .and_then(|key| self.positions.get(&key))
-            .copied();
+        let source = target(owner).and_then(|key| match key {
+            (Kind::Value, name) => self.value_position(name, index),
+            _ => self.positions.get(&key).copied(),
+        });
         let in_function = owner.has_tag_name("functionDefinition");
         let mut bound = HashSet::new();
         if in_function {
@@ -222,13 +222,16 @@ impl<'a> Dependencies<'a> {
         }
         let law = owner.has_tag_name("kineticLaw").then_some(owner);
         for ci in identifiers(math) {
-            let Some(name) = ci.text().map(str::trim).filter(|s| !s.is_empty()) else {
+            // Empty tokens are reported by the grammar checker. Whitespace
+            // alone is still a token, but cannot resolve to a symbol.
+            let Some(name) = ci.text().map(str::trim) else {
                 continue;
             };
-            let apply = ci.parent_element().filter(|p| {
-                p.has_tag_name((MATHML_NS, "apply")) && p.first_element_child() == Some(ci)
-            });
-            let to = if let Some(call) = apply {
+            let apply = ci
+                .parent_element()
+                .filter(|p| p.has_tag_name((MATHML_NS, "apply")));
+            let operator = apply.and_then(|p| p.first_element_child());
+            let to = if let Some(call) = apply.filter(|_| operator == Some(ci)) {
                 let function = self.positions.get(&(Kind::Function, name)).copied();
                 if !index.is_function(name) {
                     out.error(ci, 10214, format!("Unknown function '{name}'."));
@@ -257,16 +260,20 @@ impl<'a> Dependencies<'a> {
                 }
                 continue;
             } else {
-                let derivative = rate_of(ci);
-                if !index.global_reference(ci, law, !v1 && derivative, name, out) {
+                let derivative = operator.is_some_and(|op| {
+                    op.has_tag_name((MATHML_NS, "csymbol"))
+                        && attr(op, "definitionURL")
+                            == Some("http://www.sbml.org/sbml/symbols/rateOf")
+                });
+                let Some((declaration, value)) =
+                    index.global_reference(ci, law, !v1 && derivative, name, out)
+                else {
+                    continue;
+                };
+                if !derivative && source.is_none() {
                     continue;
                 }
-                let value = self.positions.get(&(Kind::Value, name)).copied();
-                let species = index
-                    .global
-                    .get(name)
-                    .copied()
-                    .filter(|n| n.has_tag_name("species"));
+                let species = declaration.has_tag_name("species").then_some(declaration);
                 let compartment = species
                     .filter(|n| matches!(attr(*n, "hasOnlySubstanceUnits"), Some("false" | "0")))
                     .and_then(|n| attr(n, "compartment"));
@@ -312,7 +319,7 @@ impl<'a> Dependencies<'a> {
                     if let (Some(from), Some(c)) = (source, compartment)
                         && value.is_none()
                         && species.is_some_and(|s| attr(s, "initialConcentration").is_none())
-                        && let Some(&size) = self.positions.get(&(Kind::Value, c))
+                        && let Some(size) = self.value_position(c, index)
                     {
                         self.definitions[from].edges.push(size);
                     }
@@ -380,7 +387,7 @@ impl<'a> Dependencies<'a> {
                                 current.name, edge.name
                             ),
                         );
-                        if out.findings.len() == super::MAX_FINDINGS && out.truncated {
+                        if out.findings.len() == out.limit() && out.truncated {
                             return;
                         }
                     }

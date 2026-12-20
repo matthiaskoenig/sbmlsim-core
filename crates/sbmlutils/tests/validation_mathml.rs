@@ -98,3 +98,118 @@ fn concentration_and_rate_dependencies() {
         assert!(codes(2, &xml).contains(&code));
     }
 }
+
+#[test]
+fn nested_function_arguments_retain_their_types() {
+    let check = |body: &str, value: &str| {
+        let xml = format!(
+            "<listOfFunctionDefinitions>{}{}{}</listOfFunctionDefinitions><listOfConstraints><constraint>{}</constraint></listOfConstraints>",
+            function("h", "<apply><ci>g</ci><ci>x</ci></apply>"),
+            function("g", "<apply><ci>f</ci><ci>x</ci></apply>"),
+            function("f", body),
+            math(&format!("<apply><ci>h</ci>{value}</apply>"))
+        );
+        codes(1, &xml)
+    };
+    assert!(!check("<ci>x</ci>", "<true/>").contains(&21001));
+    assert!(check("<ci>x</ci>", "<cn>1</cn>").contains(&21001));
+    let logical = "<apply><not/><ci>x</ci></apply>";
+    assert!(check(logical, "<cn>1</cn>").contains(&10209));
+    assert!(!check(logical, "<true/>").contains(&10209));
+    assert!(check("<apply><abs/><ci>x</ci></apply>", "<true/>").contains(&10210));
+}
+
+#[test]
+fn malformed_tokens_and_operator_shapes() {
+    for (expr, expected) in [
+        ("<apply><ci/></apply>", 10201),
+        ("<apply><ci>   </ci></apply>", 10214),
+        ("<ci>   </ci>", 10215),
+        ("<apply><plus><cn>2</cn></plus><cn>1</cn></apply>", 10218),
+        ("<apply><plus/>text<cn>1</cn></apply>", 10201),
+        (
+            "<piecewise><x:piece xmlns:x='urn:example'><cn>1</cn><true/></x:piece></piecewise>",
+            10201,
+        ),
+        (
+            "<apply><csymbol definitionURL='http://www.sbml.org/sbml/symbols/distrib/bad'>bad</csymbol><cn>1</cn></apply>",
+            10205,
+        ),
+    ] {
+        let xml = format!(
+            "<listOfConstraints><constraint>{}</constraint></listOfConstraints>",
+            math(expr)
+        );
+        assert!(codes(2, &xml).contains(&expected), "{expr}");
+    }
+}
+
+#[test]
+fn version_one_function_results_follow_the_actual_argument() {
+    let run = |body: &str, expression: &str| {
+        let xml = format!(
+            "<listOfFunctionDefinitions>{}{}</listOfFunctionDefinitions><listOfConstraints><constraint>{}</constraint></listOfConstraints>",
+            function("f", body),
+            function("identity", "<ci>x</ci>"),
+            math(expression)
+        );
+        codes(1, &xml)
+    };
+    let call = "<apply><ci>f</ci><true/></apply>";
+    for body in [
+        "<semantics><ci>x</ci></semantics>",
+        "<piecewise><piece><ci>x</ci><true/></piece><otherwise><ci>x</ci></otherwise></piecewise>",
+        "<apply><ci>identity</ci><true/></apply>",
+        "<apply><ci>identity</ci><apply><not/><ci>x</ci></apply></apply>",
+    ] {
+        assert!(!run(body, call).contains(&21001), "{body}");
+    }
+    let numeric = "<apply><ci>f</ci><cn>1</cn></apply>";
+    assert!(run("<ci>x</ci>", &format!("<apply><not/>{numeric}</apply>")).contains(&10209));
+    assert!(
+        run(
+            "<apply><not/><semantics><ci>x</ci></semantics></apply>",
+            numeric
+        )
+        .contains(&10209)
+    );
+}
+
+#[test]
+fn local_parameters_cannot_satisfy_global_algebraic_equations() {
+    let model = format!(
+        r#"<listOfParameters><parameter id="a" value="1" constant="false"/></listOfParameters>
+        <listOfRules><algebraicRule>{}</algebraicRule></listOfRules>
+        <listOfReactions><reaction id="r" reversible="true"><kineticLaw>{}
+        <listOfLocalParameters><localParameter id="a" value="1"/></listOfLocalParameters>
+        </kineticLaw></reaction></listOfReactions>"#,
+        math("<ci>r</ci>"),
+        math("<ci>a</ci>")
+    );
+    assert!(codes(2, &model).contains(&10601));
+    assert!(
+        !codes(
+            2,
+            &model.replace("localParameter id=\"a\"", "localParameter id=\"b\"")
+        )
+        .contains(&10601)
+    );
+}
+
+#[test]
+fn an_unresolved_operand_does_not_hide_contradictory_types() {
+    for (body, expected) in [
+        ("<apply><eq/><ci>x</ci><true/><cn>1</cn></apply>", 10211),
+        (
+            "<piecewise><piece><ci>x</ci><true/></piece><piece><true/><true/></piece><otherwise><cn>1</cn></otherwise></piecewise>",
+            10212,
+        ),
+    ] {
+        let xml = format!(
+            "<listOfFunctionDefinitions>{}</listOfFunctionDefinitions>",
+            function("f", body)
+        );
+        assert!(codes(1, &xml).contains(&expected), "{body}");
+        assert!(!codes(2, &xml).contains(&expected), "{body}");
+    }
+}

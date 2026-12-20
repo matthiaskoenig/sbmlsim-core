@@ -231,7 +231,59 @@ fn fragment<'a>(input: &'a str, ns: &str, tag: &str) -> Result<roxmltree::Docume
     Ok(doc)
 }
 
+// Source ranges refer to the final output buffer. Verify each supplied
+// fragment against the parsed output so a second root, injected sibling,
+// inherited namespace or stray text cannot change its meaning.
+struct MathRange {
+    span: std::ops::Range<usize>,
+    function: bool,
+}
+
+fn check_fragments(doc: &crate::Document, ranges: &[MathRange]) -> Result<()> {
+    if ranges.is_empty() {
+        return Ok(());
+    }
+    let mut elements = doc.root().descendants().filter(roxmltree::Node::is_element);
+    for range in ranges {
+        let root = elements
+            .find(|n| n.range().start >= range.span.start)
+            .filter(|n| n.range() == range.span && n.has_tag_name((MATHML_NS, "math")))
+            .ok_or_else(|| Error::Request("expected a standalone <math> in MathML".into()))?;
+        if root
+            .descendants()
+            .any(|n| n.is_pi() || (n.is_element() && n.tag_name().namespace() != Some(MATHML_NS)))
+            || matches!(
+                extensions::fragment(doc.xml(), root)?,
+                std::borrow::Cow::Owned(_)
+            )
+        {
+            return Err(Error::Request(
+                "expected a standalone <math> in MathML".into(),
+            ));
+        }
+        let mut children = root.children().filter(roxmltree::Node::is_element);
+        let first = children.next();
+        if first.is_none()
+            || children.next().is_some()
+            || root
+                .children()
+                .any(|n| n.is_text() && !n.text().unwrap_or_default().trim().is_empty())
+        {
+            return Err(Error::Request(
+                "expected one MathML expression in <math>".into(),
+            ));
+        }
+        if range.function && !first.is_some_and(|n| n.has_tag_name("lambda")) {
+            return Err(Error::Request(
+                "supply a MathML lambda without separate arguments".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 struct Xml {
+    fragments: Vec<MathRange>,
     out: String,
     version: u8,
     packages: extensions::Packages,
@@ -340,9 +392,7 @@ impl Xml {
         mut emit: impl FnMut(&mut Self, &T) -> Result<()>,
     ) -> Result<()> {
         let meta = extensions.and_then(|e| e.lists.get(tag));
-        if !items.is_empty()
-            || (self.version == 2 && tag == "listOfLocalParameters" && meta.is_some())
-        {
+        if !items.is_empty() || (self.version == 2 && meta.is_some()) {
             if let Some(meta) = meta {
                 meta.start_math(self, tag)?;
                 self.content();
@@ -369,28 +419,17 @@ impl Xml {
     ) -> Result<()> {
         let input = expression.trim();
         if input.starts_with('<') {
-            let doc = fragment(input, MATHML_NS, "math")?;
-            let root = doc.root_element();
-            let mut children = root.children().filter(|n| n.is_element());
-            let first = children.next();
-            if first.is_none()
-                || children.next().is_some()
-                || root
-                    .children()
-                    .any(|n| n.is_text() && !n.text().unwrap_or_default().trim().is_empty())
-            {
-                return Err(Error::Request(
-                    "expected one MathML expression in <math>".into(),
-                ));
-            }
-            if let Some(args) = params
-                && (!args.is_empty() || !first.unwrap().has_tag_name("lambda"))
-            {
+            if params.is_some_and(|args| !args.is_empty()) {
                 return Err(Error::Request(
                     "supply a MathML lambda without separate arguments".into(),
                 ));
             }
+            let start = self.out.len();
             self.out.push_str(input);
+            self.fragments.push(MathRange {
+                span: start..self.out.len(),
+                function: params.is_some(),
+            });
         } else if let Some(scope) = &self.scope {
             self.out
                 .push_str(&scope.mathml(input, locals, params, self.version)?);
@@ -592,6 +631,10 @@ fn event(x: &mut Xml, e: &Event) -> Result<()> {
 /// # Errors
 /// Returns an error for unsupported versions, malformed expressions or invalid attributes.
 pub fn write(model: &Model) -> Result<String> {
+    Ok(prepare(model)?.into_xml())
+}
+
+pub(crate) fn prepare(model: &Model) -> Result<crate::Document> {
     let v = model.version;
     if !matches!(v, 1 | 2) {
         return Err(Error::Unsupported(format!("Level 3 Version {v}")));
@@ -634,6 +677,7 @@ pub fn write(model: &Model) -> Result<String> {
         None
     };
     let mut x = Xml {
+        fragments: Vec::new(),
         version: v,
         scope,
         packages: model.packages.clone(),
@@ -707,7 +751,12 @@ pub fn write(model: &Model) -> Result<String> {
             } else {
                 &u.factors
             };
-            if factors.is_empty() {
+            if factors.is_empty()
+                && !(x.version == 2
+                    && u.extensions
+                        .as_ref()
+                        .is_some_and(|e| e.lists.contains_key("listOfUnits")))
+            {
                 return Err(Error::Request(format!("{} needs unit factors", u.id)));
             }
             x.content();
@@ -843,6 +892,7 @@ pub fn write(model: &Model) -> Result<String> {
     )?;
     x.close("model");
     x.close("sbml");
-    parse_xml(&x.out)?;
-    Ok(x.out)
+    let doc = crate::Document::parse(x.out)?;
+    check_fragments(&doc, &x.fragments)?;
+    Ok(doc)
 }

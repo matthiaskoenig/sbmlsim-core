@@ -1,7 +1,7 @@
 //! Versioned byte interface shared by the Python, CLI and WebAssembly hosts.
 pub use sbmlsim_utils::{
-    Error, MAX_INPUT, Result, annotation, build, decode, edit, equation, extensions, flatten,
-    formula, inspect, merge, promote, unit_expression, validate,
+    Document, Error, MAX_INPUT, Result, annotation, build, decode, edit, equation, extensions,
+    flatten, formula, inspect, merge, promote, unit_expression, validate,
 };
 use serde_json::{Value, json};
 
@@ -14,10 +14,14 @@ fn request_error(err: serde_json::Error) -> Error {
 
 /// Author a document from a JSON model definition.
 pub fn build_json(definition: &[u8]) -> Result<String> {
+    build::write(&parse_model(definition)?)
+}
+
+fn parse_model(definition: &[u8]) -> Result<build::Model> {
     if definition.len() > MAX_INPUT {
         return Err(Error::Limit("model exceeds 64 MiB".into()));
     }
-    build::write(&serde_json::from_slice(definition).map_err(request_error)?)
+    serde_json::from_slice(definition).map_err(request_error)
 }
 
 /// Merge plain definitions before writing a single document.
@@ -31,11 +35,14 @@ pub fn merge_json(definitions: &[u8]) -> Result<String> {
 
 /// Submit all edits together, without serializing the input XML through JSON.
 pub fn edit_json(xml: &str, changes: &[u8]) -> Result<String> {
+    edit::apply(xml, &parse_edits(changes)?)
+}
+
+fn parse_edits(changes: &[u8]) -> Result<Vec<edit::Edit>> {
     if changes.len() > MAX_INPUT {
         return Err(Error::Limit("edits exceed 64 MiB".into()));
     }
-    let changes: Vec<edit::Edit> = serde_json::from_slice(changes).map_err(request_error)?;
-    edit::apply(xml, &changes)
+    serde_json::from_slice(changes).map_err(request_error)
 }
 
 fn execute(input: &[u8]) -> Result<Value> {

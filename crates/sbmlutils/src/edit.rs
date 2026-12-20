@@ -263,7 +263,11 @@ fn qname<'a>(xml: &'a str, node: Node) -> &'a str {
 /// Apply an atomic batch to a trusted Level 3 document. Validate semantics in the host.
 pub fn apply(xml: &str, edits: &[Edit]) -> Result<String> {
     let doc = parse_xml(xml)?;
-    let root = doc.root_element();
+    apply_root(doc.root_element(), edits)
+}
+
+pub(crate) fn apply_root(root: Node, edits: &[Edit]) -> Result<String> {
+    let xml = root.document().input_text();
     let ns = match core_attr(root, "version").map(|a| a.value()) {
         Some("1") => "http://www.sbml.org/sbml/level3/version1/core",
         Some("2") => "http://www.sbml.org/sbml/level3/version2/core",

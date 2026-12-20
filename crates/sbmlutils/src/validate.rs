@@ -19,7 +19,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use symbols::attr;
 
-/// Maximum number of findings returned per document.
+/// Default maximum number of findings returned per document.
 pub const MAX_FINDINGS: usize = 1024;
 
 #[derive(Debug, Serialize)]
@@ -56,17 +56,26 @@ pub struct Report {
 }
 
 impl Report {
+    fn limit(&self) -> usize {
+        if self.options.extended_report {
+            16 * MAX_FINDINGS
+        } else {
+            MAX_FINDINGS
+        }
+    }
+
     fn push(&mut self, node: Node, code: u32, severity: &'static str, message: String) {
         if !self.options.enabled(code) {
             return;
         }
         // Preserve room for errors found after a large number of warnings.
+        let limit = self.limit();
         let buffer = if severity == "warning" {
             &mut self.warnings
         } else {
             &mut self.findings
         };
-        if buffer.len() >= MAX_FINDINGS {
+        if buffer.len() >= limit {
             self.truncated = true;
             return;
         }
@@ -100,7 +109,7 @@ impl Report {
     // Convert source offsets in one forward scan, including non-ASCII columns.
     // Repeated text_pos_at calls would scan the same XML prefix per finding.
     fn locate(&mut self, xml: &str) {
-        let remaining = MAX_FINDINGS - self.findings.len();
+        let remaining = self.limit() - self.findings.len();
         self.truncated |= self.warnings.len() > remaining;
         self.findings.extend(
             std::mem::take(&mut self.warnings)
@@ -184,7 +193,7 @@ pub fn validate_with_options(
     document(xml, Some(sources), options)
 }
 
-fn check_sources(xml: &str, sources: &HashMap<String, String>) -> Result<()> {
+pub(crate) fn check_sources(xml: &str, sources: &HashMap<String, String>) -> Result<()> {
     let mut bytes = xml.len();
     if sources.len() > 4096
         || sources.iter().any(|(path, text)| {
@@ -204,7 +213,11 @@ fn check_sources(xml: &str, sources: &HashMap<String, String>) -> Result<()> {
 pub fn flatten(xml: &str, sources: &HashMap<String, String>) -> Result<String> {
     check_sources(xml, sources)?;
     let doc = parse_xml(xml)?;
-    let root = doc.root_element();
+    flatten_root(doc.root_element(), sources)
+}
+
+pub(crate) fn flatten_root(root: Node, sources: &HashMap<String, String>) -> Result<String> {
+    let xml = root.document().input_text();
     core_namespace(root)?;
     if !root.namespaces().any(|ns| ns.uri() == packages::COMP) {
         return Ok(xml.into());
@@ -218,7 +231,7 @@ pub fn flatten(xml: &str, sources: &HashMap<String, String>) -> Result<String> {
     })
 }
 
-fn core_namespace(root: Node) -> Result<&'static str> {
+pub(crate) fn core_namespace(root: Node) -> Result<&'static str> {
     let ns = match (attr(root, "level"), attr(root, "version")) {
         (Some("3"), Some("1")) => "http://www.sbml.org/sbml/level3/version1/core",
         (Some("3"), Some("2")) => "http://www.sbml.org/sbml/level3/version2/core",
@@ -240,7 +253,15 @@ fn document(
     options: ValidationOptions,
 ) -> Result<Report> {
     let doc = parse_xml(xml)?;
-    let root = doc.root_element();
+    document_root(doc.root_element(), xml, sources, options)
+}
+
+pub(crate) fn document_root(
+    root: Node,
+    xml: &str,
+    sources: Option<&HashMap<String, String>>,
+    options: ValidationOptions,
+) -> Result<Report> {
     let mut report = Report::new(options);
     let ns = match core_namespace(root) {
         Ok(ns) => ns,
@@ -280,11 +301,13 @@ fn document(
         Err(e) => return Err(e),
     };
     schema::header(root, xml, &mut report);
+    report.coverage(root);
     let mut models = root.children().filter(|n| n.has_tag_name((ns, "model")));
     let Some(model) = models.next() else {
         schema::check_root(root, &mut report);
         numeric::root(root, &mut report);
         packages::check(root, None, sources, &mut report);
+        hierarchy::check_definitions(root, &mut report);
         if attr(root, "version") == Some("1") {
             report.error(root, 20201, "Level 3 Version 1 requires a model.");
         } else {
@@ -299,15 +322,6 @@ fn document(
             report.error(extra, 10103, "Level 3 Version 1 permits exactly one model.");
         }
     }
-    for attr in root.attributes() {
-        if attr.namespace().is_some()
-            && attr.name() == "required"
-            && matches!(attr.value(), "true" | "1")
-        {
-            report.skipped.push("required package semantics");
-            break;
-        }
-    }
     packages::check(root, Some(model), sources, &mut report);
     let comp_errors = report
         .findings
@@ -319,11 +333,13 @@ fn document(
         symbols::check(root, model, &mut report);
     }
     // Level 3 Version 1 reaction structure, trigger and constraint errors
-    // stop the later MathML consistency pass. Keep XML reader errors.
-    if report
-        .findings
-        .iter()
-        .any(|f| matches!(f.code, 21101 | 21001 | 21202))
+    // stop libSBML’s later MathML pass. The specification profile still
+    // checks independent expressions elsewhere in the document.
+    if !options.specification
+        && report
+            .findings
+            .iter()
+            .any(|f| matches!(f.code, 21101 | 21001 | 21202))
     {
         report.findings.retain(|f| !matches!(f.code, 10208..=10218));
     }
@@ -432,12 +448,44 @@ fn document(
     }
     if let Some(sources) = sources {
         hierarchy::check(root, model, sources, comp_errors, &mut report);
+    } else {
+        hierarchy::check_definitions(root, &mut report);
     }
     report.locate(xml);
     Ok(report)
 }
 
 impl Report {
+    // Distinguish the limits of the selected profile from skipped work
+    // encountered during a pass. A recognized required package is checked.
+    fn coverage(&mut self, root: Node) {
+        self.skipped.push("exhaustive XML schema validation");
+        if !self.options.specification {
+            self.skipped.push("additional specification constraints");
+        }
+        if root
+            .namespaces()
+            .any(|ns| PACKAGE_NAMESPACES.contains(&ns.uri()))
+        {
+            self.skipped
+                .push("exhaustive package semantics and ontology checks");
+        }
+        for required in [true, false] {
+            if root.attributes().any(|a| {
+                a.name() == "required"
+                    && a.namespace()
+                        .is_some_and(|uri| !PACKAGE_NAMESPACES.contains(&uri))
+                    && matches!(a.value(), "true" | "1") == required
+            }) {
+                self.skipped.push(if required {
+                    "required package semantics"
+                } else {
+                    "optional package semantics"
+                });
+            }
+        }
+    }
+
     fn new(options: ValidationOptions) -> Self {
         Self {
             options,
@@ -451,13 +499,7 @@ impl Report {
             warnings: Vec::new(),
             truncated: false,
             hierarchy: None,
-            skipped: vec![
-                "full package semantics and external document consistency",
-                "full XML schema and MathML checks",
-                "unresolved dimensions and non-positive unit multipliers",
-                "complete modeling practice and package ontology checks",
-                "general algebraic dependencies and MathML type inference",
-            ],
+            skipped: Vec::new(),
         }
     }
 }

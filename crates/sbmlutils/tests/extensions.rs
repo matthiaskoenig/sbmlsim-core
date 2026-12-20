@@ -179,3 +179,26 @@ fn cv_terms_require_a_matching_target_and_flat_resource_bags() {
     );
     assert!(annotation_terms(&xml.replace("rdf:resource", "rdf:about"), "meta_m").is_err());
 }
+
+#[test]
+fn explicit_empty_lists_survive_only_in_version_two_documents() {
+    let source = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+        <model id="m"><listOfUnitDefinitions><unitDefinition id="u"><listOfUnits metaid="factors"/></unitDefinition></listOfUnitDefinitions>
+        <listOfParameters metaid="empty"/><listOfRules/>
+        <listOfReactions><reaction id="r" reversible="false"><listOfProducts metaid="products"/></reaction></listOfReactions></model></sbml>"#;
+    let data = document(source).unwrap();
+    assert_eq!(
+        data["extensions"]["lists"]["listOfParameters"]["meta_id"],
+        "empty"
+    );
+    assert_eq!(data["extensions"]["lists"]["listOfRules"], json!({}));
+    assert_eq!(document(&build(data.clone())).unwrap(), data);
+    assert!(decode(source).is_err());
+    let v1 = source
+        .replace("version2/core", "version1/core")
+        .replace("version=\"2\"", "version=\"1\"");
+    assert!(document(&v1).is_err());
+    let mut invalid: Model = serde_json::from_value(data).unwrap();
+    invalid.version = 1;
+    assert!(write(&invalid).is_err());
+}

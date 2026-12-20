@@ -122,6 +122,26 @@ fn kinetic_law_local_precedes_global() {
         check(&xml.replace("units=\"second\"", "units=\"missing\"")),
         [10313]
     );
+    // The global symbol has units, but the parameter shadowing it does not.
+    assert_eq!(check(&xml.replace(" units=\"second\"", "")), [99505, 20702]);
+}
+
+#[test]
+fn typed_formulas_and_undeclared_inputs_keep_independent_diagnostics() {
+    let codes = |expr: &str| check(&format!("{PARAMS}{}", rule("assignment", expr)));
+    assert_eq!(codes("<apply><plus/><ci>k</ci><ci>k</ci></apply>"), [10513]);
+    assert_eq!(
+        codes("<apply><plus/><cn>1</cn><ci>k</ci></apply>"),
+        [99505, 10513]
+    );
+    assert_eq!(codes("<apply><plus/></apply>"), [99505]);
+    assert_eq!(codes("<exponentiale/>"), [99505]);
+    let unknown = format!(
+        "{}{}",
+        PARAMS.replace(" units=\"litre\"", ""),
+        rule("assignment", "<ci>k</ci>")
+    );
+    assert_eq!(check(&unknown), [99508, 20702, 99505]);
 }
 
 #[test]
@@ -478,4 +498,172 @@ fn unit_references_inside_function_definitions() {
     assert_eq!(check(body), [10221]);
     assert_eq!(check(&body.replace("unknown", "1invalid")), [10311]);
     assert!(check(&body.replace("unknown", "mole")).is_empty());
+}
+
+#[test]
+fn non_positive_multipliers_preserve_dimensions() {
+    for multiplier in ["-2", "0"] {
+        let units = format!(
+            r#"<listOfUnitDefinitions><unitDefinition id="u"><listOfUnits>
+            <unit kind="second" exponent="1" scale="0" multiplier="{multiplier}"/>
+            </listOfUnits></unitDefinition></listOfUnitDefinitions>"#
+        );
+        let source = format!(
+            "{units}{}{}",
+            PARAMS.replace("litre", "u"),
+            rule("assignment", "<ci>k</ci>")
+        );
+        assert_eq!(check(&source), [10513]);
+        assert_eq!(check(&source.replace("mole", "second")), [10513]);
+    }
+}
+
+#[test]
+fn split_mathml_numbers_in_powers() {
+    let source = |exponent: &str| {
+        let power = format!("<apply><power/><ci>k</ci>{exponent}</apply>");
+        format!(
+            "{}{}",
+            PARAMS.replace("litre", "mole"),
+            rule("assignment", &power)
+        )
+    };
+    for number in [
+        r#"<cn type="rational"> 6 <sep/> 3 </cn>"#,
+        r#"<cn type="e-notation">2<!-- split -->0<sep/>-1</cn>"#,
+    ] {
+        assert_eq!(check(&source(number)), [10513]);
+    }
+    let half = source(r#"<cn type="rational">1<sep/>2</cn>"#);
+    assert_eq!(check(&half), [10513, 10501]);
+    assert_eq!(specification(&half), [10513]);
+    assert!(check(&source(r#"<cn type="rational">2<sep/>2</cn>"#)).is_empty());
+}
+
+#[test]
+fn constant_arithmetic_and_function_powers_in_specification() {
+    let function = function(
+        "twice",
+        &["n"],
+        "<apply><plus/><ci>n</ci><ci>n</ci></apply>",
+    );
+    let params = PARAMS.replace("litre", "mole").replace(
+        "</listOfParameters>",
+        r#"<parameter id="p" units="dimensionless" constant="true" value="1"/></listOfParameters>"#,
+    );
+    let source = |exp: &str| {
+        let power = format!("<apply><power/><ci>k</ci>{exp}</apply>");
+        format!(
+            "<listOfFunctionDefinitions>{function}</listOfFunctionDefinitions>{params}{}",
+            rule("assignment", &power)
+        )
+    };
+    for exponent in [
+        "<apply><ci>twice</ci><ci>p</ci></apply>",
+        "<apply><plus/><ci>p</ci><ci>p</ci></apply>",
+        "<apply><minus/><ci>p</ci></apply>",
+    ] {
+        assert_eq!(specification(&source(exponent)), [10513], "{exponent}");
+    }
+    let root = "<apply><root/><degree><apply><plus/><ci>p</ci><ci>p</ci></apply></degree><ci>k</ci></apply>";
+    assert_eq!(
+        specification(&format!("{params}{}", rule("assignment", root))),
+        [10513]
+    );
+    assert!(specification(&source("<apply><divide/><ci>p</ci><ci>p</ci></apply>")).is_empty());
+    assert_eq!(
+        specification(&source(
+            "<apply><divide/><cn type=\"integer\">2</cn><cn type=\"integer\">3</cn></apply>"
+        )),
+        [10513, 10501]
+    );
+}
+
+#[test]
+fn constant_initial_assignment_overrides_stale_values_in_alias_chains() {
+    let source = r#"<listOfParameters>
+        <parameter id="x" units="second" constant="true" value="1"/>
+        <parameter id="p" units="dimensionless" constant="true" value="1"/>
+        <parameter id="q" units="dimensionless" constant="false"/>
+        <parameter id="y" units="second" constant="false"/>
+        </listOfParameters>
+        <listOfInitialAssignments><initialAssignment symbol="p">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:s="http://www.sbml.org/sbml/level3/version2/core"><cn s:units="dimensionless">2</cn></math>
+        </initialAssignment></listOfInitialAssignments>
+        <listOfRules>
+        <assignmentRule variable="y"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><power/><ci>x</ci><ci>q</ci></apply></math></assignmentRule>
+        <assignmentRule variable="q"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>p</ci></math></assignmentRule>
+        </listOfRules>"#;
+    assert_eq!(specification(source), [10513]);
+    assert!(specification(&source.replace(">2</cn>", ">1</cn>")).is_empty());
+}
+
+#[test]
+fn unresolved_dynamic_exponents_report_one_skip() {
+    use sbmlsim_utils::validate::{ValidationOptions, validate_with_options};
+    let params = PARAMS.replace("litre", "mole").replace("</listOfParameters>",
+        r#"<parameter id="p" units="dimensionless" constant="false" value="2"/></listOfParameters>"#);
+    let assignment = rule("assignment", "<apply><power/><ci>k</ci><ci>p</ci></apply>");
+    let xml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+        <model timeUnits="second">{params}{assignment}</model></sbml>"#
+    );
+    let report = validate_with_options(
+        &xml,
+        &Default::default(),
+        ValidationOptions::specification(),
+    )
+    .unwrap();
+    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!(
+        report
+            .skipped
+            .iter()
+            .filter(|s| **s == "unit analysis for expressions with unresolved dimensions")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn unresolved_operands_do_not_suppress_independent_checks() {
+    let piecewise = "<piecewise><piece><cn>0</cn><true/></piece><otherwise><apply><exp/><ci>k</ci></apply></otherwise></piecewise>";
+    let input = |m: &str| check(&format!("{PARAMS}{}", rule("assignment", m)));
+    assert!(input(piecewise).contains(&10501));
+    assert!(input("<apply><power/><cn>1</cn><ci>k</ci></apply>").contains(&10501));
+    let log = "<apply><log/><logbase><ci>k</ci></logbase><pi/></apply>";
+    assert_eq!(input(log), [10513, 10501]);
+}
+
+#[test]
+fn dimensional_scale_checks_distinguish_small_factors() {
+    let units = r#"<listOfUnitDefinitions>
+        <unitDefinition id="a"><listOfUnits><unit kind="second" exponent="1" scale="-8" multiplier="1"/></listOfUnits></unitDefinition>
+        <unitDefinition id="b"><listOfUnits><unit kind="second" exponent="1" scale="-8" multiplier="1.2"/></listOfUnits></unitDefinition>
+        </listOfUnitDefinitions>"#;
+    let params = PARAMS.replace("mole", "a").replace("litre", "b");
+    let source = format!("{units}{params}{}", rule("assignment", "<ci>k</ci>"));
+    assert_eq!(check(&source), [10513]);
+    assert!(check(&source.replace("1.2", "1.000001")).is_empty());
+}
+
+#[test]
+fn product_and_quotient_declarations_follow_libsbml_operand_order() {
+    let literal = r#"<cn xmlns:s="http://www.sbml.org/sbml/level3/version2/core" s:units="dimensionless">60</cn>"#;
+    let log = "<apply><ln/><cn>2</cn></apply>";
+    let missing = |e: &str| check(&format!("{PARAMS}{}", rule("assignment", e))).contains(&99505);
+    assert!(missing(log));
+    for op in ["times", "divide"] {
+        assert!(!missing(&format!("<apply><{op}/>{log}{literal}</apply>")));
+        assert!(missing(&format!("<apply><{op}/>{literal}{log}</apply>")));
+    }
+    let ratio = format!("<apply><divide/><ci>k</ci>{literal}</apply>");
+    assert!(!missing(&format!(
+        "<apply><exp/><apply><times/><cn>0.02958</cn>{ratio}</apply></apply>"
+    )));
+    assert!(missing(&format!(
+        "<apply><times/>{log}<apply><divide/>{literal}<cn>2</cn></apply></apply>"
+    )));
+    assert!(missing(&format!("<apply><plus/>{log}{literal}</apply>")));
 }

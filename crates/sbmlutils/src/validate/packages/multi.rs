@@ -8,7 +8,7 @@ use sbmlsim_sbml::math::MATHML_NS;
 use std::collections::{HashMap, HashSet};
 
 fn field<'a>(n: Element<'a>, key: &str) -> Option<&'a str> {
-    n.attribute((NS, key))
+    super::package_field(n, NS, key)
 }
 
 fn list(n: Node, out: &mut Report) {
@@ -649,27 +649,39 @@ impl<'a> Types<'a> {
         self.find_nested(owner, |name| self.direct(name, id))
     }
 
-    fn find_nested<'b, T>(&self, owner: &'b str, lookup: impl Fn(&'b str) -> Option<T>) -> Option<T>
+    fn find_nested<'b, T: PartialEq>(
+        &self,
+        owner: &'b str,
+        lookup: impl Fn(&'b str) -> Option<T>,
+    ) -> Option<T>
     where
         'a: 'b,
     {
         if let Some(value) = lookup(owner) {
             return Some(value);
         }
+        // An unqualified reference must resolve to one declaration.
+        // Sibling types may use the same local ID. Never let their XML
+        // order determine which set of feature values is legal.
         let mut pending = self.nested.get(owner)?.clone();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::from([owner]);
+        let mut found = None;
         while let Some(name) = pending.pop() {
             if !visited.insert(name) {
                 continue;
             }
             if let Some(value) = lookup(name) {
-                return Some(value);
+                if found.as_ref().is_some_and(|previous| previous != &value) {
+                    return None;
+                }
+                found = Some(value);
+                continue;
             }
             if let Some(children) = self.nested.get(name) {
                 pending.extend(children.iter().copied());
             }
         }
-        None
+        found
     }
 
     fn validate_species(&self, n: Node, out: &mut Report) {
@@ -726,7 +738,11 @@ impl<'a> Types<'a> {
                         .and_then(|name| self.feature(name, key));
                     let ty = specified.or_else(|| self.feature(component.unwrap_or(owner), key));
                     if ty.is_none() {
-                        out.error(feature, 7021404, "Unknown feature type.");
+                        out.error(
+                            feature,
+                            7021404,
+                            "Unknown or ambiguous feature type. Specify its component.",
+                        );
                     }
                     if field(feature, "component").is_some() && specified.is_none() {
                         out.error(

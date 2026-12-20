@@ -13,6 +13,42 @@ enum Kind {
 }
 use Kind::{Boolean, InvalidNumber, Number, Unknown};
 
+// A semantics element preserves the value of its first child. A valid
+// piecewise has one type shared by all branches, checked separately below.
+fn result_node<'a>(mut n: Node<'a, 'a>) -> Node<'a, 'a> {
+    while matches!(
+        n.tag_name().name(),
+        "semantics" | "piecewise" | "piece" | "otherwise"
+    ) {
+        let Some(child) = n.first_element_child() else {
+            break;
+        };
+        n = child;
+    }
+    n
+}
+
+fn result_kind(n: Node) -> Kind {
+    match n.tag_name().name() {
+        "true" | "false" => Boolean,
+        "apply" => match n.first_element_child().map(|op| op.tag_name().name()) {
+            Some(
+                "and" | "or" | "not" | "xor" | "implies" | "eq" | "neq" | "lt" | "leq" | "gt"
+                | "geq",
+            ) => Boolean,
+            Some("ci") | None => Unknown,
+            _ => Number,
+        },
+        _ => Number,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Forwarded {
+    Argument(usize),
+    Value(Kind),
+}
+
 /// A Level 3 Version 1 user function can return a Boolean. Resolve forwarded
 /// calls once per definition, including forward references. Recursive calls
 /// are diagnosed separately by the dependency graph.
@@ -24,10 +60,16 @@ pub(super) struct Returns<'a> {
 }
 
 impl<'a> Returns<'a> {
-    pub(super) fn index(model: Node<'a, 'a>) -> Self {
+    pub(super) fn index(model: Node<'a, 'a>, specification: bool) -> Self {
         let ns = model.document().root_element().tag_name().namespace();
         let mut returns = Self::default();
-        let mut forwards = std::collections::HashMap::new();
+        let mut forwards = HashMap::new();
+        // An edge maps the callee's parameter to the caller's bound variable.
+        // Track argument positions, since wrappers can reorder or omit arguments.
+        type Slot<'a> = (&'a str, usize);
+        let mut callers: HashMap<Slot, Vec<Slot>> = HashMap::new();
+        let mut projections = HashMap::new();
+        let mut work = Vec::new();
         for f in model
             .children()
             .filter(|n| {
@@ -37,7 +79,7 @@ impl<'a> Returns<'a> {
             .filter(|n| n.tag_name().namespace() == ns && n.has_tag_name("functionDefinition"))
         {
             let Some(name) = attr(f, "id") else { continue };
-            let Some(mut body) = f
+            let Some(body) = f
                 .children()
                 .find(|n| n.has_tag_name((MATHML_NS, "math")))
                 .and_then(crate::validate::dependencies::lambda)
@@ -61,7 +103,46 @@ impl<'a> Returns<'a> {
                 }
             }
             let mut signature = vec![Unknown; args.len()];
+            let result = result_node(body);
             for ci in crate::validate::dependencies::identifiers(body) {
+                let mut operand = ci;
+                if specification {
+                    while let Some(wrapper) = operand
+                        .parent_element()
+                        .filter(|n| n.has_tag_name("semantics"))
+                    {
+                        operand = wrapper;
+                    }
+                }
+                let Some(parent) = operand.parent_element() else {
+                    continue;
+                };
+                if specification
+                    && parent.has_tag_name("apply")
+                    && parent.first_element_child() == Some(ci)
+                    && let Some(target) = ci.text().map(str::trim)
+                {
+                    for (i, arg) in parent
+                        .children()
+                        .filter(Node::is_element)
+                        .skip(1)
+                        .enumerate()
+                    {
+                        let value = result_node(arg);
+                        let forwarded = if value.has_tag_name((MATHML_NS, "ci"))
+                            && let Some(&j) = value.text().and_then(|s| args.get(s.trim()))
+                        {
+                            callers.entry((target, i)).or_default().push((name, j));
+                            Forwarded::Argument(j)
+                        } else {
+                            Forwarded::Value(result_kind(value))
+                        };
+                        if parent == result {
+                            projections.insert((name, i), forwarded);
+                        }
+                    }
+                    continue;
+                }
                 let Some(slot) = ci
                     .text()
                     .and_then(|s| args.get(s.trim()))
@@ -69,10 +150,7 @@ impl<'a> Returns<'a> {
                 else {
                     continue;
                 };
-                let Some(parent) = ci.parent_element() else {
-                    continue;
-                };
-                if parent.has_tag_name("piece") && parent.first_element_child() != Some(ci) {
+                if parent.has_tag_name("piece") && parent.first_element_child() != Some(operand) {
                     *slot = Boolean;
                 } else if parent.has_tag_name("apply")
                     && let Some(op) = parent.first_element_child()
@@ -84,43 +162,42 @@ impl<'a> Returns<'a> {
                     }
                 }
             }
+            if specification {
+                for (i, &kind) in signature.iter().enumerate() {
+                    if kind != Unknown {
+                        work.push(((name, i), kind));
+                    }
+                }
+            }
             returns.signatures.insert(name, signature);
-            if body.has_tag_name("ci")
-                && let Some(i) = body.text().and_then(|s| args.get(s.trim()))
+            if result.has_tag_name("ci")
+                && let Some(i) = result.text().and_then(|s| args.get(s.trim()))
             {
                 returns.projections.insert(name, *i);
             }
-            while matches!(
-                body.tag_name().name(),
-                "semantics" | "piecewise" | "piece" | "otherwise"
-            ) {
-                let Some(child) = body.first_element_child() else {
-                    break;
-                };
-                body = child;
+            if result.has_tag_name("apply")
+                && let Some(op) = result
+                    .first_element_child()
+                    .filter(|n| n.has_tag_name("ci"))
+                && let Some(target) = op.text()
+            {
+                forwards.insert(name, target.trim());
+                continue;
             }
-            let kind = if body.has_tag_name("apply") {
-                let Some(op) = body.first_element_child() else {
-                    continue;
-                };
-                match op.tag_name().name() {
-                    "ci" => {
-                        if let Some(target) = op.text() {
-                            forwards.insert(name, target.trim());
-                        }
-                        continue;
-                    }
-                    "and" | "or" | "not" | "xor" | "eq" | "neq" | "lt" | "leq" | "gt" | "geq" => {
-                        Boolean
-                    }
-                    _ => Number,
-                }
-            } else if matches!(body.tag_name().name(), "true" | "false") {
-                Boolean
-            } else {
-                Number
-            };
+            let kind = result_kind(result);
             returns.kinds.insert(name, kind);
+        }
+        // Propagate known types once per slot, including forward references.
+        // Cycles without a known type stay unknown for the dependency checker.
+        while let Some((slot, kind)) = work.pop() {
+            for &(name, i) in callers.get(&slot).into_iter().flatten() {
+                if let Some(arg) = returns.signatures.get_mut(name).and_then(|s| s.get_mut(i))
+                    && *arg == Unknown
+                {
+                    *arg = kind;
+                    work.push(((name, i), kind));
+                }
+            }
         }
         let mut path = Vec::new();
         for start in forwards.keys().copied().collect::<Vec<_>>() {
@@ -132,8 +209,20 @@ impl<'a> Returns<'a> {
                 path.push(cursor);
                 cursor = next;
             }
-            let result = returns.kinds.get(cursor).copied().unwrap_or(Unknown);
-            for name in path.drain(..) {
+            let mut result = returns.kinds.get(cursor).copied().unwrap_or(Unknown);
+            let mut projected = returns.projections.get(cursor).copied();
+            for name in path.drain(..).rev() {
+                projected = match projected.and_then(|i| projections.get(&(name, i))) {
+                    Some(&Forwarded::Argument(i)) => {
+                        returns.projections.insert(name, i);
+                        Some(i)
+                    }
+                    Some(&Forwarded::Value(kind)) => {
+                        result = kind;
+                        None
+                    }
+                    None => None,
+                };
                 returns.kinds.insert(name, result);
             }
         }
@@ -163,9 +252,36 @@ fn arity(name: &str, count: usize) -> Option<bool> {
     })
 }
 
+fn bare_text(node: Node) -> bool {
+    node.children()
+        .any(|n| n.is_text() && n.text().is_some_and(|s| !s.trim().is_empty()))
+}
+
 impl Math<'_> {
     fn attributes(&mut self, node: Node) {
         let tag = node.tag_name().name();
+        if self.report.options.specification
+            && matches!(
+                tag,
+                "math"
+                    | "apply"
+                    | "lambda"
+                    | "piecewise"
+                    | "piece"
+                    | "otherwise"
+                    | "semantics"
+                    | "bvar"
+                    | "degree"
+                    | "logbase"
+            )
+            && bare_text(node)
+        {
+            self.report.error(
+                node,
+                10201,
+                format!("Unexpected character data in <{tag}>."),
+            );
+        }
         for field in node.attributes() {
             let code = match field.name() {
                 "encoding" if tag != "csymbol" => 10203,
@@ -215,8 +331,17 @@ impl Math<'_> {
                 }
                 None
             }
-            // Package-specific symbols need their own operator catalog.
-            Some(s) if s.starts_with("distrib/") => None,
+            Some(s)
+                if s.starts_with("distrib/")
+                    && distributions::operator(node)
+                        .is_some_and(|name| distributions::valid_arity(name, 0).is_some()) =>
+            {
+                if !operator && self.report.options.mathml_consistency {
+                    self.report
+                        .error(node, 1510210, "A distribution requires arguments.");
+                }
+                None
+            }
             _ => {
                 self.report
                     .error(node, 10205, "Unrecognized MathML csymbol definitionURL.");
@@ -244,6 +369,17 @@ impl Math<'_> {
                     .error(op, 10201, "Expected an operator in the MathML namespace.");
             }
             self.attributes(op);
+            if op.has_tag_name("ci") && (op.text().is_none() || op.first_element_child().is_some())
+            {
+                self.report
+                    .error(op, 10201, "Expected a function identifier in ci.");
+            } else if self.report.options.specification
+                && arity(op.tag_name().name(), 0).is_some()
+                && (op.first_element_child().is_some() || bare_text(op))
+            {
+                self.report
+                    .error(op, 10218, "Operands must follow the operator inside apply.");
+            }
             if op.has_tag_name("apply") && self.report.options.specification {
                 self.report.error(
                     op,
@@ -325,9 +461,10 @@ impl Math<'_> {
                 }
                 if logical
                     && kind == Number
-                    && !arg
-                        .first_element_child()
-                        .is_some_and(|op| arg.has_tag_name("apply") && op.has_tag_name("ci"))
+                    && (self.report.options.specification
+                        || !arg
+                            .first_element_child()
+                            .is_some_and(|op| arg.has_tag_name("apply") && op.has_tag_name("ci")))
                 {
                     self.report
                         .error(arg, 10209, "Logical operators require Boolean operands.");
@@ -349,7 +486,8 @@ impl Math<'_> {
                     arithmetic_mismatch = true;
                 }
             }
-            if count == 1 {
+            // An untyped lambda argument does not constrain later operands.
+            if count == 1 || (self.report.options.specification && first == Unknown) {
                 first = kind;
             }
         }
@@ -367,7 +505,7 @@ impl Math<'_> {
                 return Number;
             }
             if self.v1 && op.has_tag_name("ci") {
-                if self.report.options.specification && projected != Unknown {
+                if self.report.options.specification && projection.is_some() {
                     return projected;
                 }
                 return self
@@ -414,6 +552,10 @@ impl Math<'_> {
         let mut otherwise = false;
         for part in node.children().filter(Node::is_element) {
             self.attributes(part);
+            if self.report.options.specification && part.tag_name().namespace() != Some(MATHML_NS) {
+                self.report
+                    .error(part, 10201, "Expected a MathML piecewise branch.");
+            }
             let piece = match part.tag_name().name() {
                 "piece" => true,
                 "otherwise" => false,
@@ -462,7 +604,10 @@ impl Math<'_> {
                     self.report
                         .error(value, 10212, "Piecewise branches must agree on their type.");
                 }
-                first.get_or_insert(k);
+                if first.is_none() || (self.report.options.specification && first == Some(Unknown))
+                {
+                    first = Some(k);
+                }
             }
             if let Some(condition) = condition
                 && self.expression(condition, depth + 1) == Number
@@ -568,6 +713,13 @@ impl Math<'_> {
                     if child.has_tag_name("bvar") {
                         if self.report.options.specification {
                             self.attributes(child);
+                            if child.tag_name().namespace() != Some(MATHML_NS) {
+                                self.report.error(
+                                    child,
+                                    10201,
+                                    "Expected a MathML bound variable.",
+                                );
+                            }
                             if let Some(name) = child.first_element_child() {
                                 self.attributes(name);
                             }

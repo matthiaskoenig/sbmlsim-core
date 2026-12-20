@@ -31,7 +31,53 @@ pub const NAMESPACES: [&str; 12] = [
     LAYOUT, RENDER, FBC1, FBC2, FBC3, COMP, DISTRIB, GROUPS, QUAL, MULTI, SPATIAL, EXTENDED,
 ];
 
+// Multi derives this element from Core Reaction. Its children, attributes,
+// symbols and mathematical expressions still follow the Core rules.
+pub(super) fn intra_reaction(n: Node) -> bool {
+    n.has_tag_name((MULTI, "intraSpeciesReaction"))
+        && n.parent_element().is_some_and(|p| {
+            p.has_tag_name("listOfReactions")
+                && p.tag_name().namespace() == n.document().root_element().tag_name().namespace()
+        })
+}
+
+pub(super) fn core_kind<'a>(n: Node<'a, '_>) -> &'a str {
+    if intra_reaction(n) {
+        "reaction"
+    } else {
+        n.tag_name().name()
+    }
+}
+
+// These packages attach children to Core objects, but only some of their
+// extensions define attributes. Package-specific passes check the allowed
+// fields on those owners. Reject stray attributes on the remaining owners.
+pub(super) fn misplaced_attribute(ns: &str, tag: &str) -> bool {
+    match ns {
+        COMP | DISTRIB => true,
+        FBC1 | FBC2 | FBC3 => !matches!(tag, "model" | "species" | "reaction"),
+        SPATIAL => matches!(tag, "model" | "compartment" | "parameter"),
+        _ => false,
+    }
+}
+
 type Element<'a> = Node<'a, 'a>;
+
+// In Level 3 Version 2 id and name live on SBase. Package writers
+// (including libSBML) may serialize them without the package prefix.
+fn core_field(n: Node, name: &str) -> bool {
+    matches!(name, "id" | "name") && n.document().root_element().attribute("version") == Some("2")
+}
+
+fn package_field<'a>(n: Element<'a>, ns: &str, name: &str) -> Option<&'a str> {
+    n.attribute((ns, name)).or_else(|| {
+        if n.tag_name().namespace() == Some(ns) && core_field(n, name) {
+            n.attribute(name)
+        } else {
+            None
+        }
+    })
+}
 
 fn children<'a>(
     parent: Element<'a>,
@@ -57,12 +103,38 @@ fn elements<'a>(parent: Element<'a>) -> impl Iterator<Item = Element<'a>> {
         if !n.is_element() || n.range().start < skip {
             return false;
         }
-        if matches!(n.tag_name().name(), "notes" | "annotation" | "math") {
+        if matches!(
+            n.tag_name().name(),
+            "notes" | "annotation" | "math" | "message"
+        ) {
             skip = n.range().end;
             return false;
         }
         true
     })
+}
+
+// Inspect only live package expressions. Never interpret MathML in a
+// note, annotation, constraint message, or embedded MathML annotation.
+pub(super) fn formulas<'a>(
+    model: Element<'a>,
+    core_scope_only: bool,
+) -> impl Iterator<Item = Element<'a>> {
+    let present =
+        model.document().root_element().namespaces().any(|ns| {
+            ns.uri() == DISTRIB || (!core_scope_only && matches!(ns.uri(), QUAL | SPATIAL))
+        });
+    present
+        .then_some(model)
+        .into_iter()
+        .flat_map(elements)
+        .filter(move |node| match node.tag_name().namespace() {
+            Some(DISTRIB) => matches!(node.tag_name().name(), "uncertParameter" | "uncertSpan"),
+            Some(SPATIAL) if !core_scope_only => node.has_tag_name("analyticVolume"),
+            Some(QUAL) if !core_scope_only => node.has_tag_name("functionTerm"),
+            _ => false,
+        })
+        .flat_map(|owner| owner.children().filter(|n| n.has_tag_name("math")))
 }
 
 pub(super) fn check(
@@ -185,7 +257,7 @@ fn unique_list(parent: Node, ns: &str, tag: &str, code: u32, out: &mut Report) {
 }
 
 fn identifier(n: Node, ns: &str, name: &str, code: u32, out: &mut Report) {
-    if let Some(id) = n.attribute((ns, name))
+    if let Some(id) = package_field(n, ns, name)
         && !id.is_empty()
         && !valid_sid(id)
     {
@@ -213,6 +285,9 @@ fn reference(
 }
 
 fn distrib(model: Node, report: &mut Report) {
+    if report.options.specification {
+        distributions::check(model, report);
+    }
     for n in elements(model).filter(|n| n.tag_name().namespace() == Some(DISTRIB)) {
         match n.tag_name().name() {
             "uncertainty" => {
@@ -284,11 +359,11 @@ fn global_ids<'a>(model: Element<'a>, ns: &str) -> std::collections::HashMap<&'a
             {
                 return None;
             }
-            let id = if uri == core {
+            let id = if uri == core || intra_reaction(n) {
                 attr(n, "id")?
             } else {
                 let uri = uri.filter(|u| NAMESPACES.contains(u))?;
-                n.attribute((uri, "id"))?
+                package_field(n, uri, "id")?
             };
             Some((id, n))
         })
@@ -307,7 +382,9 @@ fn package_attributes(
 ) {
     for a in n.attributes() {
         let code = match a.namespace() {
-            None if !matches!(a.name(), "metaid" | "sboTerm") => core_code,
+            None if !matches!(a.name(), "metaid" | "sboTerm") && !core_field(n, a.name()) => {
+                core_code
+            }
             Some(uri) if uri == ns && !allowed.contains(&a.name()) => package_code,
             _ => continue,
         };

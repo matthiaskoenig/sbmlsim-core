@@ -6,7 +6,7 @@ use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 
 fn required(n: Node, ns: &str, name: &str, code: u32, out: &mut Report) {
-    if n.attribute((ns, name)).is_none_or(str::is_empty) {
+    if super::package_field(n, ns, name).is_none_or(str::is_empty) {
         out.error(n, code, format!("Missing fbc:{name}."));
     }
 }
@@ -19,7 +19,7 @@ fn enumeration(
     codes: (u32, u32),
     out: &mut Report,
 ) {
-    if let Some(value) = n.attribute((ns, name))
+    if let Some(value) = super::package_field(n, ns, name)
         && !allowed.contains(&value)
     {
         if !value.is_empty() {
@@ -284,7 +284,7 @@ fn structure(model: Node, ns: &str, out: &mut Report) {
         core_attributes(n, v2, base + 1, out);
         attributes(n, ns, attrs, base + 3, out);
         super::package_children(n, ns, nested, base + 2, nested_code, out);
-        if let Some(id) = n.attribute((ns, "id")) {
+        if let Some(id) = super::package_field(n, ns, "id") {
             identifier(
                 n,
                 ns,
@@ -344,7 +344,7 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
         required(gene, ns, "id", 2021203, report);
         required(gene, ns, "label", 2021203, report);
 
-        genes.extend(gene.attribute((ns, "id")));
+        genes.extend(super::package_field(gene, ns, "id"));
         if let Some(label) = gene.attribute((ns, "label"))
             && !labels.insert(label)
         {
@@ -372,7 +372,10 @@ pub(super) fn check(model: Node, core: &str, ns: &str, report: &mut Report) {
             ns,
             "activeObjective",
             2020208,
-            |id| children(list, ns, "objective").any(|n| n.attribute((ns, "id")) == Some(id)),
+            |id| {
+                children(list, ns, "objective")
+                    .any(|n| super::package_field(n, ns, "id") == Some(id))
+            },
             report,
         );
         for objective in children(list, ns, "objective") {

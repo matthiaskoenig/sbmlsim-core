@@ -141,7 +141,7 @@ fn replacement(n: Node, source: Node, target: Node, s: &Scope, t: &Scope, out: &
 }
 
 fn field<'a>(n: Element<'a>, key: &str) -> Option<&'a str> {
-    n.attribute((COMP, key))
+    super::package_field(n, COMP, key)
 }
 
 fn required(n: Node, key: &str, code: u32, out: &mut Report) {
@@ -151,7 +151,9 @@ fn required(n: Node, key: &str, code: u32, out: &mut Report) {
 }
 
 fn syntax(n: Node, out: &mut Report) {
-    for a in n.attributes().filter(|a| a.namespace() == Some(COMP)) {
+    for a in n.attributes().filter(|a| {
+        a.namespace() == Some(COMP) || (a.namespace().is_none() && super::core_field(n, a.name()))
+    }) {
         let code = match a.name() {
             "id" => 1010304,
             "modelRef" if n.has_tag_name((COMP, "externalModelDefinition")) => 1020308,
@@ -200,7 +202,7 @@ struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    fn index(m: Element<'a>, core: &str, out: &mut Report) -> Self {
+    fn index(m: Element<'a>, core: &'a str, out: &mut Report) -> Self {
         let mut scope = Self::default();
         if out.options.specification {
             scope.unknown = m.document().root_element().attributes().any(|a| {
@@ -217,7 +219,30 @@ impl<'a> Scope<'a> {
         }
         let mut replacement_lists = HashSet::new();
         let mut replaced_parents = HashSet::new();
-        for n in elements(m).skip(1) {
+        // FBC v3 stores key-value pairs in annotations, but exposes them as
+        // addressable SBase objects. Keep all other annotation markup opaque.
+        const PAIRS: &str = "http://sbml.org/fbc/keyvaluepair";
+        let fbc3 = m
+            .document()
+            .root_element()
+            .namespaces()
+            .any(|ns| ns.uri() == super::FBC3);
+        for n in elements(m) {
+            if fbc3 {
+                for annotation in children(n, core, "annotation") {
+                    for pair in items(annotation, PAIRS, "listOfKeyValuePairs", "keyValuePair") {
+                        if let Some(id) = attr(pair, "id") {
+                            scope.objects.entry(id).or_insert(pair);
+                        }
+                        if let Some(meta) = attr(pair, "metaid") {
+                            scope.metas.entry(meta).or_insert(pair);
+                        }
+                    }
+                }
+            }
+            if n == m {
+                continue;
+            }
             if let Some(id) = attr(n, "metaid").or_else(|| {
                 n.attributes()
                     .find(|a| a.name() == "metaid")
@@ -538,13 +563,18 @@ pub(super) fn check(
     sources: Option<&HashMap<String, String>>,
     report: &mut Report,
 ) {
-    let docs = if report.options.specification {
+    // A nested document checked by the outer source graph has no secondary
+    // resolver. Validate its local scope without re-entering the graph.
+    let resolve = sources.is_some_and(|s| report.options.specification || !s.is_empty());
+    if report.options.specification {
         for n in root
             .children()
             .filter(|n| n.tag_name().namespace() == Some(COMP))
         {
             structure(n, report);
         }
+    }
+    let docs = if resolve {
         external::load(root, sources)
     } else {
         HashMap::new()
@@ -591,9 +621,7 @@ pub(super) fn check(
             if field(n, "source").is_some_and(|v| !external::uri(v)) {
                 report.error(n, 1020307, "Invalid comp:source URI.");
             }
-            if field(n, "md5")
-                .is_some_and(|v| v.len() != 32 || !v.bytes().all(|c| c.is_ascii_hexdigit()))
-            {
+            if field(n, "md5").is_some_and(|v| external::checksum(v).is_none()) {
                 report.error(n, 1020309, "Invalid MD5 syntax.");
             }
         }
@@ -606,7 +634,7 @@ pub(super) fn check(
         }
     }
     let local = hierarchy.scopes.len();
-    if report.options.specification {
+    if resolve {
         external::link(root, &docs, sources, &mut hierarchy, report);
     }
     let mut edges = vec![Vec::new(); hierarchy.scopes.len()];
@@ -626,7 +654,7 @@ pub(super) fn check(
                         "Submodel directly references its enclosing model.",
                     ),
                     Some(j) => edges[i].push((j, sub)),
-                    None if !external.contains(id) => {
+                    None if resolve || !external.contains(id) => {
                         report.error(sub, 1020615, format!("Unresolved submodel modelRef: {id}"))
                     }
                     None => {}

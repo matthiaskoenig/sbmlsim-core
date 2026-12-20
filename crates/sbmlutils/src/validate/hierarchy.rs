@@ -16,6 +16,15 @@ pub enum Hierarchy {
     Failed { message: String },
 }
 
+pub(super) fn check_definitions(root: Node, out: &mut Report) {
+    for def in items(root, COMP, "listOfModelDefinitions", "modelDefinition") {
+        schema::check_definition(root, def, out);
+        numeric::check(root, def, out);
+        symbols::check(root, def, out);
+        units::check_definition(def, out);
+    }
+}
+
 pub(super) fn check(
     root: Node,
     model: Node,
@@ -37,12 +46,7 @@ pub(super) fn check(
         return;
     }
     let before = (out.findings.len(), out.warnings.len());
-    for def in items(root, COMP, "listOfModelDefinitions", "modelDefinition") {
-        schema::check_definition(root, def, out);
-        numeric::check(root, def, out);
-        symbols::check(root, def, out);
-        units::check_definition(def, out);
-    }
+    check_definitions(root, out);
     if !out.options.comp_flat_model {
         out.skipped.push("flattened model validation disabled");
         if comp_errors || before != (out.findings.len(), out.warnings.len()) {
@@ -89,9 +93,17 @@ pub(super) fn check(
             out.skipped.push("flattened model validation");
             match missing.into_inner() {
                 Some(source) => Hierarchy::Unresolved { source },
-                None => Hierarchy::Failed {
-                    message: message.chars().take(2048).collect(),
-                },
+                None => {
+                    let message: String = message.chars().take(2048).collect();
+                    if out.options.specification || !comp_errors {
+                        out.error(
+                            model,
+                            1090104,
+                            format!("Could not flatten model: {message}"),
+                        );
+                    }
+                    Hierarchy::Failed { message }
+                }
             }
         }
     });
@@ -119,7 +131,12 @@ pub(super) fn flatten(
             return Err("source was not supplied".into());
         };
         let doc = crate::parse_xml(xml).map_err(|e| e.to_string())?;
-        super::core_namespace(doc.root_element()).map_err(|e| e.to_string())?;
+        let ns = super::core_namespace(doc.root_element()).map_err(|e| e.to_string())?;
+        if root.tag_name().namespace() != Some(ns) {
+            return Err(format!(
+                "External source {path} has a different SBML level or version."
+            ));
+        }
         Ok(xml.clone())
     };
     sbmlsim_sbml::flatten_comp_bounded(root.document(), &resolve, crate::MAX_INPUT)

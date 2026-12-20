@@ -211,6 +211,7 @@ fn fields(n: Element, kind: u32, required: &str, optional: &str, r: &mut Report)
 }
 #[derive(Default)]
 struct Index<'a> {
+    arrays: arrays::Arrays,
     objects: HashMap<&'a str, Element<'a>>,
     assigned: HashSet<&'a str>,
     dimensions: usize,
@@ -322,7 +323,7 @@ impl<'a> Index<'a> {
                 if kind == 21 {
                     reference("domainType", 1222105, "domainType", r);
                 }
-                arrays::check(n, kind, dim, r);
+                arrays::check(n, kind, dim, &mut self.arrays, r);
             }
             17 => {
                 reference("domainType", 1221704, "domainType", r);
@@ -344,6 +345,14 @@ impl<'a> Index<'a> {
                 }
             }
             19 => {
+                if r.options.specification
+                    && n.children()
+                        .filter(|m| m.has_tag_name((sbmlsim_sbml::math::MATHML_NS, "math")))
+                        .count()
+                        != 1
+                {
+                    bad(r, n, 1221904, "expected one analytic expression");
+                }
                 check("functionType", 1221905, "layered", r);
                 reference("domainType", 1221906, "domainType", r);
                 check("ordinal", 1221908, "integer", r);
@@ -783,6 +792,7 @@ pub(super) fn check(model: Element, r: &mut Report) {
             r.warning(*node, 1221351, "Compartment fractions should sum to one.");
         }
     }
+    index.arrays.bounds(model, index.dimensions, r);
 }
 
 mod arrays;

@@ -110,3 +110,35 @@ fn specification_checks_the_header_even_without_a_model() {
             .any(|f| f.code == 20102)
     );
 }
+
+#[test]
+fn local_values_are_checked_independently_of_dimensions() {
+    let law = r#"<listOfReactions><reaction id="r" reversible="true"><kineticLaw>
+        <listOfLocalParameters><localParameter id="p" units="second"/></listOfLocalParameters>
+        </kineticLaw></reaction></listOfReactions>"#;
+    assert_eq!(codes(law, ValidationOptions::fast()), [80702]);
+    let quiet = ValidationOptions {
+        modeling_practice: false,
+        ..ValidationOptions::fast()
+    };
+    assert!(codes(law, quiet).is_empty());
+    assert!(
+        codes(
+            &law.replace("id=\"p\"", "id=\"p\" value=\"2\""),
+            ValidationOptions::fast()
+        )
+        .is_empty()
+    );
+    let fractional = r#"<listOfCompartments><compartment id="c" constant="true" spatialDimensions="0.5"/></listOfCompartments>"#;
+    assert!(codes(fractional, ValidationOptions::fast()).is_empty());
+    assert_eq!(
+        codes(
+            fractional,
+            ValidationOptions {
+                specification: true,
+                ..ValidationOptions::fast()
+            }
+        ),
+        [80501]
+    );
+}

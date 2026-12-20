@@ -18,7 +18,7 @@ const GLYPHS: &[&str] = &[
 ];
 
 fn field<'a>(n: Element<'a>, key: &str) -> Option<&'a str> {
-    n.attribute((LAYOUT, key))
+    super::package_field(n, LAYOUT, key)
 }
 
 #[derive(Default)]
@@ -243,7 +243,7 @@ fn check_node(n: Node, layout: NodeId, index: &Index, report: &mut Report) {
                     report.error(n, base + 4, format!("{key} must be a double."));
                 }
             }
-            None if matches!(key, "metaid" | "sboTerm") => {}
+            None if matches!(key, "metaid" | "sboTerm") || super::core_field(n, key) => {}
             ns if ns.is_none() || ns == core => report.error(
                 n,
                 base + 2,
