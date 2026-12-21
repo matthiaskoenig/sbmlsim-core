@@ -260,3 +260,22 @@ pub fn inspect(xml: &str) -> Result<Value> {
     );
     Ok(fields)
 }
+
+/// Return one row per top-level CV resource, including package and root annotations.
+pub fn annotation_resources(xml: &str) -> Result<Value> {
+    let document = crate::parse_xml(xml)?;
+    let mut rows = Vec::new();
+    sbmlsim_reader::rdf::visit_resources(document.root_element(), |owner, id, name, resource| {
+        let tag = owner.tag_name().name();
+        let object = match tag {
+            "sbml" => "SBMLDocument".to_owned(),
+            _ => {
+                let mut chars = tag.chars();
+                chars.next().unwrap().to_uppercase().collect::<String>() + chars.as_str()
+            }
+        };
+        rows.push(json!({"id": id, "object": object, "name": name, "resource": resource}));
+    })
+    .map_err(|e| Error::Invalid(e.to_string()))?;
+    Ok(Value::Array(rows))
+}

@@ -127,3 +127,95 @@ fn reject_invalid_dates_and_non_annotation_wrappers() {
     assert!(annotation::decode(r#"<annotation xmlns="urn:other"/>"#, "m").is_err());
     assert!(annotation::decode("<notes/>", "m").is_err());
 }
+
+#[test]
+fn inline_resource_labels_survive_decoding_and_rebuilding() {
+    let xml = r##"<annotation>
+      <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:b="http://biomodels.net/biology-qualifiers/">
+        <r:Description r:about="#s"><b:is><r:Bag>
+          <r:li r:resource="urn:one"/> # RIPK1 &amp; partners
+          <r:li r:resource="urn:two"/>
+          <r:li r:resource="urn:three"/> # TRAF2
+        </r:Bag></b:is></r:Description>
+      </r:RDF></annotation>"##;
+    let data = annotation::decode(xml, "s").unwrap();
+    let term = &data.cv_terms[0];
+    assert_eq!(term.resources, ["urn:one", "urn:two", "urn:three"]);
+    assert_eq!(term.resource_notes[0].trim(), "# RIPK1 & partners");
+    assert_eq!(term.resource_notes[1], "");
+    assert_eq!(term.resource_notes[2].trim(), "# TRAF2");
+    let rebuilt = annotation::build(&data, "s", 1).unwrap();
+    let restored = annotation::decode(&rebuilt, "s").unwrap();
+    assert_eq!(to_value(restored).unwrap(), to_value(data).unwrap());
+
+    // Unmanaged prose must not be discarded by an edit.
+    let prose = xml.replace("# RIPK1", "unknown content");
+    let data = annotation::decode(&prose, "s").unwrap();
+    assert_eq!(data.extra.as_deref(), Some(prose.as_str()));
+}
+
+#[test]
+fn direct_resources_use_the_same_subject_and_namespace_as_the_reader() {
+    let xml = r##"<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1"
+        xmlns:q="http://www.sbml.org/sbml/level3/version1/qual/version1"
+        xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns:b="http://biomodels.net/biology-qualifiers/" xmlns:app="urn:app" metaid="root">
+      <annotation><r:RDF>
+        <r:Description r:about="#root2"><b:is><r:Bag><r:li r:resource="urn:wrong"/></r:Bag></b:is></r:Description>
+        <r:Description r:about="#root">
+          <app:is><r:Bag><r:li r:resource="urn:foreign"/></r:Bag></app:is>
+          <b:is><r:Bag><r:li r:resource="urn:doc"/> # label
+            <app:li r:resource="urn:wrong"/>
+          </r:Bag></b:is>
+        </r:Description>
+      </r:RDF></annotation>
+      <model id="m"><q:listOfQualitativeSpecies>
+        <q:qualitativeSpecies q:id="S" q:name="species" metaid="s">
+          <annotation><r:RDF><r:Description r:about="#s">
+            <b:unknownQualifier><r:Bag>
+              <r:li r:resource="urn:one"/> # symbol
+              <r:li r:resource="urn:two"/>
+              <b:is><r:Bag><r:li r:resource="urn:nested"/></r:Bag></b:is>
+            </r:Bag></b:unknownQualifier>
+          </r:Description></r:RDF></annotation>
+        </q:qualitativeSpecies>
+      </q:listOfQualitativeSpecies></model>
+    </sbml>"##;
+    let document = sbmlsim_reader::read(xml.as_bytes()).unwrap();
+    assert_eq!(document.element.cvterms.len(), 1);
+    assert_eq!(document.element.cvterms[0].qualifier, "BQB_IS");
+    assert_eq!(document.element.cvterms[0].resources, ["urn:doc"]);
+    let rows = sbmlsim_utils::inspect::annotation_resources(xml).unwrap();
+    assert_eq!(
+        rows,
+        json!([
+            {"id":"","object":"SBMLDocument","name":"","resource":"urn:doc"},
+            {"id":"S","object":"QualitativeSpecies","name":"species","resource":"urn:one"},
+            {"id":"S","object":"QualitativeSpecies","name":"species","resource":"urn:two"}
+        ])
+    );
+    assert!(sbmlsim_utils::inspect::annotation_resources("<unrelated/>").is_err());
+}
+
+#[test]
+fn annotation_owner_ids_use_rule_and_assignment_targets() {
+    for (tag, attr, expected) in [
+        ("assignmentRule", "variable='v'", "v"),
+        ("rateRule", "variable='v'", "v"),
+        ("initialAssignment", "symbol='s'", "s"),
+        ("eventAssignment", "variable='v'", "v"),
+        ("algebraicRule", "", ""),
+        ("species", "", "sid"),
+    ] {
+        let xml = format!(
+            r##"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+          <model><{tag} id="sid" metaid="x" {attr}>
+            <annotation><r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:b="http://biomodels.net/biology-qualifiers/">
+              <r:Description r:about="#x"><b:is><r:Bag><r:li r:resource="urn:x"/></r:Bag></b:is></r:Description>
+            </r:RDF></annotation>
+          </{tag}></model></sbml>"##
+        );
+        let rows = sbmlsim_utils::inspect::annotation_resources(&xml).unwrap();
+        assert_eq!(rows[0]["id"], expected, "{tag}");
+    }
+}

@@ -249,6 +249,9 @@ def test_mixed_annotation():
                 "version": version,
             }
         )
+        rows = core.annotation_resources(model.encode())
+        assert rows == request("annotation_resources", xml=model)["result"]
+        assert rows == [{"id": "m", "object": "Model", "name": "", "resource": "urn:a"}]
         assert (
             core.decode_fbc_v2(model) == request("decode_fbc_v2", xml=model)["result"]
         )

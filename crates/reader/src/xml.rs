@@ -418,12 +418,12 @@ fn render_fragment(
                     && node.parent_element().and_then(|p| p.parent_element()) == Some(root);
                 if rewrite_rdf {
                     for (prefix, uri) in [
-                        ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+                        ("rdf", crate::rdf::RDF),
                         ("dcterms", "http://purl.org/dc/terms/"),
                         ("vCard", "http://www.w3.org/2001/vcard-rdf/3.0#"),
                         ("vCard4", "http://www.w3.org/2006/vcard/ns#"),
-                        ("bqbiol", "http://biomodels.net/biology-qualifiers/"),
-                        ("bqmodel", "http://biomodels.net/model-qualifiers/"),
+                        ("bqbiol", crate::rdf::BIO),
+                        ("bqmodel", crate::rdf::MODEL),
                     ] {
                         output.push_str(&format!(" xmlns:{prefix}=\"{uri}\""));
                     }
@@ -450,8 +450,7 @@ fn render_fragment(
                     let inherited = parent.and_then(|p| p.lookup_namespace_uri(namespace.name()));
                     let explicit = (node.tag_name().name() == "math" && namespace.name().is_none())
                         || (node.tag_name().name() == "RDF"
-                            && node.tag_name().namespace()
-                                == Some("http://www.w3.org/1999/02/22-rdf-syntax-ns#")
+                            && node.tag_name().namespace() == Some(crate::rdf::RDF)
                             && explicit_namespace(node, namespace.name()));
                     if inherited != Some(namespace.uri()) || explicit {
                         // A detached SBML object keeps the inherited core namespace implicit.

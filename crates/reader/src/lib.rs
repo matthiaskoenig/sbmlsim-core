@@ -9,6 +9,7 @@ mod formula;
 mod math;
 mod metadata;
 mod packages;
+pub mod rdf;
 mod xml;
 pub use document::read;
 

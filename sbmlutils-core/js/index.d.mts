@@ -1,5 +1,16 @@
+export interface CvTerm {
+  qualifier: string;
+  resources: readonly string[];
+  resource_notes?: readonly string[];
+}
+export interface AnnotationResource {
+  id: string;
+  object: string;
+  name: string;
+  resource: string;
+}
 export interface Annotation {
-  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
+  cv_terms?: readonly CvTerm[];
   key_value_pairs?: readonly { key: string; value: string; uri?: string | null }[];
   history?: {
     creators: readonly { family_name?: string; given_name?: string; email?: string; organization?: string }[];
@@ -17,7 +28,7 @@ export interface PackageElement {
   math?: string;
   notes?: string;
   annotation?: string;
-  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
+  cv_terms?: readonly CvTerm[];
 }
 
 export interface Extensions extends Omit<PackageElement, "tag" | "math" | "text"> {
@@ -209,6 +220,7 @@ export type Request = { contract?: "sbmlutils/1" } & (
   | { op: "mathml_formula"; xml: string }
   | { op: "decode_annotation"; xml: string; meta_id?: string }
   | { op: "build_annotation"; annotation: Annotation; meta_id?: string; version?: 1 | 2 }
+  | { op: "annotation_resources"; xml: string }
   | { op: "annotation_terms"; xml: string; meta_id: string }
   | { op: "promote_local_variables"; xml: string; suffix?: string }
   | { op: "flatten"; xml: string; sources?: Readonly<Record<string, string>> }
@@ -222,6 +234,7 @@ export type Result<T extends Request> = T extends { op: "summary" } ? Summary :
   T extends { op: "parse_equation" | "parse_factory_equation" } ? ParsedEquation :
   T extends { op: "parse_unit" } ? UnitFactor[] :
   T extends { op: "decode_annotation" } ? Annotation :
+  T extends { op: "annotation_resources" } ? readonly AnnotationResource[] :
   T extends { op: "annotation_terms" } ? NonNullable<Extensions["cv_terms"]> :
   T extends { op: "inspect" } ? Inspection : string;
 
@@ -235,6 +248,7 @@ export interface SbmlUtils {
   decodeDocument(xml: string): DecodedModel;
   decodeAnnotation(xml: string, meta_id?: string): Annotation;
   buildAnnotation(annotation: Annotation, meta_id?: string, version?: 1 | 2): string;
+  annotationResources(xml: string): readonly AnnotationResource[];
   annotationTerms(xml: string, meta_id: string): NonNullable<Extensions["cv_terms"]>;
   mathmlFormula(xml: string): string;
   promoteLocalVariables(xml: string, suffix?: string): string;
@@ -271,7 +285,7 @@ interface InspectedElement {
   sbo_term?: string;
   notes?: string;
   annotation?: string;
-  cv_terms?: readonly { qualifier: string; resources: readonly string[] }[];
+  cv_terms?: readonly CvTerm[];
   package_attributes?: { namespace: string | null; name: string; value: string }[];
 }
 

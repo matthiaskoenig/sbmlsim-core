@@ -182,6 +182,7 @@ fn execute(input: &[u8]) -> Result<Value> {
                     .map_err(request_error)?
             }
             Some("summary") => inspect::summary(&xml)?,
+            Some("annotation_resources") => inspect::annotation_resources(&xml)?,
             Some("inspect") => inspect::inspect(&xml)?,
             Some("decode_fbc_v2") => decode::fbc_v2(&xml)?,
             Some("decode_document") => decode::document(&xml)?,
@@ -243,6 +244,7 @@ pub fn run_with_status(input: &[u8]) -> (Vec<u8>, bool) {
 pub fn query(operation: &str, xml: &str) -> Result<Vec<u8>> {
     let value = match operation {
         "validate" => return serde_json::to_vec(&validate::validate(xml)?).map_err(request_error),
+        "annotation_resources" => inspect::annotation_resources(xml)?,
         "inspect" => inspect::inspect(xml)?,
         "summary" => inspect::summary(xml)?,
         "decode_fbc_v2" => decode::fbc_v2(xml)?,

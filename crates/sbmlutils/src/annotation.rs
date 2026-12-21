@@ -5,16 +5,14 @@ use crate::{
     parse_xml, valid_sid,
 };
 use roxmltree::Node;
+use sbmlsim_reader::rdf::{self, BIO, MODEL, RDF, target};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const TERMS: &str = "http://purl.org/dc/terms/";
 const VC: &str = "http://www.w3.org/2001/vcard-rdf/3.0#";
 const VC4: &str = "http://www.w3.org/2006/vcard/ns#";
-const BIO: &str = "http://biomodels.net/biology-qualifiers/";
-const MODEL: &str = "http://biomodels.net/model-qualifiers/";
 const KVP: &str = "http://sbml.org/fbc/keyvaluepair";
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -119,39 +117,47 @@ fn creator(node: Node) -> Option<Creator> {
 }
 
 fn cv(node: Node) -> Option<CvTerm> {
-    let tag = node.tag_name();
-    let prefix = match tag.namespace()? {
-        BIO => "bqbiol",
-        MODEL => "bqmodel",
-        _ => return None,
-    };
-    let bag = only(node, RDF, "Bag")?;
+    let prop = rdf::property(node)?;
+    let bag = prop.bag;
     if node.attributes().len() != 0
+        || !clean(node)
+        || elements(node).count() != 1
         || bag.attributes().len() != 0
-        || !clean(bag)
-        || !valid_sid(tag.name())
+        || !valid_sid(prop.name)
     {
         return None;
     }
     let mut resources = Vec::new();
-    for li in elements(bag) {
-        if !li.has_tag_name((RDF, "li"))
-            || li.attributes().len() != 1
-            || !clean(li)
-            || li.first_element_child().is_some()
-        {
+    let mut resource_notes = Vec::new();
+    for child in bag.children() {
+        if child.is_text() {
+            let text = child.text()?;
+            if !text.trim().is_empty() {
+                // Some models label each URI with "# symbol" after the li.
+                // Keep labels attached to their resource when rebuilding RDF.
+                if resources.is_empty() || !is_label(text) {
+                    return None;
+                }
+                resource_notes.resize(resources.len(), String::new());
+                resource_notes.last_mut()?.push_str(text);
+            }
+            continue;
+        }
+        let uri = rdf::resource(child)?;
+        if child.attributes().len() != 1 || !clean(child) || child.first_element_child().is_some() {
             return None;
         }
-        resources.push(
-            li.attribute((RDF, "resource"))
-                .filter(|s| !s.trim().is_empty())?
-                .to_owned(),
-        );
+        resources.push(uri.to_owned());
     }
     (!resources.is_empty()).then(|| CvTerm {
-        qualifier: format!("{prefix}:{}", tag.name()),
+        qualifier: format!("{}:{}", prop.prefix, prop.name),
         resources,
+        resource_notes,
     })
+}
+
+fn is_label(text: &str) -> bool {
+    text.trim().starts_with('#') && text.trim().lines().count() == 1
 }
 
 fn pairs(group: Node) -> Result<Vec<Pair>> {
@@ -237,15 +243,6 @@ fn read_property(node: Node, data: &mut Annotation) -> Result<bool> {
         }
     }
     Ok(true)
-}
-
-fn target(node: Node, id: &str) -> bool {
-    !id.is_empty()
-        && node.has_tag_name((RDF, "Description"))
-        && node
-            .attribute((RDF, "about"))
-            .and_then(|v| v.strip_prefix('#'))
-            == Some(id)
 }
 
 /// Read the description of this element only. Other subjects and nested
@@ -399,11 +396,20 @@ fn properties(terms: &[CvTerm], history: Option<&History>, version: u8) -> Resul
             return Err(invalid("invalid qualifier or empty resource list"));
         }
         write!(out, "<{q}><rdf:Bag>").unwrap();
-        for uri in &term.resources {
+        if term.resource_notes.len() > term.resources.len() {
+            return Err(invalid("RDF labels without a resource"));
+        }
+        for (index, uri) in term.resources.iter().enumerate() {
             if uri.trim().is_empty() {
                 return Err(invalid("empty RDF resource"));
             }
             write!(out, r#"<rdf:li rdf:resource="{}"/>"#, escape(uri)).unwrap();
+            if let Some(note) = term.resource_notes.get(index).filter(|s| !s.is_empty()) {
+                if !is_label(note) {
+                    return Err(invalid("invalid RDF resource label"));
+                }
+                out.push_str(&escape(note));
+            }
         }
         write!(out, "</rdf:Bag></{q}>").unwrap();
     }

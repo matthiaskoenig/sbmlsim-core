@@ -305,6 +305,15 @@ fn formula_mathml(py: Python<'_>, text: &str, symbols: Option<Vec<String>>) -> P
         .map_err(failure)
 }
 
+/// Extract the owner and URI of each direct SBML annotation resource.
+#[pyfunction]
+fn annotation_resources<'py>(
+    py: Python<'py>,
+    source: &Bound<'_, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    query(py, "annotation_resources", source)
+}
+
 /// Project the owned Rust document into queryable fields.
 #[pyfunction]
 fn inspect<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -439,6 +448,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(mathml_formula, module)?)?;
     module.add_function(wrap_pyfunction!(decode_annotation, module)?)?;
     module.add_function(wrap_pyfunction!(build_annotation, module)?)?;
+    module.add_function(wrap_pyfunction!(annotation_resources, module)?)?;
     module.add_function(wrap_pyfunction!(annotation_terms, module)?)?;
     module.add_function(wrap_pyfunction!(edit, module)?)?;
     module.add_function(wrap_pyfunction!(inspect, module)?)?;

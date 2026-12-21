@@ -76,9 +76,15 @@ Supply one complete `<annotation>` fragment or set `extensions.cv_terms` to an a
 
 The decoder keeps complete notes and annotation fragments, adding inherited namespace bindings to their wrappers when required. Rebuilding normalizes surrounding whitespace, package prefixes, attribute order and numeric spellings. Use targeted edits on the original XML when exact source layout matters. Unsupported structures raise errors. Work with trusted input and validate the final XML in the intended environment. External files are never opened.
 
+### Reading annotation resources
+
+Use `annotation_resources(xml)` to check identifiers across a complete SBML document. Both Python bindings and the JSON interface use the RDF reader in `sbmlsim-reader`. Each row contains `id`, `object`, `name` and `resource`. Rule and assignment IDs follow the target returned by libSBML's `getId()`. The reader matches the exact local RDF subject and reads direct resources in document order, including package annotations. Nested qualifiers and descriptions of other subjects stay separate.
+
 ### Editing mixed annotations
 
 `decode_annotation` selects the RDF description whose `rdf:about` matches the enclosing element's metaid. It extracts flat biological and model qualifiers, creators, creation time, ordered modification times and FBC key-value pairs. Other subjects, nested qualifiers and application XML stay in `extra`. Keep that field intact during edits. The writer merges recognized fields into the same annotation wrapper. It rejects conflicting metadata in `extra`.
+
+Some files include a label such as `# RIPK1` after an RDF list item. The optional `resource_notes` array stores these labels at the corresponding resource indices. An empty string denotes an unlabeled resource and trailing empty entries may be omitted. Keep labels aligned with their resources when reordering or removing entries.
 
 ```python
 import sbmlutils_core as core
