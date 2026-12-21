@@ -83,16 +83,93 @@ A composition also edits the models around the package. `CompDocument` offers wh
 | prefix of the meta ids of a model | `prefix_meta_ids(prefix)` | `prefix_meta_ids` |
 | packages of the document | `packages()`, `enable_package(prefix, uri, required)` | `packages`, `enable_package` |
 
-- An attribute is one of SBML core, by its name in SBML (`compartment`, `substanceUnits`, `metaid`). A new id is free in its model and a new metaid in the document. The annotation of an element follows its metaid (`rdf:about`); what else refers to the old id or metaid is not renamed.
+- An attribute is one of SBML core, by its name in SBML (`compartment`, `substanceUnits`, `metaid`). A new id is free in its model and a new metaid in the document. The annotation of an element follows its metaid (`rdf:about`); what else refers to the old id or metaid is not renamed by `set_attribute`, see `rename_id` and `rename_meta_id` below.
 - `add_element` adds a `compartment`, `species`, `parameter`, `reaction` or `functionDefinition` with the attributes SBML requires at the value which says the least (`constant="true"`, `reversible="false"`): the placeholder an element of a submodel replaces.
 - `copy_element` copies an element of a list of a model (a compartment, a species, a parameter, a unit definition, a rule, a reaction, ...) into the same list of another model, of the same or of another document of the same version of SBML. The copy does not keep the replacements of the element, and what it refers to is not copied with it.
 - The lists of a model are created at their place in the order of SBML.
 
-This is not a general editor of SBML core: there is no renaming of an id with its references, no typed access to math, kinetic laws, events or units, and no conversion between levels and versions. `sbml.edit`, `sbml.build` and `sbml.decode_document` cover parts of that.
+- `add_meta_ids(prefix)` gives the elements with an id and no metaid the metaid `<prefix><id>`, all of them or those of some `kinds`. The package needs a metaid on an element which replaces one with a metaid.
+
+## References, renaming and removal
+
+An id is more than an attribute: formulas, rules, reactions, ports and other models name it. These calls follow the references.
+
+| | Python | Rust |
+|---|---|---|
+| who names an element | `references(target)` | `references` |
+| ids a formula names | `formula_ids(target)` | `formula_ids` |
+| participants of a reaction | `participants(reaction)` | `participants` |
+| rename an id | `rename_id(id, new)`, `rename_ids({id: new, ...})` | `rename_id`, `rename_ids` |
+| rename a unit definition | `rename_unit_definition(id, new)` | `rename_unit_definition` |
+| identical unit definitions | `identical_unit_definitions(a, b)`, `merge_unit_definitions(duplicate, kept)` | the same |
+| rename a metaid | `rename_meta_id(meta_id, new)` | `rename_meta_id` |
+| prefixes of a flattening | `remove_id_prefix(prefixes)` | `remove_id_prefix` |
+| removal with dependents | `remove_with_dependents(targets)` | `remove_with_dependents` |
+
+- **References.** `references(target)` lists who refers to an element, each as the element of a list of the model which holds the reference and how it refers (`via`): the name of an attribute (`compartment`, `species`, `variable`, `conversionFactor`, `units`, `comp:idRef`, `fbc:lowerFluxBound`) or `math`. The species reference of a reaction and its kinetic law are reported as the reaction, an event assignment as its event. With `by="unit"` the references are the units of the model, its elements and the numbers of its formulas, with `by="meta_id"` the ports which name the metaid. The argument of a function definition and a local parameter of a kinetic law are no ids of the model: a `ci` with their name is no reference.
+- **Renaming.** `rename_id` renames an element with every reference to it, in the model and in the other models of the document which name it through a submodel (a deletion, a replacement, a nested reference). `rename_ids` renames several at once, so two ids can be swapped. An id which another element has or gets is refused, and so is a name which a local parameter of a kinetic law would hide. `rename_meta_id` renames a metaid with the `rdf:about` of its annotation and the references of the package.
+- **Unit definitions** are identical when they have the same units (kind, exponent, scale, multiplier) in any order, as libSBML compares them; `1000 * gram` and `kilogram` are not. `merge_unit_definitions` removes one of two identical definitions and redirects its references.
+- **The prefixes of a flattening.** The flattening calls the element `x` of the submodel `liver` `liver__x`. `remove_id_prefix(["liver__", "tumor__"])` gives the ids, the ids of the unit definitions and the metaids their names back, with all references, and reports what it renamed. A name loses every prefix it starts with (`outer__inner__x` becomes `x`). Two elements which would get one id are an error which names them, and nothing is renamed. Unit definitions which get one id are merged when they are identical and are an error when they differ. A metaid whose name without the prefix is taken keeps its prefix (`kept_meta_ids`). The math is not rewritten: a nested product stays nested, as the member wrote it.
+
+    ```python
+    doc = sbml.CompDocument(composed.flatten())
+    renamed = doc.remove_id_prefix(["liver__", "tumor__"])
+    flat = doc.to_xml()
+    ```
+
+- **Removal with dependents.** `remove_with_dependents(["Vfeces"])` removes elements with what depends on them, and gives back the removed elements and ports: the species of a removed compartment, the reactions of a removed species, the rules and initial assignments of a removed element and the ones whose formula names one, each with the parameter it defines, the parameters which only the removed elements used (named before, named by nothing now, and defined by no rule), and the ports of what is removed. What stays must not depend on what is removed: a rule with a removed id which defines a species or a compartment that stays, a kinetic law, an event, a conversion factor or a function definition which still names a removed element, and a reference from another model of the document are errors, and the document is left as it was. `remove_element` removes one element and checks nothing.
+
+    ```python
+    removed = doc.remove_with_dependents(["Vfeces", "Vlumen"])
+    removed.ids("reaction")  # the ids of the removed reactions
+    [port.id for port in removed.ports]
+    ```
+
+## Notes, annotations, history and math
+
+| | Python | Rust |
+|---|---|---|
+| notes | `notes(target)`, `set_notes(notes, target)` | `notes`, `set_notes` |
+| annotation as XML | `annotation_xml(target)`, `set_annotation(text, target)` | `annotation`, `set_annotation` |
+| annotation as terms, key value pairs and history | `annotation(target)`, `set_annotation(dict, target)` | `annotation_data`, `set_annotation_data` |
+| history | `history(target)`, `set_history(history, target)` | `history`, `set_history` |
+| math | `math(target)`, `set_math(target, math)` | `math`, `set_math` |
+
+Without a target the notes, the annotation and the history are the ones of the model. An element of the package with a metaid (a port, a submodel, a deletion) is a target `by="meta_id"`, which also sets its `sboTerm` with `set_attribute`.
+
+- **Notes** are set from the `<notes>` element, from its XHTML content or from plain text, which becomes one paragraph. They are read as the `<notes>` element.
+- **The annotation** is read and set as text (the `<annotation>` element) or as the dict of `sbml.decode_annotation`: `cv_terms`, `key_value_pairs`, `history` and the XML which is neither as `extra`. Terms and a history describe an element by its metaid, which it must have.
+- **The history** is `{"creators": [{"family_name", "given_name", "email", "organization"}], "created": ..., "modified": [...]}` with dates in the format of W3C (`2026-01-02T03:04:05Z`). Setting it keeps the rest of the annotation.
+- **Math** is the `<math>` element of a rule, an initial assignment, a function definition or a constraint, and of the kinetic law of a reaction, which is created when the reaction has none. `sbml.formula_mathml` writes it from a formula and `sbml.mathml_formula` reads it as one.
+
+```python
+doc.set_notes('<body xmlns="http://www.w3.org/1999/xhtml"><h1>Body</h1></body>')
+doc.set_history(
+    {
+        "creators": [
+            {
+                "family_name": "Curie",
+                "given_name": "Marie",
+                "email": "marie@example.org",
+                "organization": "Sorbonne",
+            }
+        ],
+        "created": "2026-01-02T03:04:05Z",
+        "modified": ["2026-02-03T04:05:06Z"],
+    }
+)
+doc.set_math("twice", doc.math("twice", model="liver__model"))
+```
+
+## Versions
+
+`set_version(2)` converts a document of Level 3 Version 1 to Version 2: its elements move to the namespace of Version 2 and its reactions lose `fast="false"`, the one attribute Version 2 has not. A document with a fast reaction is not converted. The way back (Version 2 has constructs Version 1 has not) and other levels are not supported and are an error.
+
+This is still no general editor of SBML core: there is no typed access to the parts of a kinetic law, an event or a unit. `sbml.edit`, `sbml.build` and `sbml.decode_document` cover parts of that.
 
 ## Flattening
 
-`doc.flatten()` gives the text of the flattened model, a document of SBML core without the package. It is `sbml.flatten(doc.to_xml())`: the flattening of the reader, which the compiler runs on every composed model and which is checked against the composed models of the SBML Test Suite (see [Test suite](testsuite.md)). The ids of the elements of a submodel get the id of the submodel and two underscores as prefix (`liver__glc`), as libSBML names them. `sources` maps the source of every external model definition to the text of its document.
+`doc.flatten()` gives the text of the flattened model, a document of SBML core without the package. It is `sbml.flatten(doc.to_xml())`: the flattening of the reader, which the compiler runs on every composed model and which is checked against the composed models of the SBML Test Suite (see [Test suite](testsuite.md)). The ids of the elements of a submodel get the id of the submodel and two underscores as prefix (`liver__glc`), as libSBML names them; `remove_id_prefix` takes the prefixes off again. The flattened document keeps the namespace prefixes of its sources (`rdf`, `bqbiol`, `distrib`, ...) and its math as it was written, and an annotation follows the metaid of its element. A replacement between elements of different classes is refused. `sources` maps the source of every external model definition to the text of its document.
 
 ```python
 flat = doc.flatten()
@@ -195,7 +272,9 @@ let flat: String = doc.flatten(&HashMap::new())?;
 
 ## Limits
 
-- SBML Level 3 Version 1 and 2 with Version 1 of the package. A document of Level 1 or 2 is refused, and so is copying between documents of different versions of Level 3.
-- The values carry the attributes of the package and `metaid` of a port, a submodel and a deletion. Notes, annotations and SBO terms of the elements of the package are kept in a document which is read, but are not set through the values.
-- `check()` resolves references and finds ids which are stated twice. It does not check the classes of a replacement, cycles of more than one model, or units; `sbml.validate` does.
+- SBML Level 3 Version 1 and 2 with Version 1 of the package. A document of Level 1 or 2 is refused, and so is copying between documents of different versions of Level 3; `set_version(2)` converts a document of Version 1 first.
+- The values carry the attributes of the package and `metaid` of a port, a submodel and a deletion. Their notes, annotations and SBO terms are set through the document, by their metaid.
+- `check()` resolves references, compares the classes of the replacements and finds ids which are stated twice. It does not check cycles of more than one model or units; `sbml.validate` does.
+- The references which are followed are the ones of SBML core, of `comp` and the flux bounds and objectives of `fbc`. An id which only another package names (a gene product of `fbc`, an element of `qual` or `groups`) is not renamed in that package.
+- A document of Version 2 is not converted to Version 1.
 - The object model is part of the Rust crate and of both Python packages. The JSON interface `sbmlutils/1` and the JavaScript module do not offer it.

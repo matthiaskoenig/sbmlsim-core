@@ -29,16 +29,32 @@ flat = doc.flatten()
 
 Every edit is checked before the document changes and fails with `Error::Request` (`ValueError` in Python): invalid or taken ids and meta ids, a model, submodel, port, deletion or element which does not exist, a port which names a port or an element another port names, a submodel of the model which contains it, and conversion factors which are no parameters. References into an external model definition are accepted, since its document is not opened.
 
-Removal leaves references as they are. `check()` lists what does not resolve in the whole document. It covers references and duplicate ids only. Use `validate` for the rules of SBML and of the package.
+`remove_element` leaves references as they are. `check()` lists what does not resolve in the whole document: references, replacements between elements of different classes (rule 21201 of the package, as libSBML checks it: the same class, or a compartment, a species, a reaction or a species reference for a parameter) and duplicate ids. Adding such a replacement is refused, and so is flattening a document which has one. Use `validate` for the other rules of SBML and of the package.
 
 ## Source preservation
 
 The document owns a tree which keeps namespaces with their prefixes and declarations, the order of attributes and children, whitespace, comments, processing instructions and unknown elements. Writing normalizes the XML declaration, the escaping of `& < > " '` and the spelling of empty elements to those of libSBML. An unedited document written by libSBML is reproduced byte for byte.
 
-A model, element or unit definition copied from another document keeps its content. A namespace which the target document does not declare is declared on the root when its prefix is free, and at the place of use otherwise. Copying between Level 3 Version 1 and Version 2 is unsupported.
+A model, element or unit definition copied from another document keeps its content. A namespace which the target document does not declare is declared on the root when its prefix is free, and at the place of use otherwise. Copying between Level 3 Version 1 and Version 2 is unsupported: convert the source with `set_version(2)` first.
 
 ## Core editing
 
-`model_attribute`, `set_model_attribute`, `elements`, `element`, `attribute`, `set_attribute`, `add_element`, `copy_element`, `copy_unit_definitions`, `remove_element`, `prefix_meta_ids`, `packages` and `enable_package` cover the Core edits a composition needs. Changing a metaid updates the `rdf:about` of the annotation of the same element. Changing an id does not rename references to it.
+`model_attribute`, `set_model_attribute`, `elements`, `element`, `attribute`, `set_attribute`, `add_element`, `copy_element`, `copy_unit_definitions`, `remove_element`, `prefix_meta_ids`, `add_meta_ids`, `packages` and `enable_package` cover the Core edits a composition needs. Changing a metaid updates the `rdf:about` of the annotation of the same element. `set_attribute` does not rename references.
 
-Use `cargo test --locked -p sbmlsim-utils --test comp` to run the regression tests.
+## References
+
+A reference is an attribute or a `ci` of a formula which names an id (`SIdRef`), a unit (`UnitSIdRef`: the units of the model, of compartments, species, parameters and local parameters, and `sbml:units` of a `cn`) or a metaid (the `comp:metaIdRef` of a port). The attributes are the ones of SBML core, the ports and conversion factors of `comp`, and the flux bounds and objectives of `fbc`. In a formula the arguments of a lambda and the local parameters of the kinetic law are no references. References from another model through a submodel (deletions, replaced elements, `replacedBy`, nested `sBaseRef`) are followed by the renamings and checked by `check()`.
+
+- `references`, `formula_ids` and `participants` read them.
+- `rename_id`, `rename_ids`, `rename_unit_definition` and `rename_meta_id` rename with all references, atomically, and refuse a name which is taken or which a local parameter would hide.
+- `identical_unit_definitions` compares kind, exponent, scale and multiplier of the units in any order, `merge_unit_definitions` removes a duplicate.
+- `remove_id_prefix` takes the prefixes of a flattening off the ids, unit ids and metaids. Elements which would share an id and unit definitions which differ are errors; identical unit definitions are merged; a metaid whose name is taken keeps its prefix.
+- `remove_with_dependents` removes elements with the species of their compartments, the reactions of their species, the rules and initial assignments of or with their ids (with the parameter such a rule defines), the parameters only they used and their ports. It refuses a removal after which something that stays names something removed, in the model or from another model of the document.
+
+Renaming and removal change names in place: math keeps its structure and its layout.
+
+## Parts and versions
+
+`notes`, `annotation`, `annotation_data`, `history` and `math` read the parts of an element, or of the model without a target, and their setters write them. Notes are XHTML, an annotation is its XML or the `Annotation` of the module `annotation`, a math is a `<math>` element. `set_version(2)` converts Level 3 Version 1 to Version 2 (the namespace, and `fast="false"` of the reactions is dropped); a fast reaction and every other conversion are unsupported.
+
+Use `cargo test --locked -p sbmlsim-utils --test comp --test comp_edit` to run the regression tests.
