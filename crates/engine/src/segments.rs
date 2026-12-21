@@ -1581,6 +1581,19 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
     integrated
 }
 
+/// Recovery from CV_CONV_FAILURE may discard the high-order predictor, but
+/// must respect explicit limits on nonlinear convergence or the minimum step.
+fn retry_predictor(settings: &IntegratorSettings, restarts: u32, order: u64) -> bool {
+    const MAX_RESTARTS: u32 = 3;
+    restarts < MAX_RESTARTS
+        && order > 1
+        && settings.stiff
+        && settings.minimum_time_step == 0.0
+        && settings.maximum_convergence_failures == 0
+        && settings.maximum_nonlinear_iterations == 0
+        && settings.nonlinear_convergence_coefficient == 0.0
+}
+
 /// [`integrate_events`] with the zeros of the root functions of the time alone (`zeros`) as
 /// stop times.
 #[allow(clippy::too_many_arguments)]
@@ -1870,14 +1883,10 @@ fn integrate_stops<const DAE: bool, H: crate::delay::Mode>(
                 ..
             }) if !DAE
                 && !H::ENABLED
-                && restarts < 3
-                && settings.stiff
-                && settings.minimum_time_step == 0.0
-                && settings.maximum_convergence_failures == 0
                 && recorder.sensitivities.is_none()
                 && time >= t
                 && time < tstop
-                && cvode.counts().state.last_order > 1 =>
+                && retry_predictor(settings, restarts, cvode.counts().state.last_order) =>
             {
                 restarts += 1;
                 y.copy_from_slice(cvode.state());
@@ -2018,6 +2027,40 @@ mod tests {
     use super::*;
     use crate::model::Decay;
     use crate::solver::{Config, Jacobian, Linear, Method};
+
+    #[test]
+    fn predictor_recovery_is_bounded_and_respects_explicit_solver_limits() {
+        let defaults = IntegratorSettings::default();
+        for used in 0..3 {
+            assert!(retry_predictor(&defaults, used, 5));
+        }
+        assert!(!retry_predictor(&defaults, 3, 5));
+        assert!(!retry_predictor(&defaults, 0, 1));
+        for settings in [
+            IntegratorSettings {
+                stiff: false,
+                ..defaults.clone()
+            },
+            IntegratorSettings {
+                minimum_time_step: 1e-8,
+                ..defaults.clone()
+            },
+            IntegratorSettings {
+                maximum_convergence_failures: 1,
+                ..defaults.clone()
+            },
+            IntegratorSettings {
+                maximum_nonlinear_iterations: 1,
+                ..defaults.clone()
+            },
+            IntegratorSettings {
+                nonlinear_convergence_coefficient: 0.1,
+                ..defaults
+            },
+        ] {
+            assert!(!retry_predictor(&settings, 0, 5));
+        }
+    }
 
     #[test]
     fn a_distance_below_the_shortest_one_is_too_close() {

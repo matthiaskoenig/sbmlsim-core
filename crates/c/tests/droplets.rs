@@ -5,7 +5,12 @@
 #[test]
 #[ignore = "requires the original pkdb_models SBML file"]
 fn droplets_reach_day_sixty() {
-    let xml = std::fs::read_to_string(std::env::var_os("SBMLSIM_DROPLETS_XML").unwrap()).unwrap();
+    // Nightly CI runs ignored tests but has no access to the private model.
+    let Some(path) = std::env::var_os("SBMLSIM_DROPLETS_XML") else {
+        eprintln!("Skipping the private model replay. Set SBMLSIM_DROPLETS_XML to run it.");
+        return;
+    };
+    let xml = std::fs::read_to_string(path).unwrap();
     let m = sbmlsim_c::jit(&xml).unwrap();
     for rtol in [1e-8, 1e-6] {
         let settings = sbmlsim_abi::IntegratorSettings {
