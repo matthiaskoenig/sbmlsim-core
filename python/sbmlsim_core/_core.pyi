@@ -746,6 +746,13 @@ class FitProblem:
         failed.
         """
 
+def petab_manifest(text: str) -> dict[str, Any]: ...
+def petab_rows(file: str, text: str) -> list[dict[str, str]]: ...
+def petab_render(
+    config: Mapping[str, Any], tables: Mapping[str, list[dict[str, str]]]
+) -> tuple[str, dict[str, str]]: ...
+def petab_formula_mathml(formula: str) -> str: ...
+
 class PetabProblem:
     """A PEtab v2 problem read, compiled and evaluated in Rust (since 0.38.0).
 
@@ -2519,3 +2526,28 @@ def sciml_layer(
 def sciml_nominal(
     path: str | Path,
 ) -> dict[str, numpy.typing.NDArray[numpy.float64]]: ...
+def gaussian_kde_1d(
+    sample: numpy.typing.ArrayLike, points: numpy.typing.ArrayLike
+) -> numpy.typing.NDArray[numpy.float64]: ...
+def single_linkage_order(
+    values: numpy.typing.ArrayLike,
+) -> numpy.typing.NDArray[numpy.int32]: ...
+def interpolation_envelope(
+    times: numpy.typing.ArrayLike,
+    values: numpy.typing.ArrayLike,
+    at: numpy.typing.ArrayLike,
+) -> tuple[
+    numpy.typing.NDArray[numpy.float64],
+    numpy.typing.NDArray[numpy.float64],
+    numpy.typing.NDArray[numpy.float64],
+]: ...
+
+class PriorDensity:
+    def __init__(
+        self, distribution: str, parameters: Sequence[float], lower: float, upper: float
+    ) -> None: ...
+    def __call__(
+        self, values: numpy.typing.NDArray[numpy.float64]
+    ) -> numpy.typing.NDArray[numpy.float64]: ...
+
+def prior_whitening(matrix: list[list[float]]) -> tuple[list[list[float]], float]: ...

@@ -39,12 +39,20 @@ import numpy as np
 
 from sbmlsim_core._core import FIT_CONVERGED
 from sbmlsim_core._core import PetabProblem as Problem
+from sbmlsim_core._core import petab_formula_mathml as formula_mathml
+from sbmlsim_core._core import petab_manifest as read_manifest
+from sbmlsim_core._core import petab_render as render
+from sbmlsim_core._core import petab_rows as read_table
 
 __all__ = [
     "Problem",
     "ensemble_from_profiles",
     "ensemble_from_runs",
     "ensemble_from_sample",
+    "formula_mathml",
+    "read_manifest",
+    "read_table",
+    "render",
 ]
 
 

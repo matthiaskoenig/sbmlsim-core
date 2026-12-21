@@ -86,6 +86,7 @@
 //! xoshiro256++, not from PCG64. The draws are held to their distributions, and a seed of a
 //! result from before reproduces it only with the release it was computed with.
 
+pub mod analysis_math;
 pub mod binding;
 pub mod correlation;
 pub mod draws;

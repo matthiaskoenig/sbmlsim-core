@@ -339,6 +339,23 @@ fn element_depth(math: X) -> usize {
     deepest
 }
 
+/// Parse standalone Content MathML or a single expression such as a function's lambda.
+///
+/// # Errors
+/// Returns a read error for malformed XML, unsupported math or excessive nesting.
+pub fn parse_mathml(xml: &str) -> Result<Node, ReadError> {
+    let document = roxmltree::Document::parse(xml).map_err(|error| err(error.to_string()))?;
+    let root = document.root_element();
+    check_ns(root)?;
+    if root.tag_name().name() == "math" {
+        return read_math(root);
+    }
+    if element_depth(root) >= MAX_MATH_DEPTH {
+        return Err(err(format!("MathML exceeds {MAX_MATH_DEPTH} levels")));
+    }
+    expr(root)
+}
+
 /// Reads a `<math>` element: its first element child is the expression. A math nested deeper
 /// than [`MAX_MATH_DEPTH`] elements is refused before it is read.
 pub(crate) fn read_math(math: X) -> Result<Node, ReadError> {

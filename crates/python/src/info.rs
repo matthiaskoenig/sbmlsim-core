@@ -76,3 +76,26 @@ pub(crate) fn validate_sbml<'py>(
 ) -> PyResult<Bound<'py, PyAny>> {
     sbmlutils_core::python::validate(py, sbml, sources, options)
 }
+
+#[pyfunction]
+#[pyo3(signature=(xml, rules, xid, compose, reference=None))]
+pub(crate) fn drive(
+    xml: &str,
+    rules: Vec<(String, String)>,
+    xid: &str,
+    compose: bool,
+    reference: Option<&str>,
+) -> PyResult<(String, Vec<String>)> {
+    sbmlsim_utils::driving::drive(xml, &rules, xid, compose, reference)
+        .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+pub(crate) fn selection_math(
+    math: &str,
+    concentrations: Vec<String>,
+    functions: std::collections::HashMap<String, String>,
+) -> PyResult<String> {
+    sbmlsim_ir::info::selection_math_xml(math, &concentrations, &functions)
+        .map_err(PyValueError::new_err)
+}
