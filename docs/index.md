@@ -150,4 +150,5 @@ sbmlsim-core has no publication of its own. When you use it, please cite the sta
 - SUNDIALS, whose CVODES and IDA integrate every simulation: [Hindmarsh et al. 2005](references.md#hindmarsh2005), [Gardner et al. 2022](references.md#gardner2022); with forward sensitivities also [Serban and Hindmarsh 2005](references.md#serban2005).
 - PEtab, when you run PEtab problems: [Schmiester et al. 2021](references.md#schmiester2021) and, for PEtab v2, [Pathirana et al. 2026a](references.md#pathirana2026a); for a model selection PEtab Select, [Pathirana et al. 2026b](references.md#pathirana2026b).
 - sbmlsim, when you run sbmlsim-core through it: [sbmlsim](references.md#sbmlsim).
+- basin, when you fit with an optimizer of basin (every optimizer but the trust region and the differential evolution): [Larsson 2026](references.md#larsson2026) and the software, [basin 4.2.0](references.md#basin) ([github.com/jolars/basin](https://github.com/jolars/basin)).
 - The methods of the analyses you run, such as the optimizer of a fit, the sampler of a posterior or the design and estimator of a sensitivity analysis, as their pages cite them.

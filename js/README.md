@@ -40,7 +40,7 @@ npm install sbmlsim-core
 or import the modules from a CDN, which serves them with the headers every origin may read:
 
 ```js
-import { createPanelEndpoint } from "https://cdn.jsdelivr.net/npm/sbmlsim-core@0.100.0/panels.mjs";
+import { createPanelEndpoint } from "https://cdn.jsdelivr.net/npm/sbmlsim-core@0.101.0/panels.mjs";
 ```
 
 A pool started from a module of another origin starts its workers through a module of the page's own origin, so the CDN works for the workers as well. The engine needs fixed-width SIMD of WebAssembly: Chrome 91, Firefox 89, Safari 16.4 or newer, Node 20 or newer.
@@ -187,7 +187,7 @@ A refused spec raises a `PlotError` (`path: what is wrong`) and the `Plot` stays
 <!-- the IIFE build of sbmlsim-web, a release with registerEndpoint -->
 <script src="sbmlsim-web.iife.js"></script>
 <script type="module">
-  import { createPanelEndpoint } from "https://cdn.jsdelivr.net/npm/sbmlsim-core@0.100.0/panels.mjs";
+  import { createPanelEndpoint } from "https://cdn.jsdelivr.net/npm/sbmlsim-core@0.101.0/panels.mjs";
 
   sbmlsimWeb.registerEndpoint(
     "local:glimepiride",
@@ -203,7 +203,7 @@ The [glimepiride app](https://matthiaskoenig.github.io/sbmlsim-web/examples/glim
 
 ## Dependencies
 
-The package has no runtime dependencies of npm: it is plain ES modules and the WebAssembly modules of `runtime/`. `engine.wasm` contains [SUNDIALS](https://github.com/LLNL/sundials) 7.9.0 (CVODES, IDA; BSD-3-Clause) and AMD 3.3.4 of [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) 7.14.1 (BSD-3-Clause, ported to Rust), the ordering of its own sparse direct solver (MIT); `compiler.wasm` contains the optimizers of [basin](https://github.com/jolars/basin) 4.1.0 (MIT OR Apache-2.0) for the fits of a page; `plot.wasm` contains [charton](https://github.com/wangjiawen2013/charton) 0.9.2 (Apache-2.0); `mathlib.wasm`, the math of the models, contains [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) 0.2.16 (MIT). `runtime/THIRD_PARTY.md` has their notices and license texts; the README of the repository lists [every third-party crate of the modules with its license](https://github.com/matthiaskoenig/sbmlsim-core#licenses-of-every-third-party-crate).
+The package has no runtime dependencies of npm: it is plain ES modules and the WebAssembly modules of `runtime/`. `engine.wasm` contains [SUNDIALS](https://github.com/LLNL/sundials) 7.9.0 (CVODES, IDA; BSD-3-Clause) and AMD 3.3.4 of [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) 7.14.1 (BSD-3-Clause, ported to Rust), the ordering of its own sparse direct solver (MIT); `compiler.wasm` contains the optimizers of [basin](https://github.com/jolars/basin) [4.2.0](https://github.com/jolars/basin/releases/tag/v4.2.0) (MIT OR Apache-2.0) for the fits of a page; `plot.wasm` contains [charton](https://github.com/wangjiawen2013/charton) 0.9.2 (Apache-2.0); `mathlib.wasm`, the math of the models, contains [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) 0.2.16 (MIT). `runtime/THIRD_PARTY.md` has their notices and license texts; the README of the repository lists [every third-party crate of the modules with its license](https://github.com/matthiaskoenig/sbmlsim-core#licenses-of-every-third-party-crate).
 
 ## License
 
