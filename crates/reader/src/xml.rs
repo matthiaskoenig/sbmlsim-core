@@ -588,6 +588,11 @@ fn render_fragment(
 
 /// Whether the start tag declares this namespace rather than inheriting it.
 pub fn explicit_namespace(node: Node, prefix: Option<&str>) -> bool {
+    namespace_declaration(node, prefix).is_some()
+}
+
+/// Locate the declaration on this start tag, excluding inherited bindings.
+pub fn namespace_declaration(node: Node, prefix: Option<&str>) -> Option<std::ops::Range<usize>> {
     let source = &node.document().input_text()[node.range()];
     let bytes = source.as_bytes();
     let mut i = 1;
@@ -606,9 +611,7 @@ pub fn explicit_namespace(node: Node, prefix: Option<&str>) -> bool {
             i += 1;
         }
         let name = &source[start..i];
-        if prefix.map_or(name == "xmlns", |p| name.strip_prefix("xmlns:") == Some(p)) {
-            return true;
-        }
+        let matched = prefix.map_or(name == "xmlns", |p| name.strip_prefix("xmlns:") == Some(p));
         while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'=') {
             i += 1;
         }
@@ -621,8 +624,12 @@ pub fn explicit_namespace(node: Node, prefix: Option<&str>) -> bool {
             i += 1;
         }
         i += 1;
+        if matched {
+            let offset = node.range().start;
+            return Some(offset + start..offset + i);
+        }
     }
-    false
+    None
 }
 
 /// XMLNode-style mixed content uses an output state rather than structural depth.

@@ -100,7 +100,7 @@ fn model_value(
     Ok(Some(result))
 }
 
-/// An immutable Level 3 snapshot. Edits produce a new document.
+/// An immutable SBML snapshot. Edits produce a new document.
 #[pyclass(name = "Document", frozen)]
 struct PyDocument(core::Document);
 

@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use sbmlsim_sbml::math::{Node, Op, to_mathml};
+use sbmlsim_sbml::math::{Node, Op, parse_mathml, to_mathml};
 use sbmlsim_sbml::{Document, FunctionDefinition, Rule};
 use serde::Serialize;
 
@@ -208,21 +208,41 @@ fn substituted(node: &Node, values: &HashMap<&str, &Node>) -> Node {
 /// A math with every call of a function definition replaced by its body with the arguments
 /// substituted (`SBMLTransforms.replaceFD`, also for the calls in the bodies); a call of no
 /// function definition stays a call.
-fn expanded(node: &Node, functions: &[FunctionDefinition], depth: usize) -> Node {
-    match node {
+fn expanded(
+    node: &Node,
+    functions: &[FunctionDefinition],
+    active: &mut Vec<String>,
+) -> Result<Node, String> {
+    Ok(match node {
         Node::Apply { op, args } => {
-            let args: Vec<Node> = args.iter().map(|a| expanded(a, functions, depth)).collect();
+            let args = args
+                .iter()
+                .map(|arg| expanded(arg, functions, active))
+                .collect::<Result<Vec<_>, _>>()?;
             if let Op::Function(name) = op
-                && depth < 64
                 && let Some(Node::Lambda { params, body }) = functions
                     .iter()
                     .find(|f| &f.id == name)
                     .and_then(|f| f.math.as_ref())
-                && params.len() == args.len()
             {
-                let values: HashMap<&str, &Node> =
-                    params.iter().map(String::as_str).zip(args.iter()).collect();
-                return expanded(&substituted(body, &values), functions, depth + 1);
+                if active.contains(name) {
+                    return Err(format!("Recursive function '{name}'."));
+                }
+                if active.len() >= 64 {
+                    return Err(format!("Too many nested calls at function '{name}'."));
+                }
+                if params.len() != args.len() {
+                    return Err(format!(
+                        "Function '{name}' expects {} arguments, got {}.",
+                        params.len(),
+                        args.len()
+                    ));
+                }
+                let values = params.iter().map(String::as_str).zip(&args).collect();
+                active.push(name.clone());
+                let result = expanded(&substituted(body, &values), functions, active);
+                active.pop();
+                return result;
             }
             Node::Apply {
                 op: op.clone(),
@@ -232,14 +252,20 @@ fn expanded(node: &Node, functions: &[FunctionDefinition], depth: usize) -> Node
         Node::Piecewise { pieces, otherwise } => Node::Piecewise {
             pieces: pieces
                 .iter()
-                .map(|(v, c)| (expanded(v, functions, depth), expanded(c, functions, depth)))
-                .collect(),
+                .map(|(value, condition)| {
+                    Ok((
+                        expanded(value, functions, active)?,
+                        expanded(condition, functions, active)?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?,
             otherwise: otherwise
                 .as_deref()
-                .map(|o| Box::new(expanded(o, functions, depth))),
+                .map(|other| expanded(other, functions, active).map(Box::new))
+                .transpose()?,
         },
         other => other.clone(),
-    }
+    })
 }
 
 /// A math with a species of a concentration as its concentration `[S]`.
@@ -280,7 +306,40 @@ fn selection_math(
     concentrations: &[&str],
     functions: &[FunctionDefinition],
 ) -> Option<String> {
-    math.map(|m| to_mathml(&of_selections(&expanded(m, functions, 0), concentrations)))
+    math.map(|m| {
+        // Model inspection also reports invalid models. Retain the call in that case.
+        let expanded = expanded(m, functions, &mut Vec::new());
+        to_mathml(&of_selections(
+            expanded.as_ref().unwrap_or(m),
+            concentrations,
+        ))
+    })
+}
+
+/// Convert a standalone expression to selection MathML using the event reader's semantics.
+///
+/// # Errors
+/// Malformed MathML, a definition without a lambda or an invalid function call.
+pub fn selection_math_xml(
+    math: &str,
+    concentrations: &[String],
+    functions: &HashMap<String, String>,
+) -> Result<String, String> {
+    let expression = parse_mathml(math).map_err(|error| error.to_string())?;
+    let mut definitions = Vec::with_capacity(functions.len());
+    for (id, xml) in functions {
+        let lambda = parse_mathml(xml).map_err(|error| format!("Function '{id}': {error}"))?;
+        if !matches!(lambda, Node::Lambda { .. }) {
+            return Err(format!("Function '{id}' has no MathML lambda body."));
+        }
+        definitions.push(FunctionDefinition {
+            id: id.clone(),
+            math: Some(lambda),
+        });
+    }
+    let expanded = expanded(&expression, &definitions, &mut Vec::new())?;
+    let concentrations: Vec<_> = concentrations.iter().map(String::as_str).collect();
+    Ok(to_mathml(&of_selections(&expanded, &concentrations)))
 }
 
 /// What sbmlsim reads of the model of a document, see the module.

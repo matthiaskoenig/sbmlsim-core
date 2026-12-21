@@ -15,6 +15,7 @@
 //! of the row of every log-normal prior.
 
 use sbmlsim_fit::{CorrelationRequest, PriorKind, PriorRequest};
+use sbmlsim_petab::{Prior as PetabPrior, PriorKind as PetabKind};
 
 use crate::FitProblemError;
 use crate::document::{FitProblem, Objective, Parameter};
@@ -55,7 +56,8 @@ fn gammaln(x: f64) -> f64 {
     libm::lgamma_r(x).0
 }
 
-/// A prior of PEtab as the distributions of PEtab evaluate it.
+/// Preserve the rounding of historical fit/1 requests. In the upper tail,
+/// subtracting two CDFs loses precision, so use PEtab's log density directly.
 struct Distribution {
     kind: PriorKind,
     first: f64,
@@ -64,10 +66,12 @@ struct Distribution {
     upper: f64,
     /// `1 / (cdf(upper) - cdf(lower))` of the transformed distribution.
     normalizer: f64,
+    upper_tail: Option<PetabPrior>,
 }
 
 impl Distribution {
-    fn new(kind: PriorKind, parameters: &[f64], lower: f64, upper: f64) -> Option<Distribution> {
+    fn new(name: &str, parameters: &[f64], lower: f64, upper: f64) -> Option<Distribution> {
+        let kind = kind_of(name)?;
         if parameters.len() != kind.arity() {
             return None;
         }
@@ -78,10 +82,17 @@ impl Distribution {
             lower,
             upper,
             normalizer: 1.0,
+            upper_tail: None,
         };
         if lower != f64::NEG_INFINITY || upper != f64::INFINITY {
-            distribution.normalizer =
-                1.0 / (distribution.cdf_transformed(upper) - distribution.cdf_transformed(lower));
+            let below = distribution.cdf_transformed(lower);
+            if below > 0.5 {
+                let kind = PetabKind::from_name(name)?;
+                distribution.upper_tail =
+                    Some(PetabPrior::new(kind, parameters.to_vec(), lower, upper).ok()?);
+            } else {
+                distribution.normalizer = 1.0 / (distribution.cdf_transformed(upper) - below);
+            }
         }
         Some(distribution)
     }
@@ -206,6 +217,9 @@ impl Distribution {
     fn log_density(&self, x: f64) -> f64 {
         if !(x >= self.lower && x <= self.upper) {
             return f64::NEG_INFINITY;
+        }
+        if let Some(prior) = &self.upper_tail {
+            return prior.log_density(x);
         }
         let density = if self.logarithmic() {
             if x > 0.0 {
@@ -380,6 +394,9 @@ fn offset_of(distribution: &Distribution, parameters: &[f64], lower: f64, upper:
 
 /// The logarithm of the mass of a prior between the bounds, sbmlsim's `_normalizer_of`.
 fn normalizer_of(distribution: &Distribution, lower: f64, upper: f64) -> Option<f64> {
+    if let Some(prior) = &distribution.upper_tail {
+        return Some(prior.log_mass);
+    }
     for value in [distribution.median(), 0.5 * (lower + upper)] {
         if !(lower <= value && value <= upper) {
             continue;
@@ -436,6 +453,22 @@ fn lower_inverse(l: &[Vec<f64>]) -> Vec<Vec<f64>> {
     x
 }
 
+/// Inverse Cholesky factor and log determinant of the factor for whitening priors.
+/// Returns `None` if the correlation matrix is not finite, square and positive definite.
+#[must_use]
+pub fn prior_whitening(matrix: &[Vec<f64>]) -> Option<(Vec<Vec<f64>>, f64)> {
+    if matrix.is_empty()
+        || matrix
+            .iter()
+            .any(|r| r.len() != matrix.len() || !r.iter().all(|v| v.is_finite()))
+    {
+        return None;
+    }
+    let factor = cholesky(matrix)?;
+    let log_det = sbmlsim_stats::numpy::numpy_sum(factor.len(), |i| libm::log(factor[i][i]));
+    Some((lower_inverse(&factor), log_det))
+}
+
 /// The priors of a request and its correlated priors, see the module; none for a problem
 /// which is not a posterior.
 ///
@@ -473,10 +506,10 @@ pub(crate) fn priors_of(
                 prior.distribution, parameter.id
             ))
         };
-        let kind = kind_of(&prior.distribution).ok_or_else(refused)?;
         let (lower, upper) = (parameter.lower, parameter.upper);
-        let distribution =
-            Distribution::new(kind, &prior.parameters, lower, upper).ok_or_else(refused)?;
+        let distribution = Distribution::new(&prior.distribution, &prior.parameters, lower, upper)
+            .ok_or_else(refused)?;
+        let kind = distribution.kind;
         let offset = offset_of(&distribution, &prior.parameters, lower, upper);
         let normalizer = normalizer_of(&distribution, lower, upper).ok_or_else(refused)?;
         let factor = factors[index];
@@ -665,10 +698,13 @@ impl JointPrior {
                     prior.distribution, parameter.id
                 ))
             };
-            let kind = kind_of(&prior.distribution).ok_or_else(refused)?;
-            let distribution =
-                Distribution::new(kind, &prior.parameters, parameter.lower, parameter.upper)
-                    .ok_or_else(refused)?;
+            let distribution = Distribution::new(
+                &prior.distribution,
+                &prior.parameters,
+                parameter.lower,
+                parameter.upper,
+            )
+            .ok_or_else(refused)?;
             independent.push((index, distribution));
         }
         Ok(JointPrior {
@@ -713,5 +749,18 @@ impl JointPrior {
                 - constant;
         }
         total
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_request_and_petab_agree_in_the_upper_tail() {
+        let fit = Distribution::new("normal", &[0.0, 1.0], 9.0, 10.0).unwrap();
+        let petab = PetabPrior::new(PetabKind::Normal, vec![0.0, 1.0], 9.0, 10.0).unwrap();
+        assert_eq!(fit.log_density(9.5), petab.log_density(9.5));
+        assert_eq!(normalizer_of(&fit, 9.0, 10.0), Some(petab.log_mass));
     }
 }

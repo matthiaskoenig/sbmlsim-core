@@ -45,6 +45,7 @@ pub mod analyses;
 #[cfg(feature = "burn")]
 pub mod burn;
 pub mod ensemble;
+pub mod exchange;
 pub mod hierarchical;
 pub mod likelihood;
 pub mod math;

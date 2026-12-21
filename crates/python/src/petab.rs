@@ -1225,3 +1225,36 @@ fn model_space_file(path: &Bound<'_, PyAny>) -> PyResult<sbmlsim_petab::select::
     })?;
     sbmlsim_petab::select::ModelSpace::from_tsv(&text).map_err(petab_error)
 }
+
+/// Parse a PEtab TSV file into named rows without compiling a simulation.
+#[pyfunction]
+pub(crate) fn petab_rows(
+    file: &str,
+    text: &str,
+) -> PyResult<Vec<std::collections::BTreeMap<String, String>>> {
+    sbmlsim_petab::exchange::rows(file, text).map_err(PyValueError::new_err)
+}
+
+/// Generate PEtab v2 YAML and TSV texts, preserving extension metadata.
+#[pyfunction]
+pub(crate) fn petab_render(
+    config: &Bound<'_, PyAny>,
+    tables: &Bound<'_, PyAny>,
+) -> PyResult<(String, std::collections::BTreeMap<String, String>)> {
+    let config = from_python(Some(config), "PEtab configuration")?;
+    let tables = from_python(Some(tables), "PEtab tables")?;
+    sbmlsim_petab::exchange::render(&config, tables).map_err(PyValueError::new_err)
+}
+
+/// Convert PEtab math to Content MathML using the compiler's parser.
+#[pyfunction]
+pub(crate) fn petab_formula_mathml(formula: &str) -> PyResult<String> {
+    sbmlsim_petab::exchange::formula_mathml(formula).map_err(PyValueError::new_err)
+}
+
+/// Read PEtab YAML, retaining extension settings and model locations.
+#[pyfunction]
+pub(crate) fn petab_manifest<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+    let value = sbmlsim_petab::exchange::manifest(text).map_err(PyValueError::new_err)?;
+    to_python(py, &value)
+}

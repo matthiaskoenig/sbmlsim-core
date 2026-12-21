@@ -106,6 +106,29 @@ def slow_problem(runtime: Runtime | None) -> petab.Problem:
     )
 
 
+def test_edit_exchange_and_evaluate() -> None:
+    """An edited PEtab table is immediately consumable by the native compiler."""
+    source = files()
+    config = petab.read_manifest(source["problem.yaml"].decode())
+    tables = {
+        name: petab.read_table(name, data.decode())
+        for name, data in source.items()
+        if name.endswith(".tsv")
+    }
+    tables["parameters.tsv"][0]["nominalValue"] = "0.3"
+    manifest, written = petab.render(config, tables)
+    updated = {
+        "problem.yaml": manifest.encode(),
+        "model.xml": source["model.xml"],
+        **{name: text.encode() for name, text in written.items()},
+    }
+    problem = petab.Problem.from_files(
+        updated, "problem.yaml", relative_tolerance=1e-10
+    )
+    assert problem.nominal == [0.3]
+    assert problem.evaluate()["chi2"] == pytest.approx(0.0, abs=1e-10)
+
+
 def test_a_problem_is_evaluated_at_its_nominal_values() -> None:
     problem = petab.Problem.from_files(
         files(), "problem.yaml", relative_tolerance=1e-10, absolute_tolerance=1e-12

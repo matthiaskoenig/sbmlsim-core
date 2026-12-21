@@ -70,3 +70,13 @@ fn check_math_ranges_in_the_final_tree() {
             .unwrap();
     assert!(build::write(&model).is_err());
 }
+
+#[test]
+fn level_two_snapshots_preserve_xml_without_applying_level_three_operations() {
+    let xml = r#"<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4"><model/></sbml>"#;
+    let document = Document::parse(xml.into()).unwrap();
+    assert_eq!(document.xml(), xml);
+    assert!(document.decode().is_err());
+    assert!(document.edit(&[]).is_err());
+    assert!(Document::parse(xml.replace("version4", "version3")).is_err());
+}

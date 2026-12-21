@@ -104,4 +104,5 @@ pub use optimizer::{
     DE_POPSIZE, FitAlgorithm, FitOptions, FitRun, LEAST_SQUARES_TOLERANCE, check_fit_options,
     default_diff_step, default_tolerance, fit_run,
 };
+pub use priors::prior_whitening;
 pub use starts::{MIN_BOUND, Sampling, StartParameter, create_samples, start_parameters};

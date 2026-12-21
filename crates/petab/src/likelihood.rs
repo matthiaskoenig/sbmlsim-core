@@ -270,7 +270,7 @@ impl Prior {
         if lower == low && upper == high {
             return 0.0;
         }
-        if lower >= upper {
+        if self.lower.is_nan() || self.upper.is_nan() || lower >= upper {
             return f64::NEG_INFINITY;
         }
         // the tails cut away, each exact where it is small
@@ -278,6 +278,9 @@ impl Prior {
         let above = if upper == high { 0.0 } else { self.sf(upper) };
         if below + above < 0.5 {
             libm::log1p(-(below + above))
+        } else if below > 0.5 {
+            // In the upper tail both CDFs can round to one.
+            libm::log(self.sf(lower) - above)
         } else {
             libm::log(self.cdf(upper) - self.cdf(lower))
         }
@@ -404,6 +407,12 @@ impl Prior {
                 let z = (x - p[0]) / p[1];
                 -0.5 * z * z - libm::log(p[1]) - LN_SQRT_2PI
             }
+            PriorKind::LogNormal if x == 0.0 => f64::NEG_INFINITY,
+            PriorKind::LogLaplace if x == 0.0 => match p[1].total_cmp(&1.0) {
+                std::cmp::Ordering::Less => f64::NEG_INFINITY,
+                std::cmp::Ordering::Equal => -std::f64::consts::LN_2 - p[0],
+                std::cmp::Ordering::Greater => f64::INFINITY,
+            },
             PriorKind::LogNormal => {
                 let z = (libm::log(x) - p[0]) / p[1];
                 -0.5 * z * z - libm::log(p[1]) - LN_SQRT_2PI - libm::log(x)
@@ -569,6 +578,13 @@ mod tests {
         assert!((gamma_p(1.0, 0.7) - (1.0 - (-0.7f64).exp())).abs() < 1e-15);
         assert!((gamma_p(3.0, 2.0) - (1.0 - 5.0 * (-2.0f64).exp())).abs() < 1e-15);
         assert!((gamma_q(3.0, 20.0) - 221.0 * (-20.0f64).exp()).abs() < 1e-20);
+    }
+
+    #[test]
+    fn truncated_normal_in_the_upper_tail() {
+        let right = Prior::new(PriorKind::Normal, vec![0.0, 1.0], 9.0, 10.0).unwrap();
+        let left = Prior::new(PriorKind::Normal, vec![0.0, 1.0], -10.0, -9.0).unwrap();
+        assert_eq!(right.log_density(9.5), left.log_density(-9.5));
     }
 
     #[test]

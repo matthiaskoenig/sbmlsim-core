@@ -63,6 +63,8 @@ mod allocator {
     pub const NAME: &str = "system";
 }
 
+mod analysis_math;
+mod augment;
 #[cfg(feature = "burn")]
 mod burn;
 mod chaos;
@@ -72,9 +74,11 @@ mod fit;
 mod fitplots;
 mod fitproblem;
 mod info;
+mod network_edit;
 mod ode;
 mod petab;
 mod plot;
+mod priors;
 mod runtime;
 mod sampling;
 mod scan;
@@ -177,6 +181,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(runtime::fit_models, m)?)?;
     m.add_function(wrap_pyfunction!(runtime::fit_problem_of_models, m)?)?;
     m.add_class::<petab::PetabProblemPy>()?;
+    m.add_function(wrap_pyfunction!(petab::petab_manifest, m)?)?;
+    m.add_function(wrap_pyfunction!(petab::petab_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(petab::petab_render, m)?)?;
+    m.add_function(wrap_pyfunction!(petab::petab_formula_mathml, m)?)?;
     m.add_class::<units::UnitRegistry>()?;
     m.add("ODE_CONTRACT", sbmlsim_ode::ODE_CONTRACT)?;
     m.add_class::<ode::EquationSystem>()?;
@@ -186,6 +194,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sciml::sciml_layer, m)?)?;
     let sbml = PyModule::new(m.py(), "sbml")?;
     sbmlutils_core::python::register(&sbml)?;
+    network_edit::register(&sbml)?;
+    augment::register(&sbml)?;
+    sbml.add_function(wrap_pyfunction!(info::drive, &sbml)?)?;
+    sbml.add_function(wrap_pyfunction!(info::selection_math, &sbml)?)?;
     m.add_submodule(&sbml)?;
     m.add_function(wrap_pyfunction!(info::validate_sbml, m)?)?;
     m.add_function(wrap_pyfunction!(info::model_info, m)?)?;
@@ -213,6 +225,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(thin::thin_kept_points, m)?)?;
     // the statistics of the analyses, `sbmlsim_core.stats`
     stats::register(m)?;
+    priors::register(m)?;
+    analysis_math::register(m)?;
     // the distributions, the grammar of distrib and the domains, `sbmlsim_core.sampling`
     sampling::register(m)?;
     // the propagation of uncertainty and the moments of an uncertain value,
