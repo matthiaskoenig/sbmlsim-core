@@ -330,6 +330,7 @@ export async function createPool({
             settle(job, null, message.nValues, false);
           } else if (message.type === "result") {
             const table = { columns: message.columns, nRows: message.nRows, values: message.values };
+            if (message.sensitivities !== undefined) table.sensitivities = message.sensitivities;
             if (message.rootGuard !== undefined) table.rootGuard = message.rootGuard;
             settle(job, null, table, false);
           } else {

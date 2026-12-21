@@ -77,7 +77,7 @@ The options of `from_yaml` and `from_files`:
 - They are `NaN` for an experiment that failed or refused sensitivities (algebraic rules, delays), which `failures` names.
 - An experiment whose sensitivities fail to integrate, or are not finite, where its simulation succeeds takes the central differences of its simulated values instead, as the jacobian of a fit does ([the jacobian of a step](fitting.md#the-jacobian-of-a-step)): over a step of `1e-3` of the search scale of each parameter, one-sided at a bound. Its `simulated` values are those of its simulation, and `fallbacks` counts such experiments (`SensitivityEvaluation::fallbacks` in Rust names them).
 - For a parameter on another scale apply the chain rule, e.g. multiply by `value * ln(10)` for `log10`.
-- pyPESTO's `SbmlsimPredictor` reads its outputs off one such evaluation. `engine.wasm` has no sensitivities.
+- pyPESTO's `SbmlsimPredictor` reads its outputs off one such evaluation.
 
 ### Rust
 
@@ -550,7 +550,7 @@ const problem = await openPetab({ compiler, runtime, files }); // {name: text or
 const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 ```
 
-`problem.fit()` fits in a page (feature `fit` of `sbmlsim-wasm`, on by default) through `petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, see [`sbmlsim_fit::Asking`](fitting.md#a-fit-whose-host-simulates). Its Jacobian is finite differences. A hierarchical fit (`"hierarchical": true` of `petab_fit_open`) takes the inner parameters of its optimum from the evaluation of that point, the one its objective is of (it asks for the simulations of the optimum once more only where it does not remember them), and its `done` names them in `inner_parameters`; a fit which ends where a condition of an inner measurement fails to integrate has no inner parameters there and is a failed run of that error (natively `fit_hierarchical` refuses it); driven by the native engine it is the hierarchical fit of the batch to the bit (`crates/petab/tests/hierarchical.rs`). See [JavaScript](javascript.md#petab-problems) for the interface.
+`problem.fit()` fits in a page (feature `fit` of `sbmlsim-wasm`, on by default) through `petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, see [`sbmlsim_fit::Asking`](fitting.md#a-fit-whose-host-simulates). It defaults to forward differences and supports `problem.fit({ jacobian: "sensitivities" })`. A hierarchical fit (`"hierarchical": true` of `petab_fit_open`) takes the inner parameters of its optimum from the evaluation of that point, the one its objective is of (it asks for the simulations of the optimum once more only where it does not remember them), and its `done` names them in `inner_parameters`; a fit which ends where a condition of an inner measurement fails to integrate has no inner parameters there and is a failed run of that error (natively `fit_hierarchical` refuses it); driven by the native engine it is the hierarchical fit of the batch to the bit (`crates/petab/tests/hierarchical.rs`). See [JavaScript](javascript.md#petab-problems) for the interface.
 
 ## PEtab SciML
 
@@ -560,6 +560,5 @@ For hybrid models, see [PEtab SciML](petab_sciml.md). The guide covers fitting i
 
 - models other than SBML (the PySB cases of the test suite), and PEtab v1 problems, which have to be converted first (`petab.v2.petab1to2`);
 - the fit of a posterior without a maximum, see [the fit](#the-fit);
-- sensitivities in a page, so a page fit uses finite differences;
 - inner parameters of a hierarchical fit other than offsets, scalings and sigmas of a normal noise (pyPESTO's ordinal, semiquantitative and censored data);
 - the FAMoS search of petab-select and start models outside a model space, see [Model selection](selection.md#the-tests-and-what-is-not-supported).

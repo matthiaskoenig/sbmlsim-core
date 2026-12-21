@@ -1595,6 +1595,10 @@ struct Point {
     /// The parameters of the fit and then the targets of its derived values, the varying
     /// targets of the request, see [`Point::values`].
     varying: Vec<String>,
+    /// Sensitivity scales in the original parameter order, including fixed profile parameters.
+    linear_targets: Vec<String>,
+    /// Expected layout for a host sensitivity table, known when the start integrated.
+    sensitivity_layout: Option<(usize, Vec<String>)>,
     /// The request prepared with those varying targets on the batch; `None` for a problem whose
     /// tables a host hands in ([`Opening::resolve`]).
     #[cfg(feature = "native")]
@@ -2939,13 +2943,12 @@ impl Opening {
 
     /// The problem of the definition, its curves resolved against the tables of
     /// [`Opening::simulations`], one per condition in their order, without the batch: its
-    /// evaluations are computed from the tables a host hands in ([`crate::Asking`]), and its
-    /// jacobian is the one of the finite differences.
+    /// evaluations are computed from the tables a host hands in ([`crate::Asking`]), with the
+    /// requested sensitivities or forward differences.
     ///
     /// # Errors
     ///
-    /// If the tables are not one per condition, if the definition asks for the jacobian of the
-    /// sensitivities, which a table a host hands in does not carry, or if a curve does not fit
+    /// If the tables are not one per condition, if the definition asks for central differences, or if a curve does not fit
     /// the table of its condition (its column, its times or its noise).
     pub fn resolve(self, tables: &[SimulationResult]) -> Result<Problem, FitError> {
         let tables: Vec<Option<SimulationResult>> = tables.iter().cloned().map(Some).collect();
@@ -2968,24 +2971,13 @@ impl Opening {
                 tables.len()
             )));
         }
-        match self.jacobian.resolved() {
-            JacobianChoice::Sensitivities => {
-                return Err(FitError::Request(
-                    "asks for the sensitivities, which the tables of a host do not carry: a \
-                     fit whose simulations a host runs takes the finite differences"
-                        .to_string(),
-                ));
-            }
-            JacobianChoice::CentralDifferences => {
-                return Err(FitError::Request(
-                    "asks for the central differences: a fit whose simulations a host runs \
-                     takes the forward differences"
-                        .to_string(),
-                ));
-            }
-            _ => {}
+        let jacobian = self.jacobian.resolved();
+        if jacobian == JacobianChoice::CentralDifferences {
+            return Err(FitError::Request(
+                "a host fit supports forward differences or sensitivities instead of central differences".to_string(),
+            ));
         }
-        self.assemble(tables, JacobianChoice::DifferenceQuotient, None)
+        self.assemble(tables, jacobian, None)
     }
 
     /// The problem of the definition, its curves resolved against the tables of its
@@ -3045,6 +3037,15 @@ impl Opening {
         {
             points.push(Point {
                 request: condition.request.clone(),
+                linear_targets: if jacobian == JacobianChoice::Sensitivities {
+                    linear_targets(&varying, &parameters, &condition.derived)
+                } else {
+                    Vec::new()
+                },
+                sensitivity_layout: table
+                    .as_ref()
+                    .filter(|_| jacobian == JacobianChoice::Sensitivities)
+                    .map(|table| (table.n_rows, table.columns.clone())),
                 varying,
                 #[cfg(feature = "native")]
                 prepared: prepared[at].take(),
@@ -4139,6 +4140,119 @@ impl Problem {
         }
     }
 
+    pub(crate) fn sensitive_simulation(&self, condition: usize, values: &[f64]) -> Simulation {
+        let mut simulation = self.simulation(condition, values);
+        let point = &self.points[condition];
+        simulation.request.sensitivities.clone_from(&point.varying);
+        simulation
+            .request
+            .linear_sensitivities
+            .clone_from(&point.linear_targets);
+        simulation
+    }
+
+    fn sensitivity_factors(&self, x: &[f64]) -> Vec<Option<(usize, f64)>> {
+        self.slots
+            .iter()
+            .map(|slot| match slot {
+                Slot::Free { at, scale } => Some((*at, scale.derivative(x[*at]))),
+                Slot::Fixed(_) => None,
+            })
+            .collect()
+    }
+
+    fn write_blocks(&self, jacobian: &mut [f64], blocks: &[Option<Vec<f64>>], k: usize) {
+        for (point, block) in self.points.iter().zip(blocks) {
+            if let Some(block) = block {
+                point.write_block(jacobian, block, k);
+            }
+        }
+        for curve in self.interpolated.iter() {
+            curve.write_block(jacobian, &self.points, blocks, k);
+        }
+    }
+
+    fn apply_loss_derivative(&self, jacobian: &mut [f64], residuals: &[f64], k: usize) {
+        if let Some(loss) = self.loss {
+            // the chain rule of the loss: a row of a curve times the derivative of the loss at
+            // its residual before the loss
+            let at = self.priors_at();
+            for (row, residual) in residuals[..at].iter().enumerate() {
+                let derivative = loss.derivative(*residual);
+                for entry in &mut jacobian[row * k..(row + 1) * k] {
+                    *entry *= derivative;
+                }
+            }
+        }
+    }
+
+    /// The residuals and Jacobian from one table per condition. A failed
+    /// integration or a nonfinite derivative calls for finite differences.
+    pub(crate) fn host_sensitivities(
+        &self,
+        x: &[f64],
+        tables: Vec<Result<SimulationResult, EngineError>>,
+    ) -> Result<Option<HostDerivatives>, FitError> {
+        let k = self.free.len();
+        let values = self.values(x);
+        let factors = self.sensitivity_factors(x);
+        let mut outputs = Vec::with_capacity(self.points.len());
+        let mut blocks = Vec::with_capacity(self.points.len());
+        let mut fallback = false;
+        for (point, result) in self.points.iter().zip(tables) {
+            let table = match result {
+                Ok(table) => table,
+                Err(EngineError::Integration { .. }) => {
+                    fallback = true;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if table.n_rows.checked_mul(table.columns.len()) != Some(table.values.len())
+                || point
+                    .sensitivity_layout
+                    .as_ref()
+                    .is_some_and(|(rows, columns)| {
+                        *rows != table.n_rows || columns != &table.columns
+                    })
+                || !table.sensitivities.as_ref().is_some_and(|s| {
+                    s.parameters == point.varying
+                        && table.values.len().checked_mul(point.varying.len())
+                            == Some(s.values.len())
+                })
+            {
+                return Err(FitError::Request(
+                    "missing or inconsistent sensitivity table".to_string(),
+                ));
+            }
+            let output = point.residuals(&table)?;
+            let block = point.block(&table, &point.links(&factors, &values), k)?;
+            fallback |=
+                block.iter().any(|v| !v.is_finite()) && output.iter().all(|v| v.is_finite());
+            blocks.push(Some(block));
+            outputs.push(Some(output));
+        }
+        if fallback {
+            return Ok(None);
+        }
+        let mut jacobian = vec![0.0; self.n_residuals * k];
+        self.priors
+            .write_block(&mut jacobian[self.priors_at() * k..], &values, &factors, k);
+        self.write_blocks(&mut jacobian, &blocks, k);
+        let mut residuals = self.residuals_of(&values, &outputs);
+        let solution = self.inner.as_ref().and_then(|inner| {
+            let solution = (!inner.failed(&outputs)).then(|| inner.solve(&residuals));
+            inner.profile_jacobian(solution.as_ref(), &mut jacobian, k);
+            solution
+        });
+        self.apply_loss_derivative(&mut jacobian, &residuals, k);
+        self.finish_solved(&values, &mut residuals, &outputs, solution.as_ref());
+        Ok(Some(HostDerivatives {
+            residuals,
+            jacobian,
+        }))
+    }
+
     /// The varying targets of every condition and their values at a point of the search space,
     /// the values the host derives for its targets of the host among them (one question of
     /// every condition with such targets): what a condition sets before its initialization at
@@ -4523,14 +4637,7 @@ impl Problem {
     ) -> Result<(Vec<f64>, Option<PointResiduals>, usize), FitError> {
         let k = self.free.len();
         let values = self.values(x);
-        let factors: Vec<Option<(usize, f64)>> = self
-            .slots
-            .iter()
-            .map(|slot| match slot {
-                Slot::Free { at, scale } => Some((*at, scale.derivative(x[*at]))),
-                Slot::Fixed(_) => None,
-            })
-            .collect();
+        let factors = self.sensitivity_factors(x);
         let shots: Vec<Shot<'_>> = self
             .points
             .iter()
@@ -4614,14 +4721,7 @@ impl Problem {
             self.fallbacks
                 .fetch_add(fallbacks as u64, Ordering::Relaxed);
         }
-        for (point, block) in self.points.iter().zip(&blocks) {
-            if let Some(block) = block {
-                point.write_block(&mut jacobian, block, k);
-            }
-        }
-        for curve in self.interpolated.iter() {
-            curve.write_block(&mut jacobian, &self.points, &blocks, k);
-        }
+        self.write_blocks(&mut jacobian, &blocks, k);
         // the optimum of the inner problem of the rows of the inner measurements, which the
         // residuals of the point profile as well
         let mut solution = None;
@@ -4653,16 +4753,8 @@ impl Problem {
             solution = (!inner.failed(&complete)).then(|| inner.solve(&raw));
             inner.profile_jacobian(solution.as_ref(), &mut jacobian, k);
         }
-        if let Some(loss) = self.loss {
-            // the chain rule of the loss: a row of a curve times the derivative of the loss at
-            // its residual before the loss
-            let residuals = self.residuals_of(&values, &outputs);
-            for (row, residual) in residuals[..at].iter().enumerate() {
-                let derivative = loss.derivative(*residual);
-                for entry in &mut jacobian[row * k..(row + 1) * k] {
-                    *entry *= derivative;
-                }
-            }
+        if self.loss.is_some() {
+            self.apply_loss_derivative(&mut jacobian, &self.residuals_of(&values, &outputs), k);
         }
         let residuals = if with_residuals {
             // the outputs of the conditions which failed are `None`, whose rows are
@@ -4973,6 +5065,36 @@ fn models_of(models: &[String], conditions: &[Condition]) -> Result<Vec<usize>, 
     Ok(ats)
 }
 
+/// The same target order and integration scales for a batch and a host.
+fn linear_targets(
+    varying: &[String],
+    parameters: &[Parameter],
+    derived: &[Derived],
+) -> Vec<String> {
+    // a derived value which reads a parameter on its linear scale varies on its linear
+    // scale as well
+    let linear = |k: &usize| parameters[*k].scale == Scale::Lin;
+    parameters
+        .iter()
+        .filter(|parameter| parameter.scale == Scale::Lin)
+        .map(|parameter| &parameter.id)
+        .chain(
+            derived
+                .iter()
+                .filter(|value| {
+                    value.terms.iter().any(|term| linear(&term.parameter))
+                        || value
+                            .form
+                            .as_ref()
+                            .is_some_and(|form| form.parameters().iter().any(linear))
+                })
+                .map(|value| &value.target),
+        )
+        .filter(|id| varying.contains(id))
+        .cloned()
+        .collect()
+}
+
 /// Every condition of a fit prepared with the forward sensitivities of its varying targets,
 /// `varyings` per condition: the targets of the parameters and of its derived values. The
 /// step of the differences along the sensitivity of a parameter searched on its linear scale,
@@ -5003,29 +5125,7 @@ fn sensitive_conditions(
             .expect("this condition already prepared its ordinary request");
         let mut request = condition.request.clone();
         request.sensitivities = varying.to_vec();
-        // a derived value which reads a parameter on its linear scale varies on its linear
-        // scale as well
-        let linear = |k: &usize| parameters[*k].scale == Scale::Lin;
-        request.linear_sensitivities = parameters
-            .iter()
-            .filter(|parameter| parameter.scale == Scale::Lin)
-            .map(|parameter| &parameter.id)
-            .chain(
-                condition
-                    .derived
-                    .iter()
-                    .filter(|value| {
-                        value.terms.iter().any(|term| linear(&term.parameter))
-                            || value
-                                .form
-                                .as_ref()
-                                .is_some_and(|form| form.parameters().iter().any(linear))
-                    })
-                    .map(|value| &value.target),
-            )
-            .filter(|id| varying.contains(id))
-            .cloned()
-            .collect();
+        request.linear_sensitivities = linear_targets(varying, parameters, &condition.derived);
         match instance.prepare(&request, varying) {
             Ok(sensitive) => prepared.push(Some(sensitive)),
             Err(EngineError::Unsupported(message)) => {
@@ -6037,4 +6137,10 @@ fn row_of(time: f64, times: &[f64], after: bool) -> Option<usize> {
     // of its own time to the resolution of that time and not exactly
     let tolerance = 1e-9 * time.abs().max(1.0);
     (distance <= tolerance).then_some(row)
+}
+
+/// A host evaluation with derivatives in the optimizer's coordinates.
+pub(crate) struct HostDerivatives {
+    pub residuals: Vec<f64>,
+    pub jacobian: Vec<f64>,
 }

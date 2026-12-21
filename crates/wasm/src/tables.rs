@@ -14,6 +14,8 @@ pub(crate) enum HostResult {
     Table {
         columns: Vec<String>,
         n_rows: usize,
+        #[serde(default)]
+        sensitivities: Vec<String>,
     },
     Failure {
         error: String,
@@ -42,7 +44,11 @@ pub(crate) fn tables(results: Vec<HostResult>, values: &[u8]) -> Result<Vec<Told
     let mut tables = Vec::with_capacity(results.len());
     for result in results {
         tables.push(match result {
-            HostResult::Table { columns, n_rows } => {
+            HostResult::Table {
+                columns,
+                n_rows,
+                sensitivities,
+            } => {
                 let n = n_rows
                     .checked_mul(columns.len())
                     .ok_or("a table of more values than an address")?;
@@ -54,7 +60,18 @@ pub(crate) fn tables(results: Vec<HostResult>, values: &[u8]) -> Result<Vec<Told
                     columns,
                     n_rows,
                     values: table,
-                    sensitivities: None,
+                    sensitivities: if sensitivities.is_empty() {
+                        None
+                    } else {
+                        let count = n
+                            .checked_mul(sensitivities.len())
+                            .filter(|&k| k <= values.len())
+                            .ok_or("truncated sensitivity table")?;
+                        Some(sbmlsim_abi::Sensitivities {
+                            parameters: sensitivities,
+                            values: values.by_ref().take(count).collect(),
+                        })
+                    },
                     local_errors: None,
                     root_guard: None,
                 })

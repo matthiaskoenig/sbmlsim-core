@@ -84,7 +84,7 @@ request["output"] = "integrator_steps"
 request["settings"]["absolute_tolerance"] = {"per_state": [1e-12] * n_states}
 ```
 
-[Forward sensitivities](simulating.md#forward-sensitivities) come as `out.sensitivities`: `parameters` lists the parameter ids in request order, `values` is a float64 array `(rows, columns, parameters)`. Only the native engine computes them, not `engine.wasm`.
+[Forward sensitivities](simulating.md#forward-sensitivities) come as `out.sensitivities`: `parameters` lists the parameter ids in request order, `values` is a float64 array `(rows, columns, parameters)`.
 
 ### Performance
 

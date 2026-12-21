@@ -51,8 +51,9 @@
 //! header of a table may end in spaces (JSON whitespace): the result is recorded right behind
 //! room for its header, whose length is known before the simulation but for the digits of
 //! `n_rows`, so the output is the result itself and not a second copy of it. The header of a
-//! table is `{"columns":[...],"n_rows":n}` and is followed by `n * columns` values; the header
-//! of an error is
+//! table is `{"columns":[...],"n_rows":n}` followed by the row-major values.
+//! With a sensitivities array of target ids in the header, derivatives follow the values,
+//! one per (row, column, target), target varying fastest. The header of an error is
 //! `{"error":{"kind":"...","message":"..."}}` and is followed by nothing. The kinds are `load`
 //! (a description which is not valid), `request`, `unsupported`, `integration` (with the fields
 //! `flag` and `time`, `null` for a time which is not finite), as the variants of
@@ -87,6 +88,7 @@ mod imports {
         pub fn model_init(t: f64, p: *mut f64, y: *mut f64, fixed: *const u8);
         pub fn model_rhs(t: f64, y: *const f64, p: *const f64, ydot: *mut f64);
         pub fn model_jac(t: f64, y: *const f64, p: *const f64, values: *mut f64);
+        pub fn model_jac_p(j: u32, t: f64, y: *const f64, p: *const f64, values: *mut f64);
         pub fn model_roots(t: f64, y: *const f64, p: *const f64, g: *mut f64);
         pub fn model_trigger(i: u32, t: f64, y: *const f64, p: *const f64) -> i32;
         pub fn model_priority(i: u32, t: f64, y: *const f64, p: *const f64) -> f64;
@@ -182,6 +184,10 @@ impl ModelFns for ImportedModel {
     }
     fn jac(&self, t: f64, y: &[f64], p: &[f64], values: &mut [f64]) {
         unsafe { imports::model_jac(t, y.as_ptr(), p.as_ptr(), values.as_mut_ptr()) }
+    }
+    fn jac_p(&self, at: usize, t: f64, y: &[f64], p: &[f64], values: &mut [f64]) -> bool {
+        unsafe { imports::model_jac_p(at as u32, t, y.as_ptr(), p.as_ptr(), values.as_mut_ptr()) }
+        true
     }
     fn roots(&self, t: f64, y: &[f64], p: &[f64], g: &mut [f64]) {
         unsafe { imports::model_roots(t, y.as_ptr(), p.as_ptr(), g.as_mut_ptr()) }
@@ -349,6 +355,8 @@ struct ErrorHeader<'a> {
 /// of a run whose request carried one ([`sbmlsim_abi::SimulationResult::root_guard`]).
 #[derive(Serialize)]
 struct TableHeader<'a> {
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    sensitivities: &'a [String],
     columns: &'a [String],
     n_rows: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -417,19 +425,8 @@ fn engine_error_output(error: &EngineError) -> OutputBuffer {
     error_output(kind, message)
 }
 
-/// Why the forward sensitivities or the local error estimates of a request are not answered
-/// through this module: the output of a simulation is the header of a table and its values
-/// ([`crate::ENGINE_OUTPUT_FORMAT`] 2), which carries no table of either, so a request which
-/// asks for them is refused here instead of being answered without them. The native host,
-/// which calls the engine as a library, answers them.
+/// Local error estimates are only available on the native host.
 fn not_carried(request: &SimulationRequest) -> Option<String> {
-    if !request.sensitivities.is_empty() {
-        return Some(format!(
-            "the forward sensitivities of a simulation ({}) are not carried by the output of \
-             engine.wasm; the native engine of sbmlsim-core answers them",
-            request.sensitivities.join(", ")
-        ));
-    }
     request.local_errors.then(|| {
         "the local error estimates of a simulation are not carried by the output of \
          engine.wasm; the native engine of sbmlsim-core answers them"
@@ -439,11 +436,13 @@ fn not_carried(request: &SimulationRequest) -> Option<String> {
 
 /// The JSON of the header of a table.
 fn table_header(
+    sensitivities: &[String],
     columns: &[String],
     n_rows: u64,
     root_guard: Option<&sbmlsim_abi::RootGuardState>,
 ) -> Vec<u8> {
     serde_json::to_vec(&TableHeader {
+        sensitivities,
         columns,
         n_rows,
         root_guard,
@@ -454,9 +453,9 @@ fn table_header(
 /// The slots of 8 bytes of the length and the header of a table of these columns of any number
 /// of rows, with the state of the guard of the roots for a request which carries one
 /// (`guard`): the room a result is recorded behind ([`Engine::simulate_with_prefix`]).
-fn header_slots(columns: &[String], guard: bool) -> usize {
+fn header_slots(targets: &[String], columns: &[String], guard: bool) -> usize {
     let widest = guard.then(widest_root_guard);
-    (4 + table_header(columns, u64::MAX, widest.as_ref()).len()).div_ceil(8)
+    (4 + table_header(targets, columns, u64::MAX, widest.as_ref()).len()).div_ceil(8)
 }
 
 /// The output of a table recorded behind the room of its header: the header is written into
@@ -467,13 +466,24 @@ fn table_output(recorded: Recorded) -> OutputBuffer {
         n_rows,
         mut values,
         prefix,
-        sensitivities: _,
+        sensitivities,
         local_errors: _,
         root_guard,
     } = recorded;
-    let header = table_header(&columns, n_rows as u64, root_guard.as_ref());
+    let targets = sensitivities
+        .as_ref()
+        .map_or(&[][..], |s| s.parameters.as_slice());
+    let header = table_header(targets, &columns, n_rows as u64, root_guard.as_ref());
     let room = 8 * prefix - 4;
-    debug_assert!(header.len() <= room && prefix == header_slots(&columns, root_guard.is_some()));
+    debug_assert!(
+        header.len() <= room && prefix == header_slots(targets, &columns, root_guard.is_some())
+    );
+    if let Some(mut block) = sensitivities {
+        if values.try_reserve(block.values.len()).is_err() {
+            return error_output("request", "the sensitivity table exceeds available memory");
+        }
+        values.append(&mut block.values);
+    }
     // SAFETY: the bytes of the first `prefix` slots of the values; every bit pattern is an f64
     let bytes =
         unsafe { std::slice::from_raw_parts_mut(values.as_mut_ptr().cast::<u8>(), 8 * prefix) };
@@ -634,7 +644,9 @@ pub unsafe extern "C" fn engine_simulate(req_ptr: i32, req_len: i32) -> i32 {
     // the output of the last call is released before the simulation, which may need its memory
     set_output(OutputBuffer::default());
     let guard = request.root_guard.is_some();
-    let result = engine.simulate_with_prefix(&request, &|columns| header_slots(columns, guard));
+    let result = engine.simulate_with_prefix(&request, &|columns| {
+        header_slots(&request.sensitivities, columns, guard)
+    });
     let stats = engine.stats().words().map(u64::to_le);
     STATE.with_borrow_mut(|state| {
         state.engine = Some(engine);
@@ -671,7 +683,7 @@ pub extern "C" fn engine_initial_values() -> i32 {
     STATE.with_borrow_mut(|state| state.engine = Some(engine));
     match result {
         Ok(initial) => {
-            let prefix = header_slots(&columns, false);
+            let prefix = header_slots(&[], &columns, false);
             let mut values = vec![0.0; prefix];
             values.extend(initial);
             set_output(table_output(Recorded {
@@ -812,8 +824,15 @@ pub unsafe extern "C" fn engine_simulate_prepared(id: i32, ptr: i32, n_values: i
     };
     set_output(OutputBuffer::default());
     let guard = plan.carries_root_guard();
-    let result = engine
-        .simulate_prepared_with_prefix(&plan, values, 0, &|columns| header_slots(columns, guard));
+    let targets: Vec<_> = plan
+        .plan
+        .sensitivities
+        .iter()
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    let result = engine.simulate_prepared_with_prefix(&plan, values, 0, &|columns| {
+        header_slots(&targets, columns, guard)
+    });
     let stats = engine.stats().words().map(u64::to_le);
     STATE.with_borrow_mut(|state| {
         state.engine = Some(engine);

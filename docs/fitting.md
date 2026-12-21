@@ -688,7 +688,7 @@ let fit = loop {
 };
 ```
 
-An ask is every simulation a step needs: a point, the `k` shifted points of a difference Jacobian or a generation. Host observables come as `Ask::Observe`, answered by `Asking::tell_observed`. `Asking::fail` fails a run the host cannot simulate. `Asking::open` runs the starts one after the other and gives the best run (the first of the lowest cost); `Asking::runs` are all. The time limit does not apply; otherwise the fit is bitwise the batch's.
+An ask is every simulation a step needs: a point, the `k` shifted points of a difference Jacobian, one sensitivity table per condition for a forward sensitivity Jacobian, or a generation. Host observables come as `Ask::Observe`, answered by `Asking::tell_observed`. `Asking::fail` fails a run the host cannot simulate. `Asking::open` runs the starts one after the other and gives the best run (the first of the lowest cost); `Asking::runs` are all. The time limit does not apply; otherwise the fit is bitwise the batch's.
 
 ## What a fit costs
 

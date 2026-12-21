@@ -197,8 +197,7 @@ pub(crate) struct Profiled {
 
 /// The inner parameters at their optimum for the simulated values of one evaluation, and
 /// what the rows and their derivatives are made of (the latter read by the jacobian of the
-/// sensitivities, which a page does not compute).
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
+/// sensitivities).
 pub(crate) struct Solution {
     /// The value of every inner parameter.
     pub(crate) values: Vec<f64>,
@@ -706,7 +705,6 @@ impl Profiled {
     /// The derivatives of the simulated values and of the noise of a column are read off the
     /// rows of the jacobian before they are written, so the only buffers are the derivatives
     /// of the inner parameters and of the predictions, one block of `k` columns each.
-    #[cfg(any(feature = "native", test))]
     #[allow(clippy::similar_names, clippy::too_many_lines)]
     pub(crate) fn profile_jacobian(
         &self,

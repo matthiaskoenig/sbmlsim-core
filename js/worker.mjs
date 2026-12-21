@@ -99,8 +99,10 @@ async function handle(message) {
           post({ type: "prepared", id: message.id, nValues: plan.nValues });
           return;
         }
-        const { columns, nRows, values, rootGuard } = plan ? instance.simulatePrepared(plan, message.values) : instance.simulate(message.request);
-        post({ type: "result", id: message.id, columns, nRows, values, rootGuard }, [values.buffer]);
+        const { columns, nRows, values, rootGuard, sensitivities } = plan ? instance.simulatePrepared(plan, message.values) : instance.simulate(message.request);
+        const transfer = [values.buffer];
+        if (sensitivities) transfer.push(sensitivities.values.buffer);
+        post({ type: "result", id: message.id, columns, nRows, values, rootGuard, sensitivities }, transfer);
       } catch (error) {
         if (instance?.trapped) {
           const model = models.get(message.key);

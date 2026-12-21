@@ -5,8 +5,8 @@
 //! the analysis is abandoned and the host is asked for its simulations, and the next ask runs it
 //! again from its start with every evaluation told so far, which repeats arithmetic and no
 //! simulation. An analysis is a function of its evaluations alone, so its answer is the one of
-//! the batch where the host simulates as the engine of the batch does; a host hands in tables,
-//! which carry no forward sensitivities, so the jacobian of a Fisher information of a page is
+//! the batch where the host simulates as the engine of the batch does; this analysis requests ordinary tables,
+//! so the Jacobian of the Fisher information in a page uses
 //! the central differences.
 //!
 //! The replay costs the square of the asks in arithmetic: the profiles of every parameter of

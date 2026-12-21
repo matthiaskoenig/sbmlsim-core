@@ -564,15 +564,15 @@ fn assignment_outputs_around_a_change_without_event_triggers() {
             assert_eq!(row[1].to_bits(), row[2].to_bits());
         }
     }
-    // The forward sensitivities are carried across the piecewise root by the native engine:
+    // The forward sensitivities are carried across the piecewise root by both engines:
     // `x' = 1` keeps `dx/dx0 = 1`, and `v` is `x` before the time 1 and `2 x` after it.
     req.sensitivities.push("x".into());
     let mut wasm = runtime()
         .instantiate(&model.wasm, &model.description)
         .unwrap();
-    let error = wasm.simulate(&req).unwrap_err().to_string();
-    assert!(error.contains("output of engine.wasm"), "{error}");
+    let in_page = wasm.simulate(&req).unwrap();
     let result = native.simulate(&req).unwrap();
+    assert_eq!(in_page.sensitivities, result.sensitivities);
     let sensitivities = result.sensitivities.expect("the sensitivities");
     for (row, expected) in sensitivities
         .values
