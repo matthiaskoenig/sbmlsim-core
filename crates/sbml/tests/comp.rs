@@ -510,6 +510,15 @@ fn a_replacement_of_another_class_is_refused() {
         };
         assert!(message.contains("cannot replace"), "{message}");
     }
+    // a parameter replaces a local parameter
+    flatten(composed(
+        r#"<model id="top">
+  <listOfParameters><parameter id="p" value="1" constant="true"><comp:listOfReplacedElements><comp:replacedElement comp:submodelRef="A" comp:metaIdRef="local"/></comp:listOfReplacedElements></parameter></listOfParameters>
+  <comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="law"/></comp:listOfSubmodels>
+</model>"#,
+        r#"<comp:modelDefinition id="law"><listOfReactions><reaction id="r" reversible="false"><kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math><listOfLocalParameters><localParameter id="k" metaid="local" value="2"/></listOfLocalParameters></kineticLaw></reaction></listOfReactions></comp:modelDefinition>"#,
+    ))
+    .unwrap();
     // a species, which has a value, replaces a parameter, and is replaced by none
     let species = |replacement: &str| {
         format!(

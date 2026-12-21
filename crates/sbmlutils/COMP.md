@@ -29,7 +29,7 @@ flat = doc.flatten()
 
 Every edit is checked before the document changes and fails with `Error::Request` (`ValueError` in Python): invalid or taken ids and meta ids, a model, submodel, port, deletion or element which does not exist, a port which names a port or an element another port names, a submodel of the model which contains it, and conversion factors which are no parameters. References into an external model definition are accepted, since its document is not opened.
 
-`remove_element` leaves references as they are. `check()` lists what does not resolve in the whole document: references, replacements between elements of different classes (rule 21201 of the package, as libSBML checks it: the same class, or a compartment, a species, a reaction or a species reference for a parameter) and duplicate ids. Adding such a replacement is refused, and so is flattening a document which has one. Use `validate` for the other rules of SBML and of the package.
+`remove_element` leaves references as they are. `check()` lists what does not resolve in the whole document: references, replacements between elements of different classes (rule 21201 of the package, as libSBML checks it: the same class, where a parameter and a local parameter are one, or a compartment, a species, a reaction or a species reference for a parameter) and duplicate ids. Adding such a replacement is refused, and so is flattening a document which has one. Use `validate` for the other rules of SBML and of the package.
 
 ## Source preservation
 

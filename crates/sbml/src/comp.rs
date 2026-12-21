@@ -22,9 +22,9 @@
 //! - An element of the containing model with a `<comp:replacedBy>` is removed, and the element of
 //!   the submodel which replaces it takes its id and, when the removed element has one, its
 //!   meta id.
-//! - A replacement is of the class of the element it replaces; only a parameter is also
-//!   replaced by a compartment, a species, a reaction or a species reference. Another
-//!   replacement is refused.
+//! - A replacement is of the class of the element it replaces, where a parameter and a local
+//!   parameter are one class; only a parameter is also replaced by a compartment, a species,
+//!   a reaction or a species reference. Another replacement is refused.
 //! - An annotation follows the meta id of its element (`rdf:about`), and the flattened
 //!   document keeps the namespace prefixes of its sources (`rdf`, `bqbiol`, `distrib`, ...).
 //! - With a `comp:timeConversionFactor` the time of the submodel is the one of the containing
@@ -1486,10 +1486,16 @@ impl Class {
     }
 
     /// Whether an element of this class may replace one of `replaced`: an element of the same
-    /// class, and for a parameter also what has a value of its own, a compartment, a species,
-    /// a reaction or a species reference (the rule 21201 of the package, as libSBML checks it).
+    /// class, where a parameter and a local parameter are one, and for a parameter also what
+    /// has a value of its own, a compartment, a species, a reaction or a species reference
+    /// (the rule 21201 of the package, as libSBML checks it).
     fn replaces(&self, replaced: &Class, submodel: &str) -> Result<(), ReadError> {
-        let same = self.ns == replaced.ns && self.name == replaced.name;
+        // a parameter and a local parameter are one class
+        let class = |class: &Class| match (class.ns.is_none(), class.name.as_str()) {
+            (true, "localParameter") => "parameter".to_string(),
+            _ => class.name.clone(),
+        };
+        let same = self.ns == replaced.ns && class(self) == class(replaced);
         let valued = replaced.ns.is_none()
             && replaced.name == "parameter"
             && self.ns.is_none()

@@ -2105,12 +2105,13 @@ impl CompDocument {
     }
 
     /// The rule 21201 of the package, as libSBML checks it: a replacement is of the class of
-    /// the element it replaces, and a parameter is also replaced by what has a value of its
-    /// own, a compartment, a species, a reaction or a species reference.
-    fn check_class(
-        &self,
-        model: &Element,
-        holder: &Element,
+    /// the element it replaces, where a parameter and a local parameter are one class, and a
+    /// parameter is also replaced by what has a value of its own, a compartment, a species, a
+    /// reaction or a species reference.
+    fn check_class<'a>(
+        &'a self,
+        model: &'a Element,
+        holder: &'a Element,
         submodel: &str,
         reference: &SBaseRef,
         by: bool,
@@ -2126,7 +2127,17 @@ impl CompDocument {
         };
         let (replacing, replaced) = if by { (named, holder) } else { (holder, named) };
         let core = Some(self.core.as_str());
-        let same = replacing.name == replaced.name && replacing.ns == replaced.ns;
+        // a parameter and a local parameter are one class
+        let local =
+            |element: &Element| element.name == "localParameter" && element.ns.as_deref() == core;
+        let class = |element: &'a Element| {
+            if local(element) {
+                "parameter"
+            } else {
+                &element.name
+            }
+        };
+        let same = class(replacing) == class(replaced) && replacing.ns == replaced.ns;
         let valued = replaced.ns.as_deref() == core
             && replaced.name == "parameter"
             && replacing.ns.as_deref() == core
