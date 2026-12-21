@@ -17,6 +17,9 @@ const BASE: &str = "http://www.sbml.org/sbml/level3/version1/";
 pub struct CvTerm {
     pub qualifier: String,
     pub resources: Vec<String>,
+    /// Optional inline labels indexed in the same order as the resources.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resource_notes: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

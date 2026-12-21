@@ -229,6 +229,9 @@ test("edit structured history and retain application XML", async () => {
   for (const version of [1, 2]) {
     const annotation = sbml.buildAnnotation({ history, cv_terms: terms, extra }, "meta", version);
     const xml = sbml.build({ id: "m", version, meta_id: "meta", extensions: { annotation } });
+    assert.deepEqual(sbml.annotationResources(xml), [
+      { id: "m", object: "Model", name: "", resource: "urn:id" },
+    ]);
     const parsed = sbml.decodeAnnotation(sbml.decodeFbcV2(xml).extensions.annotation, "meta");
     assert.deepEqual(parsed.history, history);
     assert.deepEqual(parsed.cv_terms, terms);

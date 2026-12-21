@@ -69,6 +69,7 @@ export async function createSbmlUtils(source = new URL("./runtime/sbmlutils-core
     decodeDocument: xml => run({ op: "decode_document", xml }),
     decodeAnnotation: (xml, meta_id) => run({ op: "decode_annotation", xml, meta_id }),
     buildAnnotation: (annotation, meta_id, version) => run({ op: "build_annotation", annotation, meta_id, version }),
+    annotationResources: xml => run({ op: "annotation_resources", xml }),
     annotationTerms: (xml, meta_id) => run({ op: "annotation_terms", xml, meta_id }),
     mathmlFormula: xml => run({ op: "mathml_formula", xml }),
     promoteLocalVariables: (xml, suffix) => run({ op: "promote_local_variables", xml, suffix }),

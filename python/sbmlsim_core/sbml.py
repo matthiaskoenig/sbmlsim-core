@@ -25,6 +25,7 @@ parse_equation = _native.parse_equation
 parse_factory_equation = _native.parse_factory_equation
 build_annotation = _native.build_annotation
 decode_annotation = _native.decode_annotation
+annotation_resources = _native.annotation_resources
 annotation_terms = _native.annotation_terms
 mathml_formula = _native.mathml_formula
 promote_local_variables = _native.promote_local_variables

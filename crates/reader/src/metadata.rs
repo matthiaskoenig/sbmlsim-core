@@ -1,10 +1,9 @@
 //! Common SBase fields and controlled RDF annotations.
 
-use crate::{elements, text, xml};
+use crate::{elements, rdf, text, xml};
 use roxmltree::Node;
-use sbmlsim_document::{Creator, CvTerm, Element, History};
+use sbmlsim_document::{Creator, Element, History};
 
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
     elements(node).find(|n| n.tag_name().name() == name)
 }
@@ -15,53 +14,6 @@ fn descendant<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a,
 fn value(node: Node, name: &str) -> Option<String> {
     descendant(node, name).map(text).filter(|v| !v.is_empty())
 }
-fn qualifier(node: Node) -> Option<String> {
-    let prefix = xml::qname(node);
-    let (prefix, name) = prefix.split_once(':')?;
-    let suffix = match name {
-        "is" => "IS",
-        "hasPart" => "HAS_PART",
-        "isPartOf" => "IS_PART_OF",
-        "isVersionOf" => "IS_VERSION_OF",
-        "hasVersion" => "HAS_VERSION",
-        "isHomologTo" => "IS_HOMOLOG_TO",
-        "isDescribedBy" => "IS_DESCRIBED_BY",
-        "isEncodedBy" => "IS_ENCODED_BY",
-        "encodes" => "ENCODES",
-        "occursIn" => "OCCURS_IN",
-        "hasProperty" => "HAS_PROPERTY",
-        "isPropertyOf" => "IS_PROPERTY_OF",
-        "hasTaxon" => "HAS_TAXON",
-        "isDerivedFrom" => "IS_DERIVED_FROM",
-        "isInstanceOf" => "IS_INSTANCE_OF",
-        "hasInstance" => "HAS_INSTANCE",
-        _ => return None,
-    };
-    let group = match prefix {
-        "bqbiol" => "BQB",
-        "bqmodel" => "BQM",
-        _ => return None,
-    };
-    Some(format!("{group}_{suffix}"))
-}
-fn term(node: Node) -> Option<CvTerm> {
-    let qualifier = qualifier(node)?;
-    let bag = child(node, "Bag")?;
-    let resources: Vec<String> = elements(bag)
-        .filter(|n| n.tag_name().namespace() == Some(RDF) && n.tag_name().name() == "li")
-        .filter_map(|n| n.attribute((RDF, "resource")).map(str::to_owned))
-        .collect();
-    let nested: Vec<CvTerm> = elements(bag).filter_map(term).collect();
-    if resources.is_empty() && nested.is_empty() {
-        return None;
-    }
-    Some(CvTerm {
-        qualifier,
-        resources,
-        nested,
-    })
-}
-
 pub(crate) struct Positions<'a> {
     source: &'a str,
     starts: Vec<usize>,
@@ -109,21 +61,10 @@ pub(crate) fn element(node: Node, level: u32, with_xml: bool, positions: &Positi
         })
         .map(str::to_owned);
     let meta_id = node.attribute("metaid").map(str::to_owned);
-    let annotation = child(node, "annotation");
-    let description = annotation
-        .and_then(|a| {
-            elements(a)
-                .find(|n| n.tag_name().namespace() == Some(RDF) && n.tag_name().name() == "RDF")
-        })
-        .and_then(|rdf| child(rdf, "Description"));
-    let description = description.filter(|d| {
-        meta_id.as_deref().is_some_and(|id| {
-            d.attribute((RDF, "about"))
-                .is_some_and(|about| !about.is_empty() && about.contains(id))
-        })
-    });
-    let cvterms: Vec<CvTerm> = description
-        .map(|d| elements(d).filter_map(term).collect())
+    let annotation = crate::document::child(node, "annotation");
+    let description = annotation.and_then(|a| rdf::description(a, meta_id.as_deref()?));
+    let cvterms: Vec<_> = description
+        .map(|d| elements(d).filter_map(rdf::term).collect())
         .unwrap_or_default();
     let history = description.and_then(|d| {
         let creators: Vec<_> = elements(d)

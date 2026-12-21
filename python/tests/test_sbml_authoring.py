@@ -9,6 +9,7 @@ def test_model_generation_and_edits() -> None:
     xml = sbml.build(
         {"id": "m", "parameters": [{"id": "k", "value": 2, "units": "second"}]}
     )
+    assert sbml.annotation_resources(xml) == []
     updated = sbml.edit(xml.encode(), [{"op": "set_parameter", "id": "k", "value": 7}])
     assert sbml.inspect(xml)["parameters"][0]["value"] == 2
     assert sbml.summary(updated)["parameters"] == 1

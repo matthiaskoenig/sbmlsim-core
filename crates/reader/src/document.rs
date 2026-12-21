@@ -5,7 +5,7 @@ use roxmltree::Node;
 use sbmlsim_document::*;
 use sha1::{Digest, Sha1};
 
-fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+pub(crate) fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
     elements(node).find(|n| {
         n.tag_name().namespace() == node.document().root_element().tag_name().namespace()
             && n.tag_name().name() == name
@@ -335,56 +335,22 @@ pub fn read(source: &[u8]) -> Result<Document, ReadError> {
     let source = decoded.as_ref();
     let xml = roxmltree::Document::parse(source).map_err(|e| ReadError(e.to_string()))?;
     let root = xml.root_element();
-    for node in xml.descendants().filter(|n| {
+    let qualifier = |n: &Node| {
         n.is_element()
             && matches!(
                 n.tag_name().namespace(),
-                Some("http://biomodels.net/biology-qualifiers/")
-                    | Some("http://biomodels.net/model-qualifiers/")
+                Some(crate::rdf::BIO | crate::rdf::MODEL)
             )
-    }) {
-        if node
-            .ancestors()
-            .filter(|n| {
-                n.is_element()
-                    && matches!(
-                        n.tag_name().namespace(),
-                        Some("http://biomodels.net/biology-qualifiers/")
-                            | Some("http://biomodels.net/model-qualifiers/")
-                    )
-            })
-            .take(129)
-            .count()
-            > 128
-        {
+    };
+    for node in xml.descendants().filter(qualifier) {
+        if node.ancestors().filter(qualifier).take(129).count() > 128 {
             return Err(ReadError(
                 "Controlled annotation nesting exceeds 128 qualifiers.".into(),
             ));
         }
     }
-    if root.tag_name().name() != "sbml" {
-        return Err(ReadError("The source is not an SBML document.".into()));
-    }
-    let level: u32 = root
-        .attribute("level")
-        .and_then(|v| v.parse().ok())
-        .ok_or_else(|| ReadError("The SBML level is missing.".into()))?;
-    let version: u32 = root
-        .attribute("version")
-        .and_then(|v| v.parse().ok())
-        .ok_or_else(|| ReadError("The SBML version is missing.".into()))?;
-    let valid = match level {
-        1 => (1..=2).contains(&version),
-        2 => (1..=5).contains(&version),
-        3 => (1..=2).contains(&version),
-        _ => false,
-    };
+    let (level, version) = header(root)?;
     let namespace = root.tag_name().namespace().unwrap_or("");
-    if !valid || !namespace.starts_with("http://www.sbml.org/sbml/level") {
-        return Err(ReadError(format!(
-            "Unsupported SBML level {level} version {version} namespace {namespace:?}."
-        )));
-    }
     let positions = metadata::Positions::new(source);
     let reader = Reader {
         level,
@@ -467,4 +433,31 @@ pub fn read(source: &[u8]) -> Result<Document, ReadError> {
     }
     packages::apply(&xml, level, &mut document, &positions)?;
     Ok(document)
+}
+
+pub(crate) fn header(root: Node) -> Result<(u32, u32), ReadError> {
+    if root.tag_name().name() != "sbml" {
+        return Err(ReadError("The source is not an SBML document.".into()));
+    }
+    let level: u32 = root
+        .attribute("level")
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| ReadError("The SBML level is missing.".into()))?;
+    let version: u32 = root
+        .attribute("version")
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| ReadError("The SBML version is missing.".into()))?;
+    let valid = match level {
+        1 => (1..=2).contains(&version),
+        2 => (1..=5).contains(&version),
+        3 => (1..=2).contains(&version),
+        _ => false,
+    };
+    let namespace = root.tag_name().namespace().unwrap_or("");
+    if !valid || !namespace.starts_with("http://www.sbml.org/sbml/level") {
+        return Err(ReadError(format!(
+            "Unsupported SBML level {level} version {version} namespace {namespace:?}."
+        )));
+    }
+    Ok((level, version))
 }
