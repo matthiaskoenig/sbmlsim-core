@@ -1,7 +1,7 @@
 //! Versioned byte interface shared by the Python, CLI and WebAssembly hosts.
 pub use sbmlsim_utils::{
-    Document, Error, MAX_INPUT, Result, annotation, build, decode, edit, equation, extensions,
-    flatten, formula, inspect, merge, promote, unit_expression, validate,
+    Document, Error, MAX_INPUT, Result, annotation, build, comp, decode, edit, equation,
+    extensions, flatten, formula, inspect, merge, promote, unit_expression, validate,
 };
 use serde_json::{Value, json};
 

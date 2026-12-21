@@ -6,7 +6,16 @@ from ._core import VALIDATION_OPTIONS as VALIDATION_OPTIONS
 from ._core import VALIDATION_PACKAGE_CORE_IDS as VALIDATION_PACKAGE_CORE_IDS
 from ._core import VALIDATION_PACKAGES as VALIDATION_PACKAGES
 from ._core import VALIDATION_SPECIFICATION as VALIDATION_SPECIFICATION
+from ._core import CompDocument as CompDocument
+from ._core import Deletion as Deletion
 from ._core import Document as Document
+from ._core import ExternalModelDefinition as ExternalModelDefinition
+from ._core import ModelElement as ModelElement
+from ._core import Port as Port
+from ._core import ReplacedBy as ReplacedBy
+from ._core import ReplacedElement as ReplacedElement
+from ._core import SBaseRef as SBaseRef
+from ._core import Submodel as Submodel
 from ._core import __version__ as __version__
 from ._core import annotation_resources as annotation_resources
 from ._core import annotation_terms as annotation_terms

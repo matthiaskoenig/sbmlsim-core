@@ -274,3 +274,40 @@ def test_document_retains_json_types(data):
         core.build(data)
     with pytest.raises(ValueError):
         core.Document.from_model(data)
+
+
+def test_comp_object_model():
+    """Compose two models through the object model of comp and flatten them."""
+    liver = core.CompDocument.new(version=2)
+    liver.set_model_attribute("id", "liver")
+    liver.add_element("compartment", "Vext", attributes={"size": "1"})
+    liver.add_element("parameter", "k", attributes={"value": "0.1"})
+    liver.add_port(core.Port("Vext_port", id_ref="Vext"))
+    assert core.CompDocument(liver.to_xml()).ports() == liver.ports()
+    blood = core.build({"id": "blood", "compartments": [{"id": "Vext", "size": 3}]})
+
+    doc = core.CompDocument.new(version=2)
+    doc.set_model_attribute("id", "body")
+    doc.add_model_definition(liver, "liver__model")
+    doc.add_model_definition(blood, "blood__model")
+    doc.add_submodel(core.Submodel("liver", "liver__model"))
+    doc.add_submodel(core.Submodel("blood", "blood__model"))
+    doc.copy_element("Vext", source_model="blood__model")
+    doc.add_replaced_element(
+        "Vext", core.ReplacedElement("liver", port_ref="Vext_port")
+    )
+    doc.add_replaced_element("Vext", core.ReplacedElement("blood", id_ref="Vext"))
+    with pytest.raises(ValueError, match="no port 'k_port'"):
+        doc.add_deletion("liver", core.Deletion(port_ref="k_port"))
+    doc.add_deletion("liver", core.Deletion(id_ref="k"))
+    assert doc.check() == []
+    assert doc.submodels()[0].deletions == [core.Deletion(id_ref="k")]
+
+    xml = doc.to_xml()
+    assert core.CompDocument(xml).to_xml() == xml
+    flat = doc.flatten()
+    assert flat == core.flatten(xml)
+    model = core.inspect(flat)
+    assert [c["id"] for c in model["compartments"]] == ["Vext"]
+    assert model["compartments"][0]["size"] == 3
+    assert model["parameters"] == []
