@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-document"
-version = "0.102.0"
+version = "0.103.0"
 dependencies = [
  "serde_json",
  "thiserror",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-reader"
-version = "0.102.0"
+version = "0.103.0"
 dependencies = [
  "roxmltree",
  "sbmlsim-document",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sbml"
-version = "0.102.0"
+version = "0.103.0"
 dependencies = [
  "roxmltree",
  "thiserror",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-utils"
-version = "0.102.0"
+version = "0.103.0"
 dependencies = [
  "chrono",
  "flate2",
