@@ -186,6 +186,8 @@ test("a page fits a problem hierarchically as the command line does", async (t) 
   try {
     const steps = [];
     const fit = await problem.fit({ hierarchical: true, maxIterations: 500, onStep: (step) => steps.push(step) });
+    const sensitive = await problem.fit({ hierarchical: true, jacobian: "sensitivities", maxIterations: 500 });
+    assert.ok(Math.abs(sensitive.objective - fit.objective) < 1e-6 * Math.abs(fit.objective));
     const full = await problem.fit({ maxIterations: 500 });
     assert.deepEqual(fit.innerParameters, ["scale_a", "offset_a", "sigma_a", "scale_b", "offset_c", "sigma_d"]);
     assert.deepEqual(full.innerParameters, []);
@@ -257,6 +259,29 @@ test("the explicit tolerances of a fit win over the ones of the integrator", asy
   }
 });
 
+test("a sensitivity fit needs one simulation per condition and Jacobian", async () => {
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO), options: { parameterJacobian: true } });
+  try {
+    const differences = await problem.fit({ jacobian: "differenceQuotient" });
+    const simulate = problem.engine.simulate.bind(problem.engine);
+    let sensitive = 0;
+    problem.engine.simulate = async (...args) => {
+      const tables = await simulate(...args);
+      sensitive += tables.filter((t) => t.sensitivities).length;
+      return tables;
+    };
+    const fit = await problem.fit({ jacobian: "sensitivities" });
+    assert.match(fit.status, CONVERGED);
+    assert.ok(fit.jacobians > 0);
+    assert.equal(sensitive, fit.jacobians * problem.nSimulations);
+    assert.ok(fit.simulations < differences.simulations);
+    assert.ok(Math.abs(fit.objective - differences.objective) < 1e-6);
+    await assert.rejects(problem.fit({ jacobian: "unknown" }), /jacobian/);
+  } finally {
+    problem.close();
+  }
+});
+
 test("a pool fits a problem with the bits of the loader", async () => {
   const runtime = await loaderRuntime();
   const pool = await createPool({ ...runtime.modules, workers: 3, createWorker: nodeWorker });
@@ -264,6 +289,8 @@ test("a pool fits a problem with the bits of the loader", async () => {
     const here = await openPetab({ compiler: await compiler(), runtime, files: filesOf(DEMO) });
     const there = await openPetab({ compiler: await compiler(), pool, files: filesOf(DEMO) });
     for (const options of [
+      { jacobian: "sensitivities" },
+      { algorithm: "levenbergMarquardt", jacobian: "sensitivities" },
       {},
       { algorithm: "levenbergMarquardt" },
       { starts: 3, seed: 5 },

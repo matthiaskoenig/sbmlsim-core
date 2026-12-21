@@ -81,14 +81,14 @@ test("GMRES matches wasmtime bitwise and reports iterative counters", async () =
 });
 
 test("an engine of another output format is refused by the loader", async () => {
-  assert.equal(ENGINE_OUTPUT_FORMAT, 2);
+  assert.equal(ENGINE_OUTPUT_FORMAT, 3);
   const { engine, mathlib } = runtimeBytes();
-  const needle = Buffer.from('"output_format":2}');
+  const needle = Buffer.from('"output_format":3}');
   const at = engine.indexOf(needle);
   assert.ok(at > 0, "engine.wasm declares its output format");
   const other = Buffer.from(engine);
   other[at + needle.length - 2] = "1".charCodeAt(0);
-  await assert.rejects(createRuntime({ engine: other, mathlib }), /output format 1, this loader reads 2/);
+  await assert.rejects(createRuntime({ engine: other, mathlib }), /output format 1, this loader reads 3/);
 });
 
 test("a model without a function of the contract is refused as in the wasmtime host", async () => {

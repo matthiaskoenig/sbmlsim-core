@@ -12,6 +12,34 @@ before(async () => {
   model = readModel(DECAY);
 });
 
+test("forward sensitivities follow the columns and targets through prepared calls and workers", async () => {
+  const instance = await runtime.instantiate(model.wasm, model.json);
+  const template = request({ selections: ["time", "y"], sensitivities: ["k", "y"] });
+  const result = instance.simulate(template);
+  const { parameters, values } = result.sensitivities;
+  assert.deepEqual(parameters, ["k", "y"]);
+  assert.equal(values.length, result.values.length * parameters.length);
+  for (let i = 0; i < result.nRows; i++) {
+    const time = result.values[2 * i];
+    const y = Math.exp(-0.5 * time);
+    assert.deepEqual(Array.from(values.subarray(4 * i, 4 * i + 2)), [0, 0]);
+    assert.ok(Math.abs(values[4 * i + 2] + time * y) < 1e-4);
+    assert.ok(Math.abs(values[4 * i + 3] - y) < 1e-4);
+  }
+  const plan = instance.prepare(template, { varying: ["k"] });
+  assert.deepEqual(instance.simulatePrepared(plan, [0.5]), result);
+  plan.close();
+  assert.equal(instance.simulate(request()).sensitivities, undefined);
+  const pool = await createPool({ ...runtime.modules, workers: 1, createWorker: nodeWorker });
+  try {
+    await pool.addModel("decay", model.wasm, model.json);
+    const prepared = await pool.prepare("decay", template, { varying: ["k"] });
+    assert.deepEqual(await pool.simulatePrepared(prepared, [0.5]), result);
+  } finally {
+    pool.close();
+  }
+});
+
 test("prepared requests preserve bits, changes, steady state, ownership and recovery", async () => {
   const instance = await runtime.instantiate(model.wasm, model.json);
   const other = await runtime.instantiate(model.wasm, model.json);

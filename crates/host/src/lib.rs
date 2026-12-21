@@ -657,6 +657,20 @@ impl LoadedModel {
             &code.execution,
         )?;
         linker.instance(&mut store, "model", model)?;
+        // An optional model export, imported unconditionally by engine.wasm.
+        // Without its sparsity pattern the engine uses difference quotients.
+        if model.get_func(&mut store, sbmlsim_abi::JAC_P).is_none() {
+            if desc.jacobian_p.is_some() {
+                bail!("model.wasm lacks the model_jac_p of its description");
+            }
+            linker.func_wrap(
+                "model",
+                sbmlsim_abi::JAC_P,
+                |_: i32, _: f64, _: i32, _: i32, _: i32| -> wasmtime::Result<()> {
+                    wasmtime::bail!("model.wasm has no parameter Jacobian")
+                },
+            )?;
+        }
         link_lu_stubs(&mut linker, &mut store, model, &code.lu_stubs)?;
         wasi::reject_other_imports(&mut linker, engine_module)?;
         let engine = linker
@@ -1159,6 +1173,8 @@ enum Header {
         error: ErrorField,
     },
     Table {
+        #[serde(default)]
+        sensitivities: Vec<String>,
         columns: Vec<String>,
         n_rows: usize,
         /// The state of the guard of the roots at the end of a run whose request carried one.
@@ -1202,6 +1218,7 @@ fn read_output(bytes: &[u8]) -> Result<Output, EngineError> {
         }),
         Header::Error { error } => Ok(Output::Error(error)),
         Header::Table {
+            sensitivities,
             columns,
             n_rows,
             root_guard,
@@ -1211,26 +1228,32 @@ fn read_output(bytes: &[u8]) -> Result<Output, EngineError> {
                 .ok_or_else(|| internal("the table of the engine is too large"))?;
             let data = bytes
                 .get(start..)
-                .filter(|data| Some(data.len()) == n.checked_mul(8))
+                .filter(|data| {
+                    Some(data.len())
+                        == n.checked_mul(1 + sensitivities.len())
+                            .and_then(|v| v.checked_mul(8))
+                })
                 .ok_or_else(|| {
                     internal(format!(
                         "the output of the engine does not hold {n_rows} rows of {} columns",
                         columns.len()
                     ))
                 })?;
-            let values = data
+            let mut values: Vec<f64> = data
                 .as_chunks::<8>()
                 .0
                 .iter()
                 .map(|b| f64::from_le_bytes(*b))
                 .collect();
+            let sensitivities = (!sensitivities.is_empty()).then(|| sbmlsim_abi::Sensitivities {
+                parameters: sensitivities,
+                values: values.split_off(n),
+            });
             Ok(Output::Table(SimulationResult {
                 columns,
                 n_rows,
                 values,
-                // the output of engine.wasm carries no table of sensitivities, and a request
-                // which asks for them is refused by the module
-                sensitivities: None,
+                sensitivities,
                 local_errors: None,
                 root_guard,
             }))
@@ -1298,9 +1321,7 @@ impl PreparedSimulation {
         self.inner.n_values
     }
 
-    /// A request the native engine validated, for one `engine.wasm` does not carry: the
-    /// forward sensitivities of a run, whose table its output format has no room for. An
-    /// instance of `engine.wasm` which is handed such a request refuses it as it is.
+    /// A request validated directly by the native engine.
     #[cfg(feature = "native")]
     pub(crate) fn of_native(
         model: Arc<()>,

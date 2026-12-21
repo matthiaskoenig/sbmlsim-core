@@ -250,10 +250,10 @@ pub const ENGINE_SECTION: &str = "sbmlsim.engine";
 pub const ROOTS_SECTION: &str = "sbmlsim.roots";
 
 /// The version of the output of `engine.wasm`: the layout of `engine_output_ptr` (the length of
-/// the JSON header, the header, the values) and of `engine_stats_ptr` (the words of
+/// the JSON header, the header, the values and optional sensitivities) and of `engine_stats_ptr` (the words of
 /// [`SimulationStats`]), as `crates/engine/src/exports.rs` documents them. A host refuses an
 /// `engine.wasm` of another version.
-pub const ENGINE_OUTPUT_FORMAT: u32 = 2;
+pub const ENGINE_OUTPUT_FORMAT: u32 = 3;
 
 /// Export name of `model_defaults`.
 pub const DEFAULTS: &str = "model_defaults";

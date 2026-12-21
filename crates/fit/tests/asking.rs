@@ -169,6 +169,59 @@ fn the_trace_of_the_run_in_progress_grows_with_its_steps() {
 }
 
 #[test]
+fn a_host_reads_the_same_sensitivity_jacobian_as_the_batch() {
+    let mut definition = pair(1.0, 2.0, Scale::Log10);
+    definition.jacobian = JacobianChoice::Sensitivities;
+    let settings = Settings::default();
+    let problem = Problem::new(definition.clone(), model(), 2).unwrap();
+    let reference = problem.optimize(&settings).unwrap();
+    let opening = Opening::new(definition, &["model".to_string()]).unwrap();
+    let (fit, _) = drive(Asking::open(opening, settings, Vec::new()));
+    assert_same(&reference, &fit);
+}
+
+#[test]
+fn sensitivity_failures_retry_with_differences_but_bad_tables_fail_the_run() {
+    for malformed in [false, true] {
+        let mut definition = pair(1.0, 2.0, Scale::Log10);
+        definition.jacobian = JacobianChoice::Sensitivities;
+        let opening = Opening::new(definition, &["model".to_string()]).unwrap();
+        let mut asking = Asking::open(opening, Settings::default(), Vec::new());
+        loop {
+            let Ask::Simulate(simulations) = asking.ask().unwrap() else {
+                panic!("expected a sensitivity request");
+            };
+            let mut answers = simulate(&simulations);
+            if simulations[0].request.sensitivities.is_empty() {
+                asking.tell(answers).unwrap();
+                continue;
+            }
+            if malformed {
+                answers[0]
+                    .as_mut()
+                    .unwrap()
+                    .sensitivities
+                    .as_mut()
+                    .unwrap()
+                    .parameters
+                    .clear();
+            } else {
+                answers[0] = Err(EngineError::Integration {
+                    flag: -1,
+                    message: "failed sensitivities".to_string(),
+                    time: 0.0,
+                });
+            }
+            asking.tell(answers).unwrap();
+            break;
+        }
+        let (fit, _) = drive(asking);
+        assert_eq!(fit.status == sbmlsim_fit::FAILED_RUN, malformed);
+        assert_eq!(fit.cost.is_finite(), !malformed);
+    }
+}
+
+#[test]
 fn the_trust_region_asked_for_its_evaluations_is_the_one_of_the_batch() {
     let settings = Settings::default();
     let (fit, asks) = asked(&settings);

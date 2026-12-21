@@ -121,7 +121,7 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `steady_state` | `null`, or a [steady state](#steady-state) before the start: `{"preinit", "absolute_tolerance", "relative_tolerance", "max_time"}` (defaults `[]`, `1e-8`, `1e-6`, `1e8`), and optionally `"sensitivity_relative_tolerance"` (default `relative_tolerance`) |
 | `steady_state_after` | `null`, or a [steady state after the end](#steady-state-after-the-end), its row last at time `inf`: `{"from", "absolute_tolerance", "relative_tolerance", "max_time"}` (defaults `0.0`, `1e-8`, `1e-6`, `1e8`), and optionally `"sensitivity_relative_tolerance"` (default `relative_tolerance`) |
 | `before_events` | `true` outputs the end state [before the events of the end](#the-state-before-the-events-of-the-end); default `false` |
-| `sensitivities` | ids for [forward sensitivities](#forward-sensitivities) (native engine only); empty for none |
+| `sensitivities` | ids for [forward sensitivities](#forward-sensitivities); empty for none |
 | `linear_sensitivities` | the ids among `sensitivities` that vary on their linear scale, whose [step](#the-step-of-the-differences) is not relative to their value; default `[]` |
 | `local_errors` | `true` for [local error estimates](#local-error-estimates) at every row (native engine only); default `false` |
 | `root_guard` | optional [root guard](#the-root-guard-across-requests) state to start with |
@@ -251,7 +251,7 @@ The result carries `sensitivities: {parameters, values}`: the ids in requested o
 - Event and discontinuity times move with the targets, and the sensitivities jump accordingly, for every assignment, priority and delay.
 - `sensitivity_jac_p_evals` and `sensitivity_model_rhs_evals` of the statistics show whether the analytic `df/dp` (`jacobian_p`) or a difference was used.
 
-Refused: events of a model without states, algebraic rules, delays, `"gmres"`, and any sensitivity run in `engine.wasm`. The native engine (Rust, Python, the command line) answers them.
+Refused: events of a model without states, algebraic rules, delays and `"gmres"`. Both the native engine and `engine.wasm` support forward sensitivities.
 
 ### The step of the differences
 

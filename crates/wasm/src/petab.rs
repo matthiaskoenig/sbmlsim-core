@@ -115,6 +115,7 @@ struct OpenRequest {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct OpenOptions {
+    parameter_jacobian: bool,
     relative_tolerance: Option<f64>,
     absolute_tolerance: Option<f64>,
     data_at_change: Option<String>,
@@ -244,6 +245,7 @@ pub fn open(request: &[u8]) -> Result<String, String> {
     let mut options = Options::default();
     let o = request.options;
     options.seed = o.seed;
+    options.parameter_jacobian = o.parameter_jacobian;
     if o.relative_tolerance.is_some() || o.absolute_tolerance.is_some() {
         let mut settings = IntegratorSettings {
             relative_tolerance: 1e-8,
@@ -446,6 +448,7 @@ pub fn evaluate(handle: usize, input: &[u8], values: &[u8]) -> Result<String, St
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct FitRequest {
+    jacobian: sbmlsim_fit::JacobianChoice,
     settings: Settings,
     start: Option<Vec<f64>>,
     /// The number of the run in a fit of several starts, each a fit of its own on the host:
@@ -509,7 +512,7 @@ pub fn fit_open(handle: usize, input: &[u8]) -> Result<String, String> {
         let offset = plan.cost_offset().map_err(|err| err.to_string())?;
         let models: Vec<String> = plan.models.iter().map(|model| model.id.clone()).collect();
         let (opening, hierarchical) = if request.hierarchical {
-            let (definition, inner) = plan
+            let (mut definition, inner) = plan
                 .hierarchical_definition(&start)
                 .map_err(|err| err.to_string())?;
             let estimated = plan.estimated();
@@ -530,12 +533,14 @@ pub fn fit_open(handle: usize, input: &[u8]) -> Result<String, String> {
                 done: None,
                 inner: None,
             };
+            definition.jacobian = request.jacobian;
             let opening = Opening::new(definition, &models)
                 .and_then(|opening| opening.with_inner(inner))
                 .map_err(|err| err.to_string())?;
             (opening, Some(hierarchy))
         } else {
-            let definition = plan.definition(&start).map_err(|err| err.to_string())?;
+            let mut definition = plan.definition(&start).map_err(|err| err.to_string())?;
+            definition.jacobian = request.jacobian;
             let opening = Opening::new(definition, &models).map_err(|err| err.to_string())?;
             (opening, None)
         };

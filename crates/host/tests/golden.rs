@@ -104,6 +104,18 @@ fn the_golden_request_roundtrips_and_runs() {
             .collect::<Vec<_>>(),
         again.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
     );
+    let mut sensitive = req;
+    sensitive.changes.clear();
+    sensitive.sensitivities = vec!["k".into()];
+    sensitive.selections = vec!["time".into(), "k".into()];
+    let table = instance.simulate(&sensitive).unwrap();
+    let derivatives = table.sensitivities.unwrap();
+    assert_eq!(derivatives.parameters, ["k"]);
+    assert_eq!(derivatives.values.len(), table.values.len());
+    for row in derivatives.values.as_chunks::<2>().0 {
+        assert_eq!(row[0], 0.0);
+        assert!((row[1] - 1.0).abs() < 1e-6);
+    }
 }
 
 #[test]
@@ -156,7 +168,7 @@ fn another_contract_is_refused_by_the_engine_and_the_host() {
 
 /// `engine.wasm` with its output format `2` replaced by `format` (one digit).
 fn engine_with_format(format: u8) -> Vec<u8> {
-    let needle = br#""output_format":2}"#;
+    let needle = br#""output_format":3}"#;
     let mut bytes = sbmlsim_host::ENGINE_WASM.to_vec();
     let at = bytes
         .windows(needle.len())
@@ -169,18 +181,18 @@ fn engine_with_format(format: u8) -> Vec<u8> {
 #[test]
 fn an_engine_of_another_output_format_is_refused() {
     let mathlib = sbmlsim_host::MATHLIB_WASM;
-    Runtime::new(&engine_with_format(b'2'), mathlib).unwrap();
+    Runtime::new(&engine_with_format(b'3'), mathlib).unwrap();
     let message = Runtime::new(&engine_with_format(b'1'), mathlib)
         .err()
         .unwrap()
         .to_string();
     assert!(
-        message.contains("output format 1") && message.contains("reads 2"),
+        message.contains("output format 1") && message.contains("reads 3"),
         "{message}"
     );
     // a second section of the name: refused as well
     let mut twice = sbmlsim_host::ENGINE_WASM.to_vec();
-    let payload = br#"{"memory_minimum_pages":17,"output_format":2}"#;
+    let payload = br#"{"memory_minimum_pages":17,"output_format":3}"#;
     let name = sbmlsim_abi::ENGINE_SECTION.as_bytes();
     twice.push(0);
     twice.push((1 + name.len() + payload.len()) as u8);

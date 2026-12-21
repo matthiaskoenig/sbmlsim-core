@@ -15,7 +15,7 @@
 //! - the jacobian of a point of the trust region is `k` such evaluations, the point shifted by
 //!   the step of every column of the forward differences of scipy (its residuals are known),
 //!   and the one of the Levenberg-Marquardt `k + 1`, the point and every column
-//!   ([`Problem::step`]); a table a host hands in carries no sensitivities,
+//!   ([`Problem::step`]); with forward sensitivities a Jacobian takes one table per condition,
 //! - a generation of a differential evolution is one evaluation per member, which are asked
 //!   for together, since the members of a generation do not depend on each other.
 //!
@@ -68,7 +68,7 @@ use crate::objective::Objective;
 use crate::optimize::{
     Driver, Halt, Minimum, best_cost, best_param, current_cost, levenberg_marquardt, record,
 };
-use crate::problem::{FitError, Opening, Problem, Simulation};
+use crate::problem::{FitError, JacobianChoice, Opening, Problem, Simulation};
 use crate::{Algorithm, Fit, Settings};
 
 /// What a fit asks of its host; a later release may ask for more, so a host matches the asks
@@ -156,6 +156,7 @@ impl From<FitError> for Missed {
 /// it told is its residuals, every point of a call it has not told is noted and the call is a
 /// miss, so a generation and the columns of a difference quotient are asked for together.
 struct Asked<'a> {
+    sensitive: bool,
     evaluations: &'a Shared,
 }
 
@@ -182,16 +183,17 @@ impl Objective for Asked<'_> {
         }
     }
 
-    /// A table a host hands in carries no sensitivities: the optimizer takes the forward
-    /// differences.
     fn sensitive(&self) -> bool {
-        false
+        self.sensitive
     }
 
-    fn jacobian(&mut self, _: &[f64]) -> Result<Vec<f64>, Missed> {
-        Err(Missed::Failed(FitError::Optimizer(
-            "asked a host for the sensitivities, which its tables do not carry".to_string(),
-        )))
+    fn jacobian(&mut self, x: &[f64]) -> Result<Vec<f64>, Missed> {
+        let mut told = lock(self.evaluations);
+        if let Some(jacobian) = told.jacobians.get(&key(x)) {
+            return Ok(jacobian.clone());
+        }
+        told.miss(Wanted::Jacobian(x.to_vec()));
+        Err(Missed::Pending)
     }
 
     /// A completed step needs none of the evaluations before it again.
@@ -357,11 +359,14 @@ struct Driven(Driver);
 impl Run for Driven {
     fn advance(
         &mut self,
-        _: &Arc<Problem>,
+        problem: &Arc<Problem>,
         evaluations: &Shared,
         stop: bool,
     ) -> Result<Progress, FitError> {
-        let mut objective = Asked { evaluations };
+        let mut objective = Asked {
+            evaluations,
+            sensitive: problem.jacobian_of() == JacobianChoice::Sensitivities,
+        };
         match self.0.advance(&mut objective, &mut || None) {
             Ok(minimum) => Ok(Progress::Ended(Ended::of(minimum))),
             Err(Missed::Failed(error)) => Err(error),
@@ -375,7 +380,10 @@ impl Run for Driven {
                 if let Some(minimum) = self.0.halt(Halt::Stopped) {
                     return Ok(Progress::Ended(Ended::of(minimum)));
                 }
-                let mut objective = Asked { evaluations };
+                let mut objective = Asked {
+                    evaluations,
+                    sensitive: problem.jacobian_of() == JacobianChoice::Sensitivities,
+                };
                 match self.0.advance(&mut objective, &mut || None) {
                     Ok(minimum) => Ok(Progress::Ended(Ended::of(minimum))),
                     Err(Missed::Failed(error)) => Err(error),
@@ -882,6 +890,8 @@ pub struct Asking {
     asked: Vec<Simulation>,
     /// The values of the varying targets of each of them, as the key of its output.
     asked_at: Vec<Key>,
+    /// A sensitivity round answers both the residuals and the Jacobian of this point.
+    sensitive_at: Option<Vec<f64>>,
     /// The evaluations those simulations are for.
     wanted: Vec<Wanted>,
     /// The evaluations whose simulations were told and whose observables of the host the host
@@ -969,6 +979,7 @@ impl Asking {
             failed_open: None,
             asked: Vec::new(),
             asked_at: Vec::new(),
+            sensitive_at: None,
             wanted: Vec::new(),
             observing: None,
             stopped: false,
@@ -1077,6 +1088,7 @@ impl Asking {
         self.ended = None;
         self.asked.clear();
         self.asked_at.clear();
+        self.sensitive_at = None;
         self.wanted.clear();
         self.observing = None;
         let mut told = lock(&self.evaluations);
@@ -1307,6 +1319,24 @@ impl Asking {
     /// The simulations of the evaluations the optimizer missed, each once.
     fn simulations(&mut self, problem: &Problem) -> Ask {
         let wanted = std::mem::take(&mut lock(&self.evaluations).missed);
+        // A step replays on the cache. Answer both requests at its Jacobian
+        // point from the same tables, including the paired basin request.
+        if problem.jacobian_of() == JacobianChoice::Sensitivities
+            && let Some(Wanted::Jacobian(x)) =
+                wanted.iter().find(|w| matches!(w, Wanted::Jacobian(_)))
+        {
+            let values = problem.values(x);
+            self.sensitive_at = Some(x.clone());
+            self.asked = (0..problem.n_conditions())
+                .map(|i| problem.sensitive_simulation(i, &values))
+                .collect();
+        } else {
+            self.ordinary_simulations(problem, wanted);
+        }
+        Ask::Simulate(self.asked.clone())
+    }
+
+    fn ordinary_simulations(&mut self, problem: &Problem, wanted: Vec<Wanted>) {
         let mut seen: HashMap<(usize, Key), ()> = HashMap::new();
         let mut asked = Vec::new();
         let mut asked_at = Vec::new();
@@ -1328,7 +1358,6 @@ impl Asking {
         self.wanted = wanted;
         self.asked = asked;
         self.asked_at = asked_at;
-        Ask::Simulate(self.asked.clone())
     }
 
     /// Takes the results of the simulations of the last ask, in its order: the table of a
@@ -1385,6 +1414,21 @@ impl Asking {
             return Ok(());
         }
         let problem = Arc::clone(self.problem.as_ref().expect("a resolved problem"));
+        if let Some(x) = self.sensitive_at.take() {
+            match problem.host_sensitivities(&x, results) {
+                Ok(Some(evaluation)) => {
+                    let mut told = lock(&self.evaluations);
+                    told.jacobians.insert(key(&x), evaluation.jacobian);
+                    told.residuals.insert(key(&x), evaluation.residuals);
+                }
+                Ok(None) => self.ordinary_simulations(
+                    &problem,
+                    vec![Wanted::Residuals(x.clone()), Wanted::Jacobian(x)],
+                ),
+                Err(error) => self.fail_run(&error),
+            }
+            return Ok(());
+        }
         // the output of every simulation, by its condition and its values
         let mut outputs: HashMap<(usize, Key), Option<Vec<f64>>> = HashMap::new();
         for ((simulation, at), result) in asked.iter().zip(asked_at).zip(results) {

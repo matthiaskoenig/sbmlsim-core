@@ -170,10 +170,11 @@ function yamlName(names, yaml) {
 }
 
 /** The JSON of the options of `petab_open` from those of `openPetab`. */
-function openOptions({ relativeTolerance, absoluteTolerance, dataAtChange, extension, seed, ...rest }) {
+function openOptions({ parameterJacobian, relativeTolerance, absoluteTolerance, dataAtChange, extension, seed, ...rest }) {
   const unknown = Object.keys(rest);
   if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
   const options = {};
+  if (parameterJacobian !== undefined) options.parameter_jacobian = parameterJacobian;
   if (relativeTolerance !== undefined) options.relative_tolerance = relativeTolerance;
   if (absoluteTolerance !== undefined) options.absolute_tolerance = absoluteTolerance;
   if (dataAtChange !== undefined) options.data_at_change = dataAtChange;
@@ -372,10 +373,11 @@ class PetabProblem {
    * `compiler.wasm` whose simulations the engine of the problem runs. A fit from the nominal
    * values with the default settings is the fit of `sbmlsim-core petab --fit`.
    *
-   * The jacobian of a step is the forward differences of the simulations (`k + 1` evaluations
-   * at once), as on the command line: the tables of `engine.wasm` carry no sensitivities.
+   * The default uses forward differences, as on the command line. Forward sensitivities
+   * integrate the derivatives with the states in one simulation per condition and Jacobian.
    *
    * @param {object} [options]
+   * @param {"auto"|"sensitivities"|"differenceQuotient"} [options.jacobian] the method for derivatives
    * @param {number|ArrayLike<number>[]} [options.starts] the points the fits start from, the
    *   values of the estimated parameters, or their number: the nominal values and the points of
    *   `drawStarts(starts - 1, { seed, sampling })`; the nominal values alone without it
@@ -451,9 +453,13 @@ class PetabProblem {
         `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`,
       );
     }
-    const { starts, seed = 0, sampling = "uniform", maxSeconds, signal, onStep, hierarchical = false, ...rest } =
+    const { starts, seed = 0, sampling = "uniform", maxSeconds, signal, onStep, hierarchical = false, jacobian = "auto", ...rest } =
       options;
     if (typeof hierarchical !== "boolean") throw new TypeError("hierarchical is a boolean");
+    if (!["auto", "sensitivities", "differenceQuotient"].includes(jacobian)) {
+      throw new TypeError("jacobian must be auto, sensitivities or differenceQuotient");
+    }
+    const derivative = jacobian === "differenceQuotient" ? "difference_quotient" : jacobian;
     const settings = fitSettings(rest);
     const points = this.starts(starts, seed, sampling);
     const began = performance.now();
@@ -461,7 +467,7 @@ class PetabProblem {
     try {
       for (const start of points) {
         // the number of the start: the start k of an evolution draws the population of run k
-        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length, hierarchical }));
+        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length, hierarchical, jacobian: derivative }));
         fits.push({ start, ...this.api.json("petab_fit_open", [this.handle], [input]) });
       }
     } catch (error) {
@@ -695,7 +701,7 @@ class PetabProblem {
   /**
    * The Fisher information at a point (the nominal values without one): `J'J` of the residuals
    * of the data in the space the fit searches the parameters, from the central differences of
-   * the simulations (the tables of `engine.wasm` carry no sensitivities), with the covariance,
+   * the simulations, with the covariance,
    * the standard errors, the correlation and the confidence intervals of `level`. The answer
    * is the input of `correlation` of `createFitPlots` as it is.
    *
@@ -719,7 +725,7 @@ class PetabProblem {
     if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
     const jacobians = { auto: "auto", centralDifferences: "central_differences" };
     if (jacobians[jacobian] === undefined) {
-      throw new TypeError("jacobian is auto or centralDifferences: the tables of the engine carry no sensitivities");
+      throw new TypeError("Fisher jacobian is auto or centralDifferences");
     }
     const fisher = { jacobian: jacobians[jacobian] };
     if (level !== undefined) fisher.level = level;
@@ -1841,11 +1847,11 @@ class PoolEngine {
  *   file, the tables and the SBML of the models, as text or as the bytes of their UTF-8
  * @param {string} [options.yaml] the name of the YAML file, without it the one file of `.yaml`
  *   or `.yml`
- * @param {{relativeTolerance?: number, absoluteTolerance?: number, dataAtChange?: "after"|"before", extension?: "read"|"ignore", seed?: bigint|number}} [options.options]
+ * @param {{parameterJacobian?: boolean, relativeTolerance?: number, absoluteTolerance?: number, dataAtChange?: "after"|"before", extension?: "read"|"ignore", seed?: bigint|number}} [options.options]
  *   the tolerances of the integrator, the state a measurement at a change reads and whether
  *   the extension of sbmlsim is read, as `sbmlsim_core.petab.Problem.from_files` takes them, and
  *   the seed of the draws of distrib of the models (every simulation of the plan drawing from the
- *   child seed of its index)
+ *   child seed of its index). Set parameterJacobian to compile analytic parameter derivatives.
  * @returns {Promise<PetabProblem>} the problem, its models compiled and loaded
  * @throws {PetabError} for a problem which is not read, planned or compiled
  */
