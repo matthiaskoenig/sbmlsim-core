@@ -1,6 +1,8 @@
 //! The draws of distrib in the targets of C: the C target runs inside the engine, which fills
 //! the parameters of the draws as for `model.wasm`, so it draws the same numbers; the CUDA
-//! target and the QFunction take no draws per point and refuse a model with draws.
+//! target initializes one stream per point. The QFunction refuses draws.
+
+mod common;
 
 use std::sync::OnceLock;
 
@@ -115,14 +117,69 @@ fn the_c_target_draws_as_the_engine() {
 }
 
 #[test]
-fn the_cuda_target_refuses_draws() {
-    let error = generate_cuda(&sbml(), &[]).unwrap_err();
-    assert!(matches!(error, CError::Unsupported { .. }), "{error:?}");
-    let message = error.to_string();
-    assert!(
-        message.contains("k__0") && message.contains("#377"),
-        "{message}"
+fn cuda_draws_once_per_point_and_resumes_with_the_same_parameters() {
+    use common::{CudaPoints, cuda_host_library};
+    use sbmlsim_abi::draws::child_seed;
+    let source = generate_cuda(&sbml(), &[]).unwrap();
+    let library = cuda_host_library::<f64>(&source);
+    let n = 5;
+    let mut points = CudaPoints::<f64>::new(
+        &source,
+        &vec![0.0; n],
+        &vec![0.0; source.parameter_ids.len() * n],
     );
+    let u = source.draw_inputs(7, n);
+    assert_ne!(u[0], u[1]);
+    type Init = unsafe extern "C" fn(i64, f64, *mut f64, *mut f64, *const f64);
+    // SAFETY: this is the signature of the generated double initializer.
+    // The points own n rows in each state, parameter and draw column.
+    unsafe {
+        let init: Init = library
+            .symbol(source.initializer.as_ref().unwrap())
+            .unwrap();
+        init(
+            n as i64,
+            0.0,
+            points.y.as_mut_ptr(),
+            points.p.as_mut_ptr(),
+            u.as_ptr(),
+        );
+    }
+    let c = generate(&sbml()).unwrap();
+    let model = CModel::new(Library::build(&c.code).unwrap(), &c.description).unwrap();
+    let mut engine = Engine::new(Box::new(model), c.description).unwrap();
+    let mut expected = Vec::new();
+    for i in 0..n {
+        let seed = child_seed(7, i as u64);
+        for (k, id) in source.description.draws.iter().enumerate() {
+            assert_eq!(u[k * n + i].to_bits(), draw_unit(seed, id).to_bits());
+        }
+        let out = engine.simulate(&request(seed)).unwrap();
+        assert!((points.y[i] - out.values[1]).abs() < 1e-13);
+        for (j, id) in ["k", "a", "b"].iter().enumerate() {
+            let k = source
+                .parameter_ids
+                .iter()
+                .position(|name| name == id)
+                .unwrap();
+            assert!((points.p[k * n + i] - out.values[j + 2]).abs() < 1e-13);
+        }
+        expected.push(out.values[21]);
+    }
+    for start in [0.0, 1.0] {
+        points.advance(
+            &library,
+            &source,
+            (start, start + 1.0),
+            (1e-9, 1e-12),
+            100000,
+        );
+        assert_eq!(points.status, vec![0; n]);
+    }
+    for (x, y) in points.y.iter().zip(expected) {
+        assert!((x - y).abs() < 1e-7, "{x} vs {y}");
+    }
+    cuda_host_library::<f32>(&source);
 }
 
 #[test]
