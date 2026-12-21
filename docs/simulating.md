@@ -220,11 +220,14 @@ A distrib distribution in an initial assignment (the `<csymbol>` `http://www.sbm
 | model with draws and no seed (also its initial values without a request) | refused, naming the draws |
 | model with an id of a hidden draw parameter, or PEtab problem estimating one | refused |
 | draw as sensitivity target or fit parameter | refused |
-| model with draws on the CUDA target or the QFunction | refused |
+| CUDA target | run the initialization kernel once per batch before Rodas3 |
+| QFunction | draws are unsupported |
 
 An infinite bound is no bound. A draw in an untaken `piecewise` branch fails nothing.
 
 Each draw site becomes two hidden parameters: `distrib__u__<target>__<n>`, its uniform number, and `distrib__x__<target>__<n>`, its value. The draw id `<target>__<n>` is listed in `draws` of `model.json`. A draw depends only on the seed and its id, so adding a draw leaves the others unchanged, bitwise identical on every host. A `preinit` value of `distrib__u__<id>` (or a varying target of a prepared request) pins the draw. The core never picks a seed; its host does.
+
+For CUDA, allocate one column per entry of `CudaSource.parameter_ids`. Fill the leading columns with the requested point parameters. Pass the doubles from `CudaSource.draw_inputs(seed, n)` to `CudaSource.initializer` as `(n, t0, y, p, u)`. This kernel evaluates the initial assignments for each point and writes the initial states and remaining parameter columns. Reuse these buffers across integration intervals. The host build exports the same initializer for testing.
 
 **Child seeds.** Whatever runs one request as many simulations gives simulation `i` the seed `child_seed(seed, i)` (`sbmlsim_abi::draws`), simulation 0 the seed itself:
 

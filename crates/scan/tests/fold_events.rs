@@ -278,11 +278,19 @@ fn fold_of_model_is_the_form(case: &str, model: &Model, at: &[f64], preinit: &st
             "{case}, {}",
             if times.is_some() { "times" } else { "steps" }
         );
-        let rounds = rounds(model, &simulation(at, times, preinit), 20000);
+        let sim = simulation(at, times, preinit);
+        let direct = rounds(model, &sim, 20000);
+        assert_eq!(direct.len(), 1);
+        let actual = instance.simulate(&direct[0][0]).unwrap();
+        // Keep the segment-by-segment fold as the independent reference.
+        let forced = sim.replace(FRESH.text, &format!("({}) / 1", FRESH.text));
+        let rounds = rounds(model, &forced, 20000);
+        assert_eq!(rounds.len(), at.len() + 1);
         let (folded, formed) = folded_and_formed(&rounds, &FRESH);
         let expected = instance.simulate(&formed).unwrap();
         let result = instance.simulate(&folded).unwrap();
         assert_same(&case, &result, &expected);
+        assert_same(&case, &actual, &expected);
         // no segment of a model which does not resume exactly resumes from the state after a
         // change
         for round in &rounds[..rounds.len() - 1] {
@@ -449,7 +457,7 @@ const SLIDING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// `0 + 1.5 * k + 0 * x`.
 const FASTER: Formula = Formula {
     target: "k",
-    text: "k * 1.5 + 0 * x",
+    text: "(k * 1.5 + 0 * x) / 1",
     constant: 0.0,
     terms: &[("k", 1.5), ("x", 0.0)],
 };
@@ -541,4 +549,21 @@ fn roots_which_chatter_before_a_formula_of_a_fold_which_is_no_chain() {
     // the sliding mode chatters until the bound of the steps ends it: every run ends there
     println!("{compared} runs compared, {failed} end in the bound alike");
     assert_eq!(compared + failed, 24);
+}
+
+#[test]
+fn relative_doses_need_one_request_even_with_events() {
+    let model = compile(&events_toy(None, false, None));
+    let at = (1..=100).map(f64::from).collect::<Vec<_>>();
+    let simulation = simulation(&at, Some(&[]), "{}");
+    let requests = rounds(&model, &simulation, 20000);
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0][0];
+    assert_eq!(request.changes.len(), 100);
+    for change in &request.changes {
+        assert_eq!(
+            change.forms[0].terms,
+            [("[A]".to_string(), 0.5), ("A_fresh".to_string(), 0.5)]
+        );
+    }
 }

@@ -387,9 +387,8 @@ $Q $F sbmlsim_math_arccsch($F x) {
 /// The standard normal distribution of the inverse distribution functions of the draws of
 /// distrib, as mathlib computes it: the distribution function of `erf` around zero and `erfc` in
 /// the tails, and the quantile of the algorithm AS 241 of Wichura with the constants and the
-/// order of the operations of mathlib, since `<math.h>` has no quantile. Only in the C target:
-/// the QFunction and the CUDA target refuse a model with draws. `$Q` the qualifier.
-const NORMAL: &str = r#"#ifndef SBMLSIM_C_NORMAL
+/// order of the operations of mathlib, since `<math.h>` has no quantile. Shared by C and CUDA. `$Q` the qualifier.
+pub(crate) const NORMAL: &str = r#"#ifndef SBMLSIM_C_NORMAL
 #define SBMLSIM_C_NORMAL
 $Q double sbmlsim_math_normal_cdf(double x) {
     double z = x * 0.7071067811865476;

@@ -50,12 +50,27 @@ def test_the_macos_wheel_carries_no_fixed_slot_allocator() -> None:
 
 def test_native_workers_outlive_the_first_import_thread() -> None:
     """A fresh interpreter loads the extension on a disposable worker, as a server can."""
-    subprocess.run(
-        [sys.executable, "-X", "faulthandler", __file__], check=True, timeout=90
-    )
+    # Repeat cold starts on Windows, where the wheel job hung intermittently.
+    for _ in range(5 if sys.platform == "win32" else 1):
+        try:
+            child = subprocess.run(
+                [sys.executable, "-X", "faulthandler", __file__],
+                capture_output=True,
+                timeout=90,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(
+                (error.stderr or b"").decode(errors="replace")
+            ) from error
+        assert child.returncode == 0, child.stderr.decode(errors="replace")
 
 
 if __name__ == "__main__":
+    import faulthandler
+
+    # Dump all Python thread stacks before the parent kills a stuck child.
+    faulthandler.dump_traceback_later(60, exit=True)
     # No module which imports numpy or the extension may be loaded before this worker.
     with ThreadPoolExecutor(max_workers=1) as importer:
         core = importer.submit(__import__, "sbmlsim_core").result()

@@ -2,7 +2,9 @@
 //! output.
 
 use sbmlsim_abi::IntegratorSettings;
-use sbmlsim_csolvers::ffi::{CV_NORMAL, CV_ONE_STEP, CV_ROOT_RETURN, CV_TSTOP_RETURN};
+use sbmlsim_csolvers::ffi::{
+    CV_CONV_FAILURE, CV_NORMAL, CV_ONE_STEP, CV_ROOT_RETURN, CV_TSTOP_RETURN,
+};
 use std::borrow::Cow;
 
 use crate::changes::Changes;
@@ -1711,6 +1713,7 @@ fn integrate_stops<const DAE: bool, H: crate::delay::Mode>(
     }
 
     let mut started = false;
+    let mut restarts = 0;
     // whether the last call of CVODE returned at a zero of a root function
     let mut at_root = false;
     let mut stop = end;
@@ -1856,6 +1859,33 @@ fn integrate_stops<const DAE: bool, H: crate::delay::Mode>(
             cvode.integrate(problem, tout, CV_NORMAL)
         };
         let (tret, flag) = match called {
+            // CVODE returns the last accepted state on a convergence failure.
+            // A high-order predictor can keep failing at a change of branch
+            // even after CVODE has reduced the step to roundoff (#215).
+            // Restart at order one, preserving the root budget, pending
+            // events and tolerances. Never discard history or sensitivities.
+            Err(EngineError::Integration {
+                flag: CV_CONV_FAILURE,
+                time,
+                ..
+            }) if !DAE
+                && !H::ENABLED
+                && restarts < 3
+                && settings.stiff
+                && settings.minimum_time_step == 0.0
+                && settings.maximum_convergence_failures == 0
+                && recorder.sensitivities.is_none()
+                && time >= t
+                && time < tstop
+                && cvode.counts().state.last_order > 1 =>
+            {
+                restarts += 1;
+                y.copy_from_slice(cvode.state());
+                t = time;
+                started = false;
+                at_root = false;
+                continue;
+            }
             // a root function which stays at that zero: CVODE starts again there
             Err(error) if goes_on_at_root && stays_at_zero(&error) => {
                 started = false;

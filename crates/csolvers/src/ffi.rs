@@ -196,6 +196,8 @@ pub const CV_TSTOP_RETURN: c_int = 1;
 pub const CV_ROOT_RETURN: c_int = 2;
 /// `CVode` took `mxstep` steps before reaching `tout`.
 pub const CV_TOO_MUCH_WORK: c_int = -1;
+/// The corrector failed repeatedly or at the minimum step.
+pub const CV_CONV_FAILURE: c_int = -4;
 /// An input of a call of `CVode` is illegal; also its refusal to go on from a zero of a root
 /// function which is zero just after it as well ("Root found at and very near t").
 pub const CV_ILL_INPUT: c_int = -22;

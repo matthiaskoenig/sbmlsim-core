@@ -3,7 +3,7 @@
 //! `_check_change`, `_steady_state`, `_steady_state_after`) and the selections of a run
 //! (`Simulator._compile`, `observables.identity_graph`).
 //!
-//! A value of a request is a number, so every formula of a plan is folded. A formula before
+//! A change carries numbers and ordered linear forms. Other formulas are folded. A formula before
 //! the initialization is folded here without the model where its symbols are known (the
 //! numbers the same pre-initialization sets, or the values of the model as loaded). A formula
 //! at a change is folded by [`crate::fold::Fold`]: one which reads nothing but the time is

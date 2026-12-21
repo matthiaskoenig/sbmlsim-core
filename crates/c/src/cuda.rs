@@ -64,7 +64,7 @@
 //! no `double` constant; elsewhere it includes `<math.h>`. It compiles on the host as
 //! C++17 under `-Wall -Wextra -Werror`, with `REAL` double and float.
 //!
-//! Refused ([`CError::Unsupported`], naming the feature): draws of distrib (#377), events,
+//! Refused ([`CError::Unsupported`], naming the feature): events,
 //! delays, algebraic rules, a model without states, a model without an analytic Jacobian and a
 //! model whose rates depend on the time through an operator without a derivative. A point
 //! parameter which is no parameter or constant compartment of the model (a state, a species, or
@@ -76,6 +76,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use sbmlsim_abi::ModelDescription;
+use sbmlsim_abi::draws::{DRAW_U_PREFIX, child_seed, draw_unit};
 use sbmlsim_ir::optimize::fold;
 use sbmlsim_ir::{Assignment, EntityKind, Expr, Model, Symbol, derive};
 
@@ -118,6 +119,12 @@ const PRELUDE: &str = concat!(
 pub struct CudaSource {
     /// The CUDA C, see the module documentation.
     pub code: String,
+    /// For a model with draws, launch this kernel once before integration.
+    /// Arguments are `(long long n, REAL t, REAL *y, REAL *p, const double *u)`.
+    /// Fill the first columns of `p` with the requested point parameters,
+    /// and `u` with [Self::draw_inputs]. The initializer writes the initial
+    /// states and fills the remaining parameter columns, also on the host.
+    pub initializer: Option<String>,
     /// The name of the kernel: `<prefix>rodas3`, the prefix of [`symbol_prefix`].
     pub kernel: String,
     /// The name of the per-point entry, `<prefix>rodas3_point`, see the module documentation.
@@ -129,7 +136,7 @@ pub struct CudaSource {
     /// The states, in the order of the array `y`.
     pub state_ids: Vec<String>,
     /// The parameters of a point, in the order of the array `p`: the point parameters of the
-    /// call.
+    /// call followed by the parameters computed by the initializer.
     pub parameter_ids: Vec<String>,
     /// The description of the model with its other parameters folded into the code. Its
     /// parameters are those of the model, not those of a point: [`parameter_ids`](Self::parameter_ids)
@@ -141,6 +148,90 @@ pub struct CudaSource {
     pub jacobian_nnz: usize,
     /// The slots of the sparse LU of the Jacobian, its fill included.
     pub lu_nnz: usize,
+}
+
+impl CudaSource {
+    /// Uniforms for the initialization kernel, one column per draw, in point order.
+    /// Use the same child stream as a batch, independently of launch geometry.
+    #[must_use]
+    pub fn draw_inputs(&self, seed: u64, n: usize) -> Vec<f64> {
+        self.description
+            .draws
+            .iter()
+            .flat_map(|id| (0..n).map(move |i| draw_unit(child_seed(seed, i as u64), id)))
+            .collect()
+    }
+}
+
+/// Keep draw-dependent parameters alive across intervals. Initial assignments
+/// are evaluated once, never on a restart of Rodas3 or a rejected step.
+fn draw_parameters(model: &Model, slots: &mut [Option<u32>], ids: &mut Vec<String>) {
+    let rules: HashSet<_> = model.assignment_rules.iter().map(|a| a.target).collect();
+    for a in &model.initial {
+        if let Symbol::Param(i) = a.target
+            && !rules.contains(&a.target)
+            && slots[i as usize].is_none()
+        {
+            slots[i as usize] = Some(ids.len() as u32);
+            ids.push(model.parameters[i as usize].id.clone());
+        }
+    }
+}
+
+/// Emit a separate initializer with the same structure of arrays as the
+/// integrator. Only the leading user parameter columns are inputs.
+fn initializer(model: &Model, slots: &[Option<u32>], inputs: usize, name: &str) -> String {
+    // Keep uniforms in (0, 1) through the inverse CDF even for float kernels.
+    let mut body = Body::new(model.parameters.len() as u32, Access::vectors());
+    body.line(&format!(
+        "double p[{}], y[{}];",
+        model.parameters.len(),
+        model.states.len()
+    ));
+    body.line("(void)t;");
+    for (i, state) in model.states.iter().enumerate() {
+        body.store(&format!("y[{i}]"), &Expr::Number(state.default));
+    }
+    for (i, param) in model.parameters.iter().enumerate() {
+        if let Some(id) = param.id.strip_prefix(DRAW_U_PREFIX)
+            && let Some(k) = model.draws.iter().position(|draw| draw == id)
+        {
+            body.line(&format!("p[{i}] = u[{k}LL * n + j];"));
+        } else if let Some(k) = slots[i].filter(|&k| (k as usize) < inputs) {
+            body.line(&format!("p[{i}] = params[{k}LL * n + j];"));
+        } else {
+            body.store(&format!("p[{i}]"), &Expr::Number(param.default));
+        }
+    }
+    for a in &model.initial {
+        let target = body.address(a.target);
+        body.store(&target, &a.expr);
+    }
+    for (i, slot) in slots.iter().enumerate() {
+        if let Some(k) = slot {
+            body.line(&format!("params[{k}LL * n + j] = p[{i}];"));
+        }
+    }
+    for i in 0..model.states.len() {
+        body.line(&format!("states[{i}LL * n + j] = y[{i}];"));
+    }
+    let body = body.finish();
+    format!(
+        r#"
+SBMLSIM_CUDA_FN void {name}_point(long long j, long long n, REAL t, REAL *states, REAL *params, const double *u) {{
+{body}}}
+#ifdef __CUDACC__
+extern "C" __global__ void {name}(long long n, REAL t, REAL *states, REAL *params, const double *u) {{
+    const long long j = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (j < n) {name}_point(j, n, t, states, params, u);
+}}
+#else
+extern "C" void {name}(long long n, REAL t, REAL *states, REAL *params, const double *u) {{
+    for (long long j = 0; j < n; ++j) {name}_point(j, n, t, states, params, u);
+}}
+#endif
+"#
+    )
 }
 
 /// The CUDA source of the SBML document `sbml` with the parameters `point_parameters` (SBML
@@ -163,16 +254,6 @@ pub fn generate_cuda_model(
              without events, delays and algebraic rules (the engine integrates such a model)"
         ),
     };
-    if !model.draws.is_empty() {
-        // the engine draws the draws of a request, a kernel of points has no seed per point
-        return Err(CError::Unsupported {
-            feature: format!(
-                "the draws {} of distrib in the CUDA target, whose points draw no numbers yet \
-                 (#377; the engine and the C target draw them from the seed of a request)",
-                model.draws.join(", ")
-            ),
-        });
-    }
     if !model.events.is_empty() {
         return Err(unsupported("a model with events"));
     }
@@ -182,7 +263,11 @@ pub fn generate_cuda_model(
     if model.states.is_empty() {
         return Err(unsupported("a model without states"));
     }
-    let slots = point_slots(model, point_parameters)?;
+    let mut slots = point_slots(model, point_parameters)?;
+    let mut parameter_ids = point_parameters.to_vec();
+    if !model.draws.is_empty() {
+        draw_parameters(model, &mut slots, &mut parameter_ids);
+    }
     refuse_fixed_readers(model, &slots)?;
     let model = &folded(model, &slots);
     let conservation = conservation_laws(model);
@@ -197,7 +282,7 @@ pub fn generate_cuda_model(
     let pattern = description.jacobian.pattern();
     let lu = SymbolicLu::new(pattern, &min_degree_order(pattern));
     let n = model.states.len();
-    let n_parameters = point_parameters.len();
+    let n_parameters = parameter_ids.len();
     let prefix = symbol_prefix(&description.id);
     let functions = Functions {
         slots: &slots,
@@ -217,6 +302,18 @@ pub fn generate_cuda_model(
     code.push_str(PRELUDE);
     code.push_str(&emit::math_real("SBMLSIM_CUDA_FN"));
     code.push('\n');
+
+    let initializer = (!model.draws.is_empty()).then(|| {
+        let name = format!("{prefix}initialize");
+        code.push_str(
+            &emit::NORMAL
+                .replace("$Q", "SBMLSIM_CUDA_FN")
+                .replace("sbmlsim_mathlib_erf", "erf")
+                .replace("sbmlsim_mathlib_libm_log", "log"),
+        );
+        code.push_str(&initializer(model, &slots, point_parameters.len(), &name));
+        name
+    });
 
     // the constants behind the parameters of a point
     functions.write(&mut code, &prefix, "constants", "REAL *p", |b| {
@@ -362,7 +459,8 @@ extern "C" REAL {step_host_function}(REAL t, REAL h, const REAL *y, const REAL *
         host_function,
         step_host_function,
         state_ids: description.states.iter().map(|e| e.id.clone()).collect(),
-        parameter_ids: point_parameters.to_vec(),
+        parameter_ids,
+        initializer,
         conservation,
         jacobian_nnz: pattern.row_idx.len(),
         lu_nnz,
