@@ -28,10 +28,19 @@ jobs:
     env:
       # the tests over the prepared cases fail without them instead of skipping
       SBMLSIM_CORE_REQUIRE_CASES: "1"
+      ML_MODEL_IMPORT: ${{ github.workspace }}/petab-sciml/test_cases/ml_model_import
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
+          persist-credentials: false
+      - name: Fetch PEtab SciML reference predictions
+        uses: actions/checkout@v7
+        with:
+          repository: PEtab-dev/petab_sciml_testsuite
+          ref: 0622bbfc5e12eb9b482659eabd1756ca0e87dfc8
+          path: petab-sciml
+          sparse-checkout: test_cases/ml_model_import
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
       - uses: ./.github/actions/wasi-sdk
