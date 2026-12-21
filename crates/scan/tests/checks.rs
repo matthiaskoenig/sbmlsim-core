@@ -286,3 +286,42 @@ fn a_unit_which_cannot_be_converted_names_the_reason() {
          ** 1.5' has the power 0.5, which is no integer: the powers of units are integers."
     );
 }
+
+#[test]
+fn scaled_model_units_are_named_and_converted_in_formulas() {
+    let mut model = compile(&sbml(DEMO));
+    let source = "half_psi_12345678";
+    let target = "psi_unit_5eb9ed9c";
+    let units = &mut model.description.unit_definitions;
+    units.insert(source.into(), "(3447.3786465841805*kg)/(m * s^2)".into());
+    units.insert(target.into(), "(6894.757293168361*kg)/(m * s^2)".into());
+    model
+        .description
+        .units
+        .insert("Vmax_bB".into(), source.into());
+    let request = request(
+        "formula_reductions",
+        &scan(&simulation(1.0, 2), &[]),
+        &[
+            (
+                "observables",
+                json!([
+                    {"type": "Formula", "id": "raw", "formula": "max(Vmax_bB)"},
+                    {"type": "Formula", "id": "converted", "formula": "max(Vmax_bB)", "unit": target},
+                ]),
+            ),
+            (
+                "units",
+                json!({target: model.description.unit_definitions[target]}),
+            ),
+            ("keep", json!(["raw", "converted"])),
+        ],
+    );
+    let scan = Scan::open(request, model.description.clone()).unwrap();
+    let result = Engine::of(&model).result(scan).unwrap();
+    let raw = common::variable(&result, "raw")[0];
+    assert!(raw > 0.0);
+    assert_eq!(common::variable(&result, "converted")[0], raw * 0.5);
+    assert!(result.units.contains(&("raw".into(), source.into())));
+    assert!(result.units.contains(&("converted".into(), target.into())));
+}
