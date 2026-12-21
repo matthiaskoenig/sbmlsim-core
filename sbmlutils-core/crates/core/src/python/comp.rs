@@ -1,6 +1,7 @@
 //! The object model of the package `comp` in Python: `CompDocument` and the values of its
 //! constructs.
-use super::{failure, xml};
+use super::{decode_json, encode, failure, xml};
+use crate::annotation::{Annotation, History};
 use crate::comp::{self, ModelId, Target};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -637,6 +638,189 @@ impl PyModelElement {
     }
 }
 
+/// A reference to an element of a model, as `CompDocument.references` lists it.
+#[pyclass(name = "Reference", frozen, eq)]
+#[derive(Clone, PartialEq)]
+pub struct PyReference(comp::Reference);
+
+#[pymethods]
+impl PyReference {
+    /// The element which holds the reference: an element of a list of the model (the reaction
+    /// of a species reference or of a kinetic law, the event of an event assignment), a port
+    /// or a submodel, or the model itself, with the kind `model`.
+    #[getter]
+    fn element(&self) -> PyModelElement {
+        PyModelElement(self.0.element.clone())
+    }
+
+    /// How the element refers: the name of the attribute, such as `compartment`, `species`,
+    /// `variable`, `units` or `comp:idRef`, or `math` for a formula.
+    #[getter]
+    fn via(&self) -> &str {
+        &self.0.via
+    }
+
+    fn __repr__(&self) -> String {
+        repr(
+            "Reference",
+            &[
+                ("element", Some(self.element().__repr__())),
+                ("via", quoted(&self.0.via)),
+            ],
+        )
+    }
+}
+
+/// A participant of a reaction, as `CompDocument.participants` lists it.
+#[pyclass(name = "Participant", frozen, eq)]
+#[derive(Clone, PartialEq)]
+pub struct PyParticipant(comp::Participant);
+
+#[pymethods]
+impl PyParticipant {
+    /// `reactant`, `product` or `modifier`.
+    #[getter]
+    fn role(&self) -> &str {
+        &self.0.role
+    }
+
+    /// The id of the species.
+    #[getter]
+    fn species(&self) -> &str {
+        &self.0.species
+    }
+
+    /// The id of the species reference.
+    #[getter]
+    fn id(&self) -> Option<&str> {
+        self.0.id.as_deref()
+    }
+
+    fn __repr__(&self) -> String {
+        repr(
+            "Participant",
+            &[
+                ("role", quoted(&self.0.role)),
+                ("species", quoted(&self.0.species)),
+                ("id", optional(&self.0.id)),
+            ],
+        )
+    }
+}
+
+/// What `CompDocument.remove_with_dependents` removed from a model.
+#[pyclass(name = "Removal", frozen, eq)]
+#[derive(Clone, PartialEq)]
+pub struct PyRemoval(comp::Removal);
+
+#[pymethods]
+impl PyRemoval {
+    /// The elements which were removed, the named ones first and then their dependents in the
+    /// order they were found.
+    #[getter]
+    fn elements(&self) -> Vec<PyModelElement> {
+        self.0
+            .elements
+            .iter()
+            .cloned()
+            .map(PyModelElement)
+            .collect()
+    }
+
+    /// The ports of the removed elements, which were removed with them.
+    #[getter]
+    fn ports(&self) -> Vec<PyPort> {
+        self.0.ports.iter().cloned().map(PyPort).collect()
+    }
+
+    /// The ids of the removed elements of a kind, such as `species` or `reaction`, in the
+    /// order they were removed; for a rule or an initial assignment its variable.
+    fn ids(&self, kind: &str) -> Vec<String> {
+        self.0
+            .elements
+            .iter()
+            .filter(|element| element.kind == kind)
+            .filter_map(|element| element.id.clone().or_else(|| element.variable.clone()))
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Removal(elements=[{}], ports=[{}])",
+            self.elements()
+                .iter()
+                .map(PyModelElement::__repr__)
+                .collect::<Vec<_>>()
+                .join(", "),
+            self.ports()
+                .iter()
+                .map(PyPort::__repr__)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
+
+/// What `CompDocument.remove_id_prefix` renamed in a model, each as the old and the new name.
+#[pyclass(name = "PrefixRemoval", frozen, eq)]
+#[derive(Clone, PartialEq)]
+pub struct PyPrefixRemoval(comp::PrefixRemoval);
+
+fn pairs(pairs: &[(String, String)]) -> HashMap<String, String> {
+    pairs.iter().cloned().collect()
+}
+
+#[pymethods]
+impl PyPrefixRemoval {
+    /// The ids of the elements, the new id by the old one.
+    #[getter]
+    fn ids(&self) -> HashMap<String, String> {
+        pairs(&self.0.ids)
+    }
+
+    /// The ids of the unit definitions, the new id by the old one.
+    #[getter]
+    fn unit_definitions(&self) -> HashMap<String, String> {
+        pairs(&self.0.unit_definitions)
+    }
+
+    /// The unit definitions which were removed as identical to another one, with the id of
+    /// the one which is kept.
+    #[getter]
+    fn merged_unit_definitions(&self) -> HashMap<String, String> {
+        pairs(&self.0.merged_unit_definitions)
+    }
+
+    /// The meta ids, the new one by the old one.
+    #[getter]
+    fn meta_ids(&self) -> HashMap<String, String> {
+        pairs(&self.0.meta_ids)
+    }
+
+    /// The meta ids which keep their prefix, since the document has their name without it.
+    #[getter]
+    fn kept_meta_ids(&self) -> Vec<String> {
+        self.0.kept_meta_ids.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PrefixRemoval(ids={}, unit_definitions={}, merged_unit_definitions={}, \
+             meta_ids={}, kept_meta_ids={})",
+            self.0.ids.len(),
+            self.0.unit_definitions.len(),
+            self.0.merged_unit_definitions.len(),
+            self.0.meta_ids.len(),
+            self.0.kept_meta_ids.len()
+        )
+    }
+}
+
+/// The element a part belongs to: the one a target names, or the model without a target.
+fn part<'a>(by: &str, value: Option<&'a str>) -> PyResult<Option<Target<'a>>> {
+    value.map(|value| target(by, value)).transpose()
+}
+
 /// The document an element is copied from: another document, or its text.
 enum Source<'py> {
     Document(PyRef<'py, PyCompDocument>),
@@ -1158,9 +1342,369 @@ impl PyCompDocument {
             )
             .map_err(failure)
     }
+    // ---- references ----
+
+    /// Who refers to an element of a model, in the order of the document: by `id` the
+    /// attributes and formulas which name the id, by `unit` the units, by `meta_id` the ports
+    /// which name the meta id. The references are the ones of SBML core, of the package and
+    /// the flux bounds and objectives of `fbc`, in this model; what other models of the
+    /// document name through a submodel is checked by `check`.
+    #[pyo3(signature = (target, *, by="id", model=None))]
+    fn references(
+        &self,
+        target: &str,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<Vec<PyReference>> {
+        Ok(self
+            .0
+            .references(self::model(model), self::target(by, target)?)
+            .map_err(failure)?
+            .into_iter()
+            .map(PyReference)
+            .collect())
+    }
+
+    /// The ids the formulas of an element name, sorted: the math of a rule, an initial
+    /// assignment, a constraint or a function definition, the kinetic law of a reaction, and
+    /// the trigger, the delay, the priority and the assignments of an event. The arguments of
+    /// a function definition and the local parameters of a kinetic law are left out.
+    #[pyo3(signature = (target, *, by="id", model=None))]
+    fn formula_ids(&self, target: &str, by: &str, model: Option<&str>) -> PyResult<Vec<String>> {
+        self.0
+            .formula_ids(self::model(model), self::target(by, target)?)
+            .map_err(failure)
+    }
+
+    /// The reactants, products and modifiers of a reaction, in the order of the document.
+    #[pyo3(signature = (reaction, *, model=None))]
+    fn participants(&self, reaction: &str, model: Option<&str>) -> PyResult<Vec<PyParticipant>> {
+        Ok(self
+            .0
+            .participants(self::model(model), reaction)
+            .map_err(failure)?
+            .into_iter()
+            .map(PyParticipant)
+            .collect())
+    }
+
+    // ---- renaming ----
+
+    /// Rename an element of a model with every reference to its id: the attributes of SBML
+    /// core, the formulas, the ports and conversion factors of the package, the flux bounds
+    /// and objectives of `fbc`, and what the other models of the document name in this model
+    /// through a submodel. The new id must be free in the model.
+    #[pyo3(signature = (id, new, *, model=None))]
+    fn rename_id(&mut self, id: &str, new: &str, model: Option<&str>) -> PyResult<()> {
+        self.0
+            .rename_id(self::model(model), id, new)
+            .map_err(failure)
+    }
+
+    /// Rename elements of a model at once, the new id by the id, see `rename_id`. The names
+    /// are exchanged in one step, so ids can be swapped. Two elements which would get one id
+    /// are refused, and nothing is renamed.
+    #[pyo3(signature = (renames, *, model=None))]
+    fn rename_ids(&mut self, renames: &Bound<'_, PyDict>, model: Option<&str>) -> PyResult<()> {
+        let mut owned: Vec<(String, String)> = Vec::with_capacity(renames.len());
+        for (old, new) in renames.iter() {
+            owned.push((old.extract()?, new.extract()?));
+        }
+        let renames: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(old, new)| (old.as_str(), new.as_str()))
+            .collect();
+        self.0
+            .rename_ids(self::model(model), &renames)
+            .map_err(failure)
+    }
+
+    /// Rename a unit definition of a model with every reference to it: the units of the
+    /// model, of compartments, species and parameters, of the numbers of the formulas, of the
+    /// ports, and what the other models of the document name in this model.
+    #[pyo3(signature = (id, new, *, model=None))]
+    fn rename_unit_definition(&mut self, id: &str, new: &str, model: Option<&str>) -> PyResult<()> {
+        self.0
+            .rename_unit_definition(self::model(model), id, new)
+            .map_err(failure)
+    }
+
+    /// Whether two unit definitions of a model are identical: the same units with the same
+    /// kind, exponent, scale and multiplier, in any order.
+    #[pyo3(signature = (a, b, *, model=None))]
+    fn identical_unit_definitions(&self, a: &str, b: &str, model: Option<&str>) -> PyResult<bool> {
+        self.0
+            .identical_unit_definitions(self::model(model), a, b)
+            .map_err(failure)
+    }
+
+    /// Remove a unit definition which is identical to another one of the model, and make
+    /// every reference to it one to the other. Unit definitions which differ are refused.
+    #[pyo3(signature = (duplicate, kept, *, model=None))]
+    fn merge_unit_definitions(
+        &mut self,
+        duplicate: &str,
+        kept: &str,
+        model: Option<&str>,
+    ) -> PyResult<()> {
+        self.0
+            .merge_unit_definitions(self::model(model), duplicate, kept)
+            .map_err(failure)
+    }
+
+    /// Rename a meta id of a model with what refers to it: the annotation of its element
+    /// (`rdf:about`), the ports which name it, and what the other models of the document name
+    /// in this model. The new meta id must be free in the document.
+    #[pyo3(signature = (meta_id, new, *, model=None))]
+    fn rename_meta_id(&mut self, meta_id: &str, new: &str, model: Option<&str>) -> PyResult<()> {
+        self.0
+            .rename_meta_id(self::model(model), meta_id, new)
+            .map_err(failure)
+    }
+
+    /// Give the elements of the lists of a model which have an id and no meta id the meta id
+    /// `<prefix><id>`, and get the ids of these elements. `kinds` names the elements, such as
+    /// `species` or `reaction`; without kinds every element with an id gets one. The package
+    /// needs a meta id on an element which replaces one with a meta id.
+    #[pyo3(signature = (prefix, *, kinds=None, model=None))]
+    fn add_meta_ids(
+        &mut self,
+        prefix: &str,
+        kinds: Option<Vec<String>>,
+        model: Option<&str>,
+    ) -> PyResult<Vec<String>> {
+        let kinds = kinds.unwrap_or_default();
+        let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+        self.0
+            .add_meta_ids(self::model(model), prefix, &kinds)
+            .map_err(failure)
+    }
+
+    /// Remove the prefixes from the ids, the ids of the unit definitions and the meta ids of a
+    /// model, with their references: what the flattening of a composition calls
+    /// `<submodel>__x` is `x` again. A name loses every prefix it starts with. Two elements
+    /// which would get one id are refused, unit definitions which get one id are merged when
+    /// they are identical and refused when they differ, and a meta id whose name without the
+    /// prefix is taken keeps its prefix. A refused removal leaves the document as it was.
+    #[pyo3(signature = (prefixes, *, model=None))]
+    fn remove_id_prefix(
+        &mut self,
+        py: Python<'_>,
+        prefixes: Vec<String>,
+        model: Option<&str>,
+    ) -> PyResult<PyPrefixRemoval> {
+        let prefixes: Vec<&str> = prefixes.iter().map(String::as_str).collect();
+        let document = &mut self.0;
+        py.detach(|| document.remove_id_prefix(self::model(model), &prefixes))
+            .map(PyPrefixRemoval)
+            .map_err(failure)
+    }
+
+    // ---- removal ----
+
+    /// Remove elements of a model with what depends on them, and get what was removed: the
+    /// species of a removed compartment, the reactions of a removed species, the rules and
+    /// initial assignments of a removed element and the ones whose formula names one, each
+    /// with the parameter it defines, the parameters which only the removed elements used,
+    /// and the ports of the removed elements. The removal is refused, and the document left
+    /// as it was, when what stays depends on what is removed.
+    #[pyo3(signature = (targets, *, by="id", model=None))]
+    fn remove_with_dependents(
+        &mut self,
+        py: Python<'_>,
+        targets: Vec<String>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<PyRemoval> {
+        let targets = targets
+            .iter()
+            .map(|value| self::target(by, value))
+            .collect::<PyResult<Vec<_>>>()?;
+        let document = &mut self.0;
+        py.detach(|| document.remove_with_dependents(self::model(model), &targets))
+            .map(PyRemoval)
+            .map_err(failure)
+    }
+
+    // ---- versions ----
+
+    /// Convert the document to another version of SBML Level 3. A document of Version 1 is
+    /// converted to Version 2; the way back and another level are not supported.
+    fn set_version(&mut self, version: u32) -> PyResult<()> {
+        self.0.set_version(version).map_err(failure)
+    }
+
+    // ---- notes, annotation, history and math ----
+
+    /// The notes of an element, or of the model without a target, as the text of the
+    /// `<notes>` element; `None` when it has none.
+    #[pyo3(signature = (target=None, *, by="id", model=None))]
+    fn notes(
+        &self,
+        target: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<Option<String>> {
+        self.0
+            .notes(self::model(model), part(by, target)?)
+            .map_err(failure)
+    }
+
+    /// Set the notes of an element, or of the model without a target, and remove them with
+    /// `None`. The notes are the `<notes>` element, its XHTML content or plain text, which
+    /// becomes one paragraph.
+    #[pyo3(signature = (notes, target=None, *, by="id", model=None))]
+    fn set_notes(
+        &mut self,
+        notes: Option<&str>,
+        target: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<()> {
+        self.0
+            .set_notes(self::model(model), part(by, target)?, notes)
+            .map_err(failure)
+    }
+
+    /// The annotation of an element, or of the model without a target, as the text of the
+    /// `<annotation>` element; `None` when it has none.
+    #[pyo3(signature = (target=None, *, by="id", model=None))]
+    fn annotation_xml(
+        &self,
+        target: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<Option<String>> {
+        self.0
+            .annotation(self::model(model), part(by, target)?)
+            .map_err(failure)
+    }
+
+    /// The annotation of an element, or of the model without a target, as `decode_annotation`
+    /// reads it: `cv_terms`, `key_value_pairs`, `history` and the other XML as `extra`;
+    /// `None` when it has none.
+    #[pyo3(signature = (target=None, *, by="id", model=None))]
+    fn annotation<'py>(
+        &self,
+        py: Python<'py>,
+        target: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0
+            .annotation_data(self::model(model), part(by, target)?)
+            .map_err(failure)?
+            .map(|annotation| {
+                let data = serde_json::to_vec(&annotation).map_err(crate::request_error);
+                decode_json(py, data.map_err(failure)?)
+            })
+            .transpose()
+    }
+
+    /// Set the annotation of an element, or of the model without a target, and remove it
+    /// with `None`. The annotation is a dict as `annotation` reads it, or the text of the
+    /// `<annotation>` element or of its content. Terms and a history describe the element by
+    /// its meta id, which it must have.
+    #[pyo3(signature = (annotation, target=None, *, by="id", model=None))]
+    fn set_annotation(
+        &mut self,
+        annotation: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<()> {
+        let (model, target) = (self::model(model), part(by, target)?);
+        match annotation {
+            None => self.0.set_annotation(model, target, None),
+            Some(annotation) => match annotation.extract::<String>() {
+                Ok(text) => self.0.set_annotation(model, target, Some(&text)),
+                Err(_) => {
+                    let data: Annotation = serde_json::from_str(&encode(annotation)?)
+                        .map_err(crate::request_error)
+                        .map_err(failure)?;
+                    self.0.set_annotation_data(model, target, &data)
+                }
+            },
+        }
+        .map_err(failure)
+    }
+
+    /// The history of an element, or of the model without a target: its `creators` (each with
+    /// `family_name`, `given_name`, `email` and `organization`), the date it was `created`
+    /// and the dates it was `modified`; `None` when its annotation has none.
+    #[pyo3(signature = (target=None, *, by="id", model=None))]
+    fn history<'py>(
+        &self,
+        py: Python<'py>,
+        target: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0
+            .history(self::model(model), part(by, target)?)
+            .map_err(failure)?
+            .map(|history| {
+                let data = serde_json::to_vec(&history).map_err(crate::request_error);
+                decode_json(py, data.map_err(failure)?)
+            })
+            .transpose()
+    }
+
+    /// Set the history of an element, or of the model without a target, from a dict as
+    /// `history` reads it, and remove it with `None`. The rest of the annotation is kept. The
+    /// element must have a meta id.
+    #[pyo3(signature = (history, target=None, *, by="id", model=None))]
+    fn set_history(
+        &mut self,
+        history: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<()> {
+        let history: Option<History> = history
+            .map(|history| {
+                serde_json::from_str(&encode(history)?)
+                    .map_err(crate::request_error)
+                    .map_err(failure)
+            })
+            .transpose()?;
+        self.0
+            .set_history(self::model(model), part(by, target)?, history)
+            .map_err(failure)
+    }
+
+    /// The math of an element as the text of its `<math>` element, or `None` when it has
+    /// none: the math of a rule, an initial assignment, a function definition or a
+    /// constraint, and the math of the kinetic law of a reaction.
+    #[pyo3(signature = (target, *, by="id", model=None))]
+    fn math(&self, target: &str, by: &str, model: Option<&str>) -> PyResult<Option<String>> {
+        self.0
+            .math(self::model(model), self::target(by, target)?)
+            .map_err(failure)
+    }
+
+    /// Set the math of an element from the text of a `<math>` element of MathML, which
+    /// `formula_mathml` writes from a formula, and remove it with `None`. A reaction without
+    /// a kinetic law gets one. The names of the math are not checked against the model.
+    #[pyo3(signature = (target, math, *, by="id", model=None))]
+    fn set_math(
+        &mut self,
+        target: &str,
+        math: Option<&str>,
+        by: &str,
+        model: Option<&str>,
+    ) -> PyResult<()> {
+        self.0
+            .set_math(self::model(model), self::target(by, target)?, math)
+            .map_err(failure)
+    }
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    // the names `by` takes, the type alias of the stubs
+    let names = ("id", "meta_id", "unit", "rule", "initial_assignment");
+    let literal = module.py().import("typing")?.getattr("Literal")?;
+    module.add("ElementBy", literal.get_item(names)?)?;
     module.add_class::<PyCompDocument>()?;
     module.add_class::<PySBaseRef>()?;
     module.add_class::<PyPort>()?;
@@ -1169,5 +1713,9 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyReplacedElement>()?;
     module.add_class::<PyReplacedBy>()?;
     module.add_class::<PyExternalModelDefinition>()?;
-    module.add_class::<PyModelElement>()
+    module.add_class::<PyModelElement>()?;
+    module.add_class::<PyReference>()?;
+    module.add_class::<PyParticipant>()?;
+    module.add_class::<PyRemoval>()?;
+    module.add_class::<PyPrefixRemoval>()
 }

@@ -9,9 +9,14 @@ from ._core import VALIDATION_SPECIFICATION as VALIDATION_SPECIFICATION
 from ._core import CompDocument as CompDocument
 from ._core import Deletion as Deletion
 from ._core import Document as Document
+from ._core import ElementBy as ElementBy
 from ._core import ExternalModelDefinition as ExternalModelDefinition
 from ._core import ModelElement as ModelElement
+from ._core import Participant as Participant
 from ._core import Port as Port
+from ._core import PrefixRemoval as PrefixRemoval
+from ._core import Reference as Reference
+from ._core import Removal as Removal
 from ._core import ReplacedBy as ReplacedBy
 from ._core import ReplacedElement as ReplacedElement
 from ._core import SBaseRef as SBaseRef

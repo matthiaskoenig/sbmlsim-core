@@ -248,6 +248,54 @@ class ModelElement:
     @property
     def variable(self) -> str | None: ...
 
+class Reference:
+    """A reference to an element of a model, as `CompDocument.references` lists it.
+
+    `element` is the element of a list of the model which holds the reference (the
+    reaction of a species reference or of a kinetic law), a port or a submodel, or
+    the model itself with the kind `model`. `via` is the name of the attribute, such
+    as `compartment` or `comp:idRef`, or `math` for a formula.
+    """
+
+    @property
+    def element(self) -> ModelElement: ...
+    @property
+    def via(self) -> str: ...
+
+class Participant:
+    """A reactant, product or modifier of a reaction."""
+
+    @property
+    def role(self) -> str: ...
+    @property
+    def species(self) -> str: ...
+    @property
+    def id(self) -> str | None: ...
+
+class Removal:
+    """What `CompDocument.remove_with_dependents` removed from a model."""
+
+    @property
+    def elements(self) -> list[ModelElement]: ...
+    @property
+    def ports(self) -> list[Port]: ...
+    def ids(self, kind: str) -> list[str]:
+        """Get the ids of the removed elements of a kind, the variable for a rule."""
+
+class PrefixRemoval:
+    """What `CompDocument.remove_id_prefix` renamed, the new name by the old one."""
+
+    @property
+    def ids(self) -> dict[str, str]: ...
+    @property
+    def unit_definitions(self) -> dict[str, str]: ...
+    @property
+    def merged_unit_definitions(self) -> dict[str, str]: ...
+    @property
+    def meta_ids(self) -> dict[str, str]: ...
+    @property
+    def kept_meta_ids(self) -> list[str]: ...
+
 class CompDocument:
     """An SBML Level 3 document with the object model of the package comp.
 
@@ -375,6 +423,139 @@ class CompDocument:
         self,
         target: str,
         replaced_by: ReplacedBy | None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> None: ...
+    def references(
+        self, target: str, *, by: ElementBy = "id", model: str | None = None
+    ) -> list[Reference]:
+        """Get who refers to an element: by `id`, `unit` or `meta_id`."""
+
+    def formula_ids(
+        self, target: str, *, by: ElementBy = "id", model: str | None = None
+    ) -> list[str]:
+        """Get the ids the formulas of an element name, sorted."""
+
+    def participants(
+        self, reaction: str, *, model: str | None = None
+    ) -> list[Participant]: ...
+    def rename_id(self, id: str, new: str, *, model: str | None = None) -> None:
+        """Rename an element with every reference to its id."""
+
+    def rename_ids(self, renames: dict[str, str], *, model: str | None = None) -> None:
+        """Rename elements at once, the new id by the id; ids can be swapped."""
+
+    def rename_unit_definition(
+        self, id: str, new: str, *, model: str | None = None
+    ) -> None: ...
+    def identical_unit_definitions(
+        self, a: str, b: str, *, model: str | None = None
+    ) -> bool: ...
+    def merge_unit_definitions(
+        self, duplicate: str, kept: str, *, model: str | None = None
+    ) -> None: ...
+    def rename_meta_id(
+        self, meta_id: str, new: str, *, model: str | None = None
+    ) -> None: ...
+    def add_meta_ids(
+        self,
+        prefix: str,
+        *,
+        kinds: list[str] | None = None,
+        model: str | None = None,
+    ) -> list[str]:
+        """Give the elements with an id and no meta id the meta id `<prefix><id>`."""
+
+    def remove_id_prefix(
+        self, prefixes: list[str], *, model: str | None = None
+    ) -> PrefixRemoval:
+        """Remove the prefixes a flattening gave the ids, unit ids and meta ids.
+
+        Elements which would get one id are refused. Identical unit definitions
+        which get one id are merged, differing ones are refused.
+        """
+
+    def remove_with_dependents(
+        self,
+        targets: list[str],
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> Removal:
+        """Remove elements with what depends on them, and get what was removed.
+
+        Refused when what stays of the model depends on what is removed.
+        """
+
+    def set_version(self, version: int) -> None:
+        """Convert a document of Level 3 Version 1 to Version 2."""
+
+    def notes(
+        self,
+        target: str | None = None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> str | None:
+        """Get the `<notes>` of an element, or of the model without a target."""
+
+    def set_notes(
+        self,
+        notes: str | None,
+        target: str | None = None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> None: ...
+    def annotation_xml(
+        self,
+        target: str | None = None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> str | None: ...
+    def annotation(
+        self,
+        target: str | None = None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Get the annotation as `decode_annotation` reads it."""
+
+    def set_annotation(
+        self,
+        annotation: dict[str, Any] | str | None,
+        target: str | None = None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> None: ...
+    def history(
+        self,
+        target: str | None = None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Get the creators and the dates of an element, or of the model."""
+
+    def set_history(
+        self,
+        history: dict[str, Any] | None,
+        target: str | None = None,
+        *,
+        by: ElementBy = "id",
+        model: str | None = None,
+    ) -> None: ...
+    def math(
+        self, target: str, *, by: ElementBy = "id", model: str | None = None
+    ) -> str | None: ...
+    def set_math(
+        self,
+        target: str,
+        math: str | None,
         *,
         by: ElementBy = "id",
         model: str | None = None,
