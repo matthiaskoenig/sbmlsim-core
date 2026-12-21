@@ -531,6 +531,15 @@ impl Element {
     }
 }
 
+impl Element {
+    /// The text of the element on its own, with the declarations of the namespaces it uses.
+    pub fn to_fragment(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut Scope::new(), &mut out);
+        out
+    }
+}
+
 pub(crate) fn write(before: &[Node], root: &Element, after: &[Node]) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let mut scope = Scope::new();

@@ -714,23 +714,45 @@ fn nested_references_reach_into_submodels_of_submodels() {
     doc.add_element(MAIN, "parameter", "k", &[("value", "1")])
         .unwrap();
 
+    doc.add_element(MAIN, "compartment", "Vext", &[("constant", "true")])
+        .unwrap();
+    doc.copy_unit_definitions(Some(&liver), MAIN, MAIN, Some("top__"))
+        .unwrap();
+
+    // each element replaces one of its class
     let k = Target::Id("k");
-    for reference in [
-        SBaseRef::id("inner").nested(SBaseRef::id("k")),
-        SBaseRef::port("inner_port").nested(SBaseRef::port("Vext_port")),
-        SBaseRef::meta_id("meta_inner").nested(SBaseRef::unit("min")),
+    for (target, reference) in [
+        (k, SBaseRef::id("inner").nested(SBaseRef::id("k"))),
+        (
+            Target::Id("Vext"),
+            SBaseRef::port("inner_port").nested(SBaseRef::port("Vext_port")),
+        ),
+        (
+            Target::UnitDefinition("min"),
+            SBaseRef::meta_id("meta_inner").nested(SBaseRef::unit("min")),
+        ),
     ] {
         let replaced = ReplacedElement {
             submodel_ref: "O".into(),
             reference,
             ..ReplacedElement::default()
         };
-        doc.add_replaced_element(MAIN, k, &replaced).unwrap();
+        doc.add_replaced_element(MAIN, target, &replaced).unwrap();
         assert_eq!(
-            doc.replaced_elements(MAIN, k).unwrap().last(),
+            doc.replaced_elements(MAIN, target).unwrap().last(),
             Some(&replaced)
         );
     }
+    // a parameter replaces no compartment, however deep it is
+    let replaced = ReplacedElement {
+        submodel_ref: "O".into(),
+        reference: SBaseRef::port("inner_port").nested(SBaseRef::port("Vext_port")),
+        ..ReplacedElement::default()
+    };
+    assert!(
+        request(doc.add_replaced_element(MAIN, k, &replaced))
+            .contains("the parameter 'k' cannot replace the compartment 'Vext'")
+    );
     assert!(doc.to_xml().contains(
         "          <comp:replacedElement comp:submodelRef=\"O\" comp:idRef=\"inner\">\n            \
          <comp:sBaseRef comp:idRef=\"k\"/>\n          </comp:replacedElement>\n"

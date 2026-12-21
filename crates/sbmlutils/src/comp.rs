@@ -18,14 +18,25 @@
 //!
 //! An edit is checked when it is made: an id which is taken, a reference to a model, a
 //! submodel, a port or an element which does not exist is refused with
-//! [`Error::Request`](crate::Error::Request) and leaves the document as it was. Removing an
-//! element does not remove what refers to it; [`CompDocument::check`] lists the references of
-//! the whole document which do not resolve.
+//! [`Error::Request`](crate::Error::Request) and leaves the document as it was.
+//! [`CompDocument::remove_element`] does not remove what refers to an element;
+//! [`CompDocument::check`] lists the references of the whole document which do not resolve.
 //!
 //! Next to the package the document offers the editing of SBML core a composition needs: the
 //! attributes of a model and of its elements, copying an element or the unit definitions of a
 //! model into another model, adding a minimal element, removing an element and prefixing the
 //! meta ids of a model. An element is named by a [`Target`].
+//!
+//! The references of a model are followed where an edit needs them:
+//! [`CompDocument::references`] and [`CompDocument::formula_ids`] read them,
+//! [`CompDocument::rename_id`], [`CompDocument::rename_unit_definition`] and
+//! [`CompDocument::rename_meta_id`] rename with all references,
+//! [`CompDocument::remove_id_prefix`] takes the prefixes of a flattening off again, and
+//! [`CompDocument::remove_with_dependents`] removes elements with what depends on them. The
+//! notes, the annotation with the history and the math of an element are read and written as
+//! text or as typed values ([`CompDocument::notes`], [`CompDocument::annotation_data`],
+//! [`CompDocument::history`], [`CompDocument::math`]), and [`CompDocument::set_version`]
+//! converts a document of Version 1 to Version 2.
 //!
 //! A document which is read and written keeps its content: elements, attributes, namespaces
 //! and their prefixes, notes, annotations, comments, whitespace and the elements of other
@@ -68,7 +79,11 @@
 //! # Ok::<(), sbmlsim_utils::Error>(())
 //! ```
 
+mod parts;
+mod refs;
 mod tree;
+
+pub use refs::{Participant, PrefixRemoval, Reference, Removal};
 
 use crate::{Error, Result, valid_sid};
 use std::collections::{HashMap, HashSet};
@@ -2017,14 +2032,127 @@ impl CompDocument {
             .collect())
     }
 
+    /// Check a replacement of an element of a submodel by `holder`, or with `by` of `holder`
+    /// by an element of a submodel: the reference resolves and the classes fit.
     fn check_replacement(
         &self,
         model: ModelId,
+        holder: &[usize],
         submodel: &str,
         reference: &SBaseRef,
+        by: bool,
     ) -> Result<()> {
-        self.resolve_in_submodel(self.model(model)?, submodel, reference)
+        let model_element = self.model(model)?;
+        self.resolve_in_submodel(model_element, submodel, reference)
+            .and_then(|()| {
+                self.check_class(
+                    model_element,
+                    walk(model_element, holder),
+                    submodel,
+                    reference,
+                    by,
+                )
+            })
             .map_err(|problem| request(format!("a replacement: {problem}")))
+    }
+
+    /// The element a reference names in a model, through its ports and its submodels; `None`
+    /// for a reference which does not resolve or leads into an external model definition.
+    fn named<'a>(
+        &'a self,
+        model: &'a Element,
+        reference: &SBaseRef,
+        depth: usize,
+    ) -> Option<&'a Element> {
+        if depth > MAX_REF_DEPTH {
+            return None;
+        }
+        if let Some(inner) = &reference.sbase_ref {
+            let submodel = Index::of(model).submodel(reference)?;
+            let next = self.referenced(comp_attr(submodel, "modelRef")?)??;
+            return self.named(next, inner, depth + 1);
+        }
+        if let Some(port) = &reference.port_ref {
+            let port = *Index::of(model).ports.get(port.as_str())?;
+            let reference = read_ref(port);
+            return reference
+                .port_ref
+                .is_none()
+                .then(|| self.named(model, &reference, depth + 1))?;
+        }
+        let target = match (
+            &reference.id_ref,
+            &reference.unit_ref,
+            &reference.meta_id_ref,
+        ) {
+            (Some(id), _, _) => {
+                if let Some(submodel) = Index::of(model).submodels.get(id.as_str()) {
+                    return Some(submodel);
+                }
+                Target::Id(id)
+            }
+            (_, Some(id), _) => Target::UnitDefinition(id),
+            (_, _, Some(id)) => {
+                if model.attr("metaid") == Some(id) {
+                    return Some(model);
+                }
+                Target::MetaId(id)
+            }
+            _ => return None,
+        };
+        let mut path = Vec::new();
+        search(model, target, false, &mut path).then(|| walk(model, &path))
+    }
+
+    /// The rule 21201 of the package, as libSBML checks it: a replacement is of the class of
+    /// the element it replaces, and a parameter is also replaced by what has a value of its
+    /// own, a compartment, a species, a reaction or a species reference.
+    fn check_class(
+        &self,
+        model: &Element,
+        holder: &Element,
+        submodel: &str,
+        reference: &SBaseRef,
+        by: bool,
+    ) -> std::result::Result<(), String> {
+        let named = Index::of(model)
+            .submodels
+            .get(submodel)
+            .and_then(|submodel| comp_attr(submodel, "modelRef"))
+            .and_then(|model_ref| self.referenced(model_ref).flatten())
+            .and_then(|definition| self.named(definition, reference, 0));
+        let Some(named) = named else {
+            return Ok(());
+        };
+        let (replacing, replaced) = if by { (named, holder) } else { (holder, named) };
+        let core = Some(self.core.as_str());
+        let same = replacing.name == replaced.name && replacing.ns == replaced.ns;
+        let valued = replaced.ns.as_deref() == core
+            && replaced.name == "parameter"
+            && replacing.ns.as_deref() == core
+            && matches!(
+                replacing.name.as_str(),
+                "compartment" | "species" | "reaction" | "speciesReference"
+            );
+        if same || valued {
+            return Ok(());
+        }
+        let id = |element: &Element| {
+            element
+                .attr("id")
+                .or_else(|| element.attr("metaid"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Err(format!(
+            "the {} '{}' cannot replace the {} '{}' of the submodel '{submodel}': a replacement \
+             is of the class of the element it replaces, or a compartment, a species, a reaction \
+             or a species reference for a parameter",
+            replacing.name,
+            id(replacing),
+            replaced.name,
+            id(replaced)
+        ))
     }
 
     /// Let an element of a model replace an element of one of its submodels. The submodel
@@ -2065,7 +2193,13 @@ impl CompDocument {
                     )));
                 }
             }
-            None => self.check_replacement(model, &replaced.submodel_ref, &replaced.reference)?,
+            None => self.check_replacement(
+                model,
+                &path,
+                &replaced.submodel_ref,
+                &replaced.reference,
+                false,
+            )?,
         }
         self.check_parameter(
             model,
@@ -2132,7 +2266,13 @@ impl CompDocument {
     ) -> Result<()> {
         let path = self.path(model, target)?;
         if let Some(replaced_by) = replaced_by {
-            self.check_replacement(model, &replaced_by.submodel_ref, &replaced_by.reference)?;
+            self.check_replacement(
+                model,
+                &path,
+                &replaced_by.submodel_ref,
+                &replaced_by.reference,
+                true,
+            )?;
         }
         let element = replaced_by.map(|replaced_by| {
             let mut element = Writer(&self.enable_comp()).replaced_by(replaced_by);
@@ -2157,7 +2297,7 @@ impl CompDocument {
 
     /// The references of the package which do not resolve, in the whole document: models and
     /// submodels which do not exist, ports, deletions and replacements which name no element,
-    /// and ids which are stated twice. An empty list says the composition is closed, not that
+    /// replacements between elements of different classes, and ids which are stated twice. An empty list says the composition is closed, not that
     /// the document is valid SBML, which [`crate::validate`] checks.
     pub fn check(&self) -> Vec<String> {
         let mut problems = Vec::new();
@@ -2261,6 +2401,35 @@ impl CompDocument {
                     report(format!(
                         "a replacement in the submodel '{submodel}': {problem}"
                     ));
+                }
+            });
+            // the classes of the replacements which resolve
+            model.visit(&mut |holder| {
+                for child in holder.elements() {
+                    if child.is(COMP_NS, "listOfReplacedElements") {
+                        for replaced in child
+                            .elements()
+                            .filter(|e| e.is(COMP_NS, "replacedElement"))
+                            .map(read_replaced_element)
+                            .filter(|replaced| replaced.deletion.is_none())
+                        {
+                            let (submodel, reference) =
+                                (&replaced.submodel_ref, &replaced.reference);
+                            if let Err(problem) =
+                                self.check_class(model, holder, submodel, reference, false)
+                            {
+                                report(format!("a replacement: {problem}"));
+                            }
+                        }
+                    } else if child.is(COMP_NS, "replacedBy") {
+                        let replaced = read_replaced_by(child);
+                        let (submodel, reference) = (&replaced.submodel_ref, &replaced.reference);
+                        if let Err(problem) =
+                            self.check_class(model, holder, submodel, reference, true)
+                        {
+                            report(format!("a replacement: {problem}"));
+                        }
+                    }
                 }
             });
         }
