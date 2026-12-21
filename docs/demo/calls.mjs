@@ -546,6 +546,10 @@ export function encodeResults(simulated) {
       return result.kind === undefined ? { error: String(result.error) } : { error: String(result.error), kind: result.kind };
     }
     tables.push(result.values);
+    if (result.sensitivities) {
+      tables.push(result.sensitivities.values);
+      return { columns: result.columns, n_rows: result.nRows, sensitivities: result.sensitivities.parameters };
+    }
     return { columns: result.columns, n_rows: result.nRows };
   });
   return { results, bytes: bytesOf(tables) };
