@@ -7,7 +7,7 @@
 //! `simulator.formula._escaped` does.
 
 use sbmlsim_petab::math;
-use sbmlsim_sbml::math::Node;
+use sbmlsim_sbml::math::{Node, Op};
 
 /// The prefix of an escaped concentration, which no id of SBML or PEtab starts with.
 const CONCENTRATION: &str = "__sbmlsim_concentration__";
@@ -80,6 +80,88 @@ impl CompiledFormula {
     /// The value at the values of the symbols and at a time.
     pub fn evaluate(&self, values: &[f64], time: f64) -> f64 {
         self.formula.evaluate(values, time)
+    }
+
+    /// Accept only a left sum in the evaluation order of an engine form.
+    /// Reassociation, collecting like terms and replacing division by a
+    /// reciprocal can all change the rounded value of a dose.
+    pub(crate) fn form(&self, target: &str, time: f64) -> Option<sbmlsim_abi::Form> {
+        let mut node = &self.node;
+        while let Node::Piecewise { pieces, otherwise } = node {
+            let mut selected = otherwise.as_deref();
+            for (value, condition) in pieces {
+                if constant(condition, time)? != 0.0 {
+                    selected = Some(value);
+                    break;
+                }
+            }
+            node = selected?;
+        }
+        let mut terms = Vec::new();
+        // Peel off the right operands, leaving any parentheses on the right intact.
+        while let Node::Apply {
+            op: op @ (Op::Plus | Op::Minus),
+            args,
+        } = node
+        {
+            let [left, right] = args.as_slice() else {
+                break;
+            };
+            let sign = if matches!(op, Op::Minus) { -1.0 } else { 1.0 };
+            terms.push((sign, right));
+            node = left;
+        }
+        terms.push((1.0, node));
+        let mut form = sbmlsim_abi::Form {
+            target: target.into(),
+            ..Default::default()
+        };
+        let mut has_constant = false;
+        for (index, (sign, node)) in terms.into_iter().rev().enumerate() {
+            if let Some((name, factor)) = term(node, time) {
+                form.terms.push((unescaped(name), sign * factor));
+            } else if index < 2 && !has_constant {
+                form.constant = sign * constant(node, time)?;
+                has_constant = true;
+            } else {
+                return None;
+            }
+        }
+        Some(form)
+    }
+}
+
+/// A coefficient may depend on the time of the change, never on a model selection.
+fn constant(node: &Node, time: f64) -> Option<f64> {
+    let value = match node {
+        Node::Number { value, .. } => *value,
+        Node::CsymbolTime => time,
+        _ if node.symbols().is_empty() => math::Formula::new(node).ok()?.evaluate(&[], time),
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+fn term(node: &Node, time: f64) -> Option<(&str, f64)> {
+    match node {
+        Node::Symbol(name) => Some((name, 1.0)),
+        Node::Apply {
+            op: Op::Minus,
+            args,
+        } if args.len() == 1 => {
+            let (name, factor) = term(&args[0], time)?;
+            Some((name, -factor))
+        }
+        Node::Apply {
+            op: Op::Times,
+            args,
+        } => match args.as_slice() {
+            [Node::Symbol(name), factor] | [factor, Node::Symbol(name)] => {
+                Some((name, constant(factor, time)?))
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -179,5 +261,26 @@ mod tests {
         let f = CompiledFormula::new("pk.cmax / [C] + 1.5").unwrap();
         assert_eq!(f.symbols(), ["pk.cmax", "[C]"]);
         assert_eq!(f.evaluate(&[3.0, 2.0], 0.0), 3.0);
+    }
+
+    #[test]
+    fn only_forms_with_the_original_arithmetic_are_sent() {
+        let form = |s| CompiledFormula::new(s).unwrap().form("A", 2.0);
+        let f = form("piecewise([S] - 3 + time * k - [S], time > 1, k * k)").unwrap();
+        assert_eq!(f.constant, -3.0);
+        assert_eq!(
+            f.terms,
+            [("[S]".into(), 1.), ("k".into(), 2.), ("[S]".into(), -1.)]
+        );
+        for s in [
+            "k * k",
+            "k / 3",
+            "k + (k + [S])",
+            "(k + [S]) * 2",
+            "k + [S] + 2",
+            "piecewise(k, k > 1, 0)",
+        ] {
+            assert!(form(s).is_none(), "{s}");
+        }
     }
 }

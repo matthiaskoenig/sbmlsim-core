@@ -257,8 +257,30 @@ fn assert_same(case: &str, a: &ScanResult, b: &ScanResult) {
 /// The result of a chain is the one of the twin which does not chain, bitwise; the last
 /// request of the chain starts at `start` and the one of the twin at the start of the plan.
 fn chain_is_the_fold(case: &str, sbml: &str, simulation: &str, start: f64) {
-    let (chained, result) = run(&compile(sbml), simulation);
-    let (folded, expected) = run(&compile(&twin(sbml)), simulation);
+    let model = compile(sbml);
+    let (direct, actual) = run(&model, simulation);
+    // Division by one preserves every bit but cannot be represented by a form.
+    // Keep exercising both the chain and the fold as independent references.
+    let mut forced: serde_json::Value = serde_json::from_str(simulation).unwrap();
+    for change in forced["changes"].as_array_mut().unwrap() {
+        for value in change["values"].as_object_mut().unwrap().values_mut() {
+            if let Some(text) = value.as_str() {
+                *value = format!("({text}) / 1").into();
+            }
+        }
+    }
+    let forced = forced.to_string();
+    let (chained, result) = run(&model, &forced);
+    let (folded, expected) = run(&compile(&twin(sbml)), &forced);
+    assert_same(case, &actual, &expected);
+    if direct.len() == 1 {
+        assert!(
+            direct[0][0]
+                .changes
+                .iter()
+                .any(|change| !change.forms.is_empty())
+        );
+    }
     assert_eq!(last_start(&chained), start, "{case}: the end of the chain");
     assert_eq!(
         last_start(&folded),
@@ -410,7 +432,8 @@ fn roots_which_chatter_across_a_change_are_guarded_as_from_the_start() {
         "0.5000000005",
         "1.0",
     ] {
-        let changes = format!(r#"[{{"times": [{at}], "values": {{"k": "k * 1.5 + 0 * x"}}}}]"#);
+        let changes =
+            format!(r#"[{{"times": [{at}], "values": {{"k": "(k * 1.5 + 0 * x) / 1"}}}}]"#);
         let numbers = format!(r#"[{{"times": [{at}], "values": {{"k": 1.5}}}}]"#);
         for output in [STEPS, r#""times": null, "steps": 10"#] {
             for maximum_num_steps in [5, 20, 100, 500, 20000] {

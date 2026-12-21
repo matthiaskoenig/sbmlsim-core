@@ -2,8 +2,7 @@
 //! `executor_core.py` (`_segment_request`, `_segment_output`, `_state_of`, `_resume_values`,
 //! `_change_values`, `probe_before_events`).
 //!
-//! A formula at a change is evaluated by sbmlsim's executor of roadrunner with the state of the
-//! model at the time of the change, which a request of the engine carries no formula of: the
+//! For a formula outside the ordered linear forms of the engine, the
 //! planner asks the engine for the values the formula reads over the segment which ends at the
 //! change, with a request of its own, and sends the number. The changes are folded in the
 //! order of their times, so the request of a segment carries the changes before it, already
@@ -41,8 +40,9 @@
 //! `root_guard` of `simulation/1`): the state at the start of the simulation for a segment from
 //! the start, the one the segment before it reported for a segment of a chain.
 
-//! A linear formula is folded as every other one: the run of a scan of sbmlsim writes no
-//! `forms` of `simulation/1`, which only its fit asks for.
+//! Changes whose formulas have the operations of an engine form are sent directly. All
+//! assignments at a time read the same state. Keep the whole change in the fold if any
+//! formula at that time needs a segment.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -62,6 +62,8 @@ pub(crate) struct Fold {
     request: SimulationRequest,
     /// The compiled formula of every assignment of every event, `None` for a number.
     formulas: Vec<Vec<Option<CompiledFormula>>>,
+    /// Changes the engine evaluates directly, in event order.
+    direct: Vec<Option<Change>>,
     /// The symbols of the model every change reads, sorted, by the position of its event:
     /// the state is read only where a formula reads it.
     reads: Vec<Vec<String>>,
@@ -103,6 +105,7 @@ impl Fold {
         request: SimulationRequest,
         model: &ModelInfo,
     ) -> Result<Fold, ScanError> {
+        let mut direct = Vec::with_capacity(plan.events.len());
         let mut formulas = Vec::with_capacity(plan.events.len());
         let mut reads = Vec::with_capacity(plan.events.len());
         for event in &plan.events {
@@ -118,6 +121,11 @@ impl Fold {
                     }
                 }
             }
+            let change = direct_change(event, &compiled);
+            if change.is_some() {
+                symbols.clear();
+            }
+            direct.push(change);
             formulas.push(compiled);
             reads.push(symbols.into_iter().collect());
         }
@@ -129,6 +137,7 @@ impl Fold {
             plan,
             request,
             formulas,
+            direct,
             reads,
             changes: Vec::new(),
             index: 0,
@@ -172,12 +181,11 @@ impl Fold {
                 };
                 return Some(self.segment(event.time, model));
             }
-            let values = change_values(event, &self.formulas[self.index], &HashMap::new());
-            self.changes.push(Change {
-                time: event.time,
-                values,
-                ..Change::default()
-            });
+            self.changes.push(
+                self.direct[self.index]
+                    .take()
+                    .expect("a change without a segment"),
+            );
             self.index += 1;
         }
         None
@@ -484,6 +492,28 @@ fn state_of(
         .map(String::as_str)
         .zip(values.iter().copied())
         .collect())
+}
+
+/// Numbers and time-only expressions stay values. A model expression must be an
+/// ordered form or the whole event requires a probe of the state.
+fn direct_change(event: &PlanEvent, formulas: &[Option<CompiledFormula>]) -> Option<Change> {
+    let mut change = Change {
+        time: event.time,
+        ..Change::default()
+    };
+    for (a, formula) in event.assignments.iter().zip(formulas) {
+        let value = match (&a.value, formula) {
+            (Assigned::Number(value), _) => *value,
+            (_, Some(f)) if f.symbols().is_empty() => f.evaluate(&[], event.time),
+            (_, Some(f)) => {
+                change.forms.push(f.form(&a.target, event.time)?);
+                continue;
+            }
+            _ => unreachable!("a compiled formula"),
+        };
+        change.values.push((a.target.clone(), value));
+    }
+    Some(change)
 }
 
 /// The values of a change, sbmlsim's `_change_values`: a number as it is, a formula evaluated
