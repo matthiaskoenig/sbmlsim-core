@@ -101,6 +101,17 @@ impl ModelInfo {
             .iter()
             .map(|s| s.id.clone())
             .collect();
+        // The compiler gives scaled units their own registry names. Expanding
+        // them as textual aliases puts their scale in the magnitude of every
+        // symbol and drops it when a declared unit is formatted. Keep unsupported
+        // expressions lazy so an unused unit cannot prevent opening a scan.
+        let mut registry = Registry::new();
+        let mut unresolved = BTreeMap::new();
+        for (name, expression) in &description.unit_definitions {
+            if registry.define(name, expression).is_err() {
+                unresolved.insert(name.clone(), expression.clone());
+            }
+        }
         Ok(ModelInfo {
             label: description.id.clone(),
             resume_targets: resume_targets(description, &selections),
@@ -114,8 +125,7 @@ impl ModelInfo {
             time_dependent: description.time_dependent,
             has_events: !description.events.is_empty(),
             has_discontinuities: description.n_discontinuity_roots > 0,
-            registry: Registry::new()
-                .with_model_units(&description.units, &description.unit_definitions),
+            registry: registry.with_model_units(&description.units, &unresolved),
         })
     }
 

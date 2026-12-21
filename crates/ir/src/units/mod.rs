@@ -363,17 +363,12 @@ const UNIT_HASH_LENGTH: usize = 8;
 /// in the registry the models of its process share (sbmlsim 0.68, sbmlsim-core 0.67).
 fn defined(registry: &Registry, uid: &str, expression: &str) -> String {
     use sha2::{Digest, Sha256};
-    let base = |u: &sbmlsim_units::Unit| {
-        // the magnitude in the base units of pint, the kilogram for the root unit gram
-        let mass = sbmlsim_units::DIMENSIONS
-            .iter()
-            .position(|d| *d == "mass")
-            .map_or(0, |k| u.dims[k]);
-        u.factor * pow(1000.0, -f64::from(mass))
-    };
+    // Match sbmlsim's _same_unit. Absolute tolerances conflate small
+    // scales, and the relative comparison is independent of root units.
     if let (Ok(unit), Ok(existing)) = (registry.parse(expression), registry.parse(uid))
-        && isclose(base(&existing), base(&unit), 1e-5, 1e-8)
         && existing.dims == unit.dims
+        && (existing.factor - unit.factor).abs()
+            <= 1e-5 * existing.factor.abs().max(unit.factor.abs())
     {
         return uid.to_string();
     }
@@ -414,4 +409,19 @@ fn matching<'a>(ud: &Definition, signatures: &[(&'a str, Signature)]) -> Option<
             *other_kinds == kinds && isclose(*other_factor, factor, 1e-12, 0.0)
         })
         .map(|(uid, _)| *uid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Registry, defined};
+
+    #[test]
+    fn small_scales_are_compared_relatively() {
+        let registry = Registry::new();
+        assert_eq!(
+            defined(&registry, "picosecond", "1.000001e-12*second"),
+            "picosecond"
+        );
+        assert!(defined(&registry, "picosecond", "2.5e-12*second").starts_with("picosecond_"));
+    }
 }
