@@ -20,9 +20,8 @@
 // `{columns, nRows, values}` (or `{error, kind}`) of every one; `observe(question, models)`
 // answers the observables of the host of the simulations told last. The answers are the ones of
 // python: the shapes of `to_dict()` and of the tables of sbmlsim 0.57, a `NaN` of a table `null`
-// and an infinity the string `"inf"`/`"-inf"`, as the records of sbmlsim write them. A page hands
-// in tables, which carry no forward sensitivities, so the Fisher information of a page is the
-// one of the central differences.
+// and an infinity the string `"inf"`/`"-inf"`, as the records of sbmlsim write them. Fisher
+// analysis in a page uses central differences.
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 

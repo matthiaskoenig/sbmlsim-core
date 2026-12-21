@@ -777,7 +777,7 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
         };
         let request = AnalysisRequest {
             parameter_set: Some(s.set.clone()),
-            // a host hands in tables, which carry no sensitivities
+            // the analysis requests ordinary tables
             fisher: Some(FisherOptions {
                 jacobian: JacobianOf::CentralDifferences,
                 ..FisherOptions::default()

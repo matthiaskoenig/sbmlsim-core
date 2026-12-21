@@ -24,7 +24,7 @@
 //!   `fitproblem_fit_tell` and `fitproblem_fit_observed` take them;
 //! - `fitproblem_analysis_close` of the handle.
 //!
-//! The tables of a page carry no forward sensitivities, so the Fisher information of a page is
+//! This analysis requests ordinary tables, so the Fisher information of a page is
 //! the one of the central differences (`fisher.jacobian` `"sensitivities"` is refused at the
 //! first evaluation), and a profile starts from the standard errors of that information. An
 //! error is 0 and the JSON `{"kind", "message", "gaps"}`, as the other calls of `fitproblem`.
@@ -94,10 +94,10 @@ fn open(input: &[u8]) -> Result<String, String> {
             )
             .map_err(of_error)?;
     }
-    // a page hands in tables, which carry no forward sensitivities
+    // this analysis requests ordinary tables
     request
         .check_with(&analyses, || {
-            Some("a page hands in tables, which carry no forward sensitivities".to_string())
+            Some("browser Fisher analysis uses central differences".to_string())
         })
         .map_err(of_error)?;
     let set = input

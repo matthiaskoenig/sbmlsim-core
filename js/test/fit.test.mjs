@@ -144,7 +144,7 @@ test("the analyses of a page are the ones of sbmlsim", async () => {
     },
     { ...options, simulate },
   );
-  // a page hands in tables, which carry no sensitivities: the information is the one of the
+  // the analysis requests ordinary tables and computes Fisher information by
   // central differences of the step `cbrt(rtol)`, `1e-2` of the tolerance `1e-6`, whose error is
   // the noise of the integrator over the step, about `1e-4` of an entry of the jacobian
   assert.equal(answer.fisher.jacobian_of, "central_differences");
@@ -199,7 +199,7 @@ test("a fit of a document analyses its best run, and what the analyses refuse is
   assert.equal(done.identifiability.fisher.sid, "fit");
   assert.deepEqual(done.identifiability.fisher.values, done.x);
   assert.deepEqual(Object.keys(done.identifiability).sort(), ["fisher", "metrics"]);
-  // the sensitivities, which a page has none of, and a profile of no parameter of the problem
+  // sensitivities in Fisher analysis, and a profile of no parameter of the problem
   const before = simulations();
   for (const identifiability of [{ fisher: { jacobian: "sensitivities" } }, { profile: { pids: ["V"] } }]) {
     await assert.rejects(

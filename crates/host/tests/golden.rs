@@ -166,7 +166,7 @@ fn another_contract_is_refused_by_the_engine_and_the_host() {
     }
 }
 
-/// `engine.wasm` with its output format `2` replaced by `format` (one digit).
+/// `engine.wasm` with its output format `3` replaced by `format` (one digit).
 fn engine_with_format(format: u8) -> Vec<u8> {
     let needle = br#""output_format":3}"#;
     let mut bytes = sbmlsim_host::ENGINE_WASM.to_vec();
