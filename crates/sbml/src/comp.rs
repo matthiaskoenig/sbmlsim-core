@@ -20,7 +20,13 @@
 //!   a math which reads it reads `replacing / factor`, and an assignment to it (a rule, an
 //!   initial assignment, an event assignment) assigns its math times the factor.
 //! - An element of the containing model with a `<comp:replacedBy>` is removed, and the element of
-//!   the submodel which replaces it takes its id and meta id.
+//!   the submodel which replaces it takes its id and, when the removed element has one, its
+//!   meta id.
+//! - A replacement is of the class of the element it replaces; only a parameter is also
+//!   replaced by a compartment, a species, a reaction or a species reference. Another
+//!   replacement is refused.
+//! - An annotation follows the meta id of its element (`rdf:about`), and the flattened
+//!   document keeps the namespace prefixes of its sources (`rdf`, `bqbiol`, `distrib`, ...).
 //! - With a `comp:timeConversionFactor` the time of the submodel is the one of the containing
 //!   model divided by the factor: the symbol `time` reads `time / factor`, a rate rule and the
 //!   rate of a reaction are divided by it, the delay of an event and of the function `delay` are
@@ -56,6 +62,9 @@ pub(crate) const COMP_NS: &str = "http://www.sbml.org/sbml/level3/version1/comp/
 
 /// The namespace of the attributes `xml:*`, which is declared by XML itself.
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+
+/// The namespace of RDF, whose `rdf:about` names the element an annotation describes.
+const RDF_NS: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 /// The deepest nesting of submodels, which also stops a model which contains itself.
 const MAX_DEPTH: usize = 64;
@@ -98,6 +107,8 @@ pub(crate) fn uses_comp(doc: &roxmltree::Document) -> bool {
 #[derive(Debug, Clone)]
 struct Attr {
     ns: Option<String>,
+    /// The prefix the source wrote, which the flattened document keeps.
+    prefix: Option<String>,
     name: String,
     value: String,
 }
@@ -106,7 +117,11 @@ struct Attr {
 #[derive(Debug, Clone)]
 struct El {
     ns: Option<String>,
+    /// The prefix the source wrote, which the flattened document keeps.
+    prefix: Option<String>,
     name: String,
+    /// The namespace declarations the source wrote on this element: prefix and URI.
+    decls: Vec<(Option<String>, String)>,
     attrs: Vec<Attr>,
     children: Vec<Item>,
     handle: usize,
@@ -120,13 +135,35 @@ enum Item {
 
 impl El {
     fn from_xml(n: roxmltree::Node) -> El {
+        let xml = n.document().input_text();
+        let prefix = |qname: &str| qname.split_once(':').map(|(prefix, _)| prefix.to_string());
+        let qname = xml[n.range().start + 1..]
+            .split(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+            .next()
+            .unwrap_or_default();
+        let inherited: Vec<(Option<&str>, &str)> = n
+            .parent_element()
+            .map(|parent| parent.namespaces().map(|d| (d.name(), d.uri())).collect())
+            .unwrap_or_default();
         El {
-            ns: n.tag_name().namespace().map(str::to_string),
+            // `xmlns=""` takes an element out of the default namespace
+            ns: n
+                .tag_name()
+                .namespace()
+                .filter(|uri| !uri.is_empty())
+                .map(str::to_string),
+            prefix: prefix(qname),
             name: n.tag_name().name().to_string(),
+            decls: n
+                .namespaces()
+                .filter(|d| !inherited.contains(&(d.name(), d.uri())))
+                .map(|d| (d.name().map(str::to_string), d.uri().to_string()))
+                .collect(),
             attrs: n
                 .attributes()
                 .map(|a| Attr {
                     ns: a.namespace().map(str::to_string),
+                    prefix: prefix(&xml[a.range_qname()]),
                     name: a.name().to_string(),
                     value: a.value().to_string(),
                 })
@@ -150,7 +187,9 @@ impl El {
     fn new(ns: &str, name: &str) -> El {
         El {
             ns: Some(ns.to_string()),
+            prefix: None,
             name: name.to_string(),
+            decls: Vec::new(),
             attrs: Vec::new(),
             children: Vec::new(),
             handle: 0,
@@ -186,14 +225,11 @@ impl El {
             Some(a) => a.value = value.to_string(),
             None => self.attrs.push(Attr {
                 ns: None,
+                prefix: None,
                 name: name.to_string(),
                 value: value.to_string(),
             }),
         }
-    }
-
-    fn remove_attr(&mut self, name: &str) {
-        self.attrs.retain(|a| a.ns.is_some() || a.name != name);
     }
 
     /// An attribute of the package, whose namespace is the one of `comp`.
@@ -319,6 +355,7 @@ impl El {
     /// Removes the elements and attributes of the package.
     fn strip_comp(&mut self) {
         self.attrs.retain(|a| !is_comp(a.ns.as_deref()));
+        self.decls.retain(|(_, uri)| !is_comp(Some(uri)));
         self.children
             .retain(|c| !matches!(c, Item::El(e) if is_comp(e.ns.as_deref())));
         for e in self.elements_mut() {
@@ -338,58 +375,140 @@ impl El {
                 a.ns = Some(core.to_string());
             }
         }
+        for (_, uri) in &mut self.decls {
+            if is_sbml_ns(uri) {
+                *uri = core.to_string();
+            }
+        }
         for e in self.elements_mut() {
             e.move_to_core(core);
         }
     }
 
-    fn write(&self, parent_ns: Option<&str>, out: &mut String) {
+    /// Writes the element with the prefixes and the namespace declarations of its source. A
+    /// namespace which no declaration in scope names with the prefix of an element or
+    /// attribute, as in an element of a model definition whose document declares it on the
+    /// root, is declared where it is used.
+    fn write(&self, scope: &mut Namespaces, out: &mut String) {
+        let mark = scope.len();
+        scope.extend(self.decls.iter().cloned());
+        let mut prefix = self.prefix.clone();
+        if bound(scope, prefix.as_deref()) != self.ns.as_deref() {
+            let own = scope[mark..].iter().any(|(p, _)| *p == prefix);
+            match &self.ns {
+                Some(uri) if own => {
+                    prefix = Some(prefix_of(scope, uri).unwrap_or_else(|| {
+                        let prefix = fresh(scope);
+                        scope.push((Some(prefix.clone()), uri.clone()));
+                        prefix
+                    }));
+                }
+                Some(uri) => scope.push((prefix.clone(), uri.clone())),
+                None => {
+                    prefix = None;
+                    scope.push((None, String::new()));
+                }
+            }
+        }
+        let mut names = Vec::with_capacity(self.attrs.len());
+        for a in &self.attrs {
+            names.push(match a.ns.as_deref() {
+                None => None,
+                Some(XML_NS) => Some("xml".to_string()),
+                Some(uri) => Some(
+                    a.prefix
+                        .clone()
+                        .filter(|p| bound(scope, Some(p)) == Some(uri))
+                        .or_else(|| prefix_of(scope, uri))
+                        .unwrap_or_else(|| {
+                            let prefix = a
+                                .prefix
+                                .clone()
+                                .filter(|p| {
+                                    !scope[mark..].iter().any(|(q, _)| q.as_ref() == Some(p))
+                                })
+                                .unwrap_or_else(|| fresh(scope));
+                            scope.push((Some(prefix.clone()), uri.to_string()));
+                            prefix
+                        }),
+                ),
+            });
+        }
+        let qname = match &prefix {
+            Some(prefix) => format!("{prefix}:{}", self.name),
+            None => self.name.clone(),
+        };
         out.push('<');
-        out.push_str(&self.name);
-        if self.ns.as_deref() != parent_ns {
-            out.push_str(" xmlns=\"");
-            escape(self.ns.as_deref().unwrap_or(""), out);
+        out.push_str(&qname);
+        for (prefix, uri) in &scope[mark..] {
+            match prefix {
+                Some(prefix) => {
+                    out.push_str(" xmlns:");
+                    out.push_str(prefix);
+                }
+                None => out.push_str(" xmlns"),
+            }
+            out.push_str("=\"");
+            escape(uri, out);
             out.push('"');
         }
-        let mut prefixes: Vec<&str> = Vec::new();
-        for a in &self.attrs {
+        for (a, prefix) in self.attrs.iter().zip(&names) {
             out.push(' ');
-            match a.ns.as_deref() {
-                None => {}
-                Some(XML_NS) => out.push_str("xml:"),
-                Some(ns) => {
-                    let k = prefixes.iter().position(|p| *p == ns).unwrap_or_else(|| {
-                        prefixes.push(ns);
-                        prefixes.len() - 1
-                    });
-                    out.push_str(&format!("a{k}:"));
-                }
+            if let Some(prefix) = prefix {
+                out.push_str(prefix);
+                out.push(':');
             }
             out.push_str(&a.name);
             out.push_str("=\"");
             escape(&a.value, out);
             out.push('"');
         }
-        for (k, ns) in prefixes.iter().enumerate() {
-            out.push_str(&format!(" xmlns:a{k}=\""));
-            escape(ns, out);
-            out.push('"');
-        }
         if self.children.is_empty() {
             out.push_str("/>");
-            return;
-        }
-        out.push('>');
-        for c in &self.children {
-            match c {
-                Item::El(e) => e.write(self.ns.as_deref(), out),
-                Item::Text(t) => escape(t, out),
+        } else {
+            out.push('>');
+            for c in &self.children {
+                match c {
+                    Item::El(e) => e.write(scope, out),
+                    Item::Text(t) => escape(t, out),
+                }
             }
+            out.push_str("</");
+            out.push_str(&qname);
+            out.push('>');
         }
-        out.push_str("</");
-        out.push_str(&self.name);
-        out.push('>');
+        scope.truncate(mark);
     }
+}
+
+/// The namespace declarations in scope while a document is written: prefix and URI.
+type Namespaces = Vec<(Option<String>, String)>;
+
+/// The namespace a prefix names in the scope; an empty URI takes the declaration back.
+fn bound<'a>(scope: &'a Namespaces, prefix: Option<&str>) -> Option<&'a str> {
+    scope
+        .iter()
+        .rev()
+        .find(|(p, _)| p.as_deref() == prefix)
+        .map(|(_, uri)| uri.as_str())
+        .filter(|uri| !uri.is_empty())
+}
+
+/// A prefix which names `uri` in the scope, for an attribute, which needs one.
+fn prefix_of(scope: &Namespaces, uri: &str) -> Option<String> {
+    scope
+        .iter()
+        .rev()
+        .filter_map(|(prefix, bound_uri)| prefix.as_deref().filter(|_| bound_uri == uri))
+        .find(|prefix| bound(scope, Some(prefix)) == Some(uri))
+        .map(str::to_string)
+}
+
+fn fresh(scope: &Namespaces) -> String {
+    (0..)
+        .map(|k| format!("ns{k}"))
+        .find(|prefix| bound(scope, Some(prefix)).is_none())
+        .expect("an unused prefix")
 }
 
 fn escape(text: &str, out: &mut String) {
@@ -1247,6 +1366,7 @@ impl Flattener<'_> {
                 new.attr("id").map(str::to_string),
                 new.is_core("unitDefinition"),
             );
+            let new_class = Class::of(new);
             if let Some(deletion) = replaced.comp_attr("deletion") {
                 let deleted = scope
                     .deleted
@@ -1273,6 +1393,7 @@ impl Flattener<'_> {
                 old.attr("id").map(str::to_string),
                 old.is_core("unitDefinition"),
             );
+            new_class.replaces(&Class::of(old), &submodel)?;
             model.remove(handle);
             if let (Some(old), Some(new)) = (old_id, &new_id) {
                 replace_references(model, &old, new, factor.as_deref(), unit);
@@ -1296,6 +1417,11 @@ impl Flattener<'_> {
                 old.attr("id").map(str::to_string),
                 old.attr("metaid").map(str::to_string),
             );
+            let old_class = Class::of(old);
+            let element = model
+                .find(handle)
+                .ok_or_else(|| err("a replacement is no element of the flattened model"))?;
+            Class::of(element).replaces(&old_class, &submodel)?;
             model.remove(parent);
             let element = model
                 .find_mut(handle)
@@ -1305,9 +1431,9 @@ impl Flattener<'_> {
             if let Some(id) = &id {
                 element.set_attr("id", id);
             }
-            match &metaid {
-                Some(metaid) => element.set_attr("metaid", metaid),
-                None => element.remove_attr("metaid"),
+            // without one the replacement keeps its own, which its annotation names
+            if let Some(metaid) = &metaid {
+                set_metaid(element, metaid);
             }
             if let (Some(previous), Some(id)) = (previous, &id) {
                 replace_references(model, &previous, id, None, unit);
@@ -1339,14 +1465,78 @@ impl Flattener<'_> {
     }
 }
 
+/// What an element is, for the rule that a replacement is of the class of what it replaces.
+struct Class {
+    ns: Option<String>,
+    name: String,
+    id: String,
+}
+
+impl Class {
+    fn of(e: &El) -> Class {
+        Class {
+            ns: e.ns.clone().filter(|ns| !is_sbml_ns(ns)),
+            name: e.name.clone(),
+            id: e
+                .attr("id")
+                .or_else(|| e.attr("metaid"))
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }
+
+    /// Whether an element of this class may replace one of `replaced`: an element of the same
+    /// class, and for a parameter also what has a value of its own, a compartment, a species,
+    /// a reaction or a species reference (the rule 21201 of the package, as libSBML checks it).
+    fn replaces(&self, replaced: &Class, submodel: &str) -> Result<(), ReadError> {
+        let same = self.ns == replaced.ns && self.name == replaced.name;
+        let valued = replaced.ns.is_none()
+            && replaced.name == "parameter"
+            && self.ns.is_none()
+            && matches!(
+                self.name.as_str(),
+                "compartment" | "species" | "reaction" | "speciesReference"
+            );
+        if same || valued {
+            return Ok(());
+        }
+        Err(err(format!(
+            "the {} '{}' cannot replace the {} '{}' of the submodel '{submodel}': a replacement \
+             is of the class of the element it replaces, or a compartment, a species, a reaction \
+             or a species reference for a parameter",
+            self.name, self.id, replaced.name, replaced.id
+        )))
+    }
+}
+
+/// Sets the meta id of an element. Its annotation describes the element by its meta id
+/// (`rdf:about="#metaid"`) and follows it.
+fn set_metaid(e: &mut El, metaid: &str) {
+    fn about(e: &mut El, old: &str, new: &str) {
+        for a in &mut e.attrs {
+            if a.ns.as_deref() == Some(RDF_NS) && a.name == "about" && a.value == old {
+                a.value = new.to_string();
+            }
+        }
+        for c in e.elements_mut() {
+            about(c, old, new);
+        }
+    }
+    if let Some(old) = e.attr("metaid").map(|old| format!("#{old}")) {
+        let new = format!("#{metaid}");
+        for c in e.elements_mut().filter(|c| c.name == "annotation") {
+            about(c, &old, &new);
+        }
+    }
+    e.set_attr("metaid", metaid);
+}
+
 fn prefix_metaids(e: &mut El, prefix: &str) {
     if e.is_math() || matches!(e.name.as_str(), "annotation" | "notes") {
         return;
     }
-    for a in &mut e.attrs {
-        if a.ns.is_none() && a.name == "metaid" {
-            a.value = format!("{prefix}{}", a.value);
-        }
+    if let Some(metaid) = e.attr("metaid").map(|metaid| format!("{prefix}{metaid}")) {
+        set_metaid(e, &metaid);
     }
     for c in e.elements_mut() {
         prefix_metaids(c, prefix);
@@ -1482,6 +1672,7 @@ pub(crate) fn flatten_bounded(
     let (mut flat, _) = flattener.flatten(0, model)?;
     flat.move_to_core(&core);
     root.attrs.retain(|a| !is_comp(a.ns.as_deref()));
+    root.decls.retain(|(_, uri)| !is_comp(Some(uri)));
     root.children
         .retain(|c| !matches!(c, Item::El(e) if is_comp(e.ns.as_deref())));
     for c in &mut root.children {
@@ -1493,7 +1684,7 @@ pub(crate) fn flatten_bounded(
         }
     }
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    root.write(None, &mut out);
+    root.write(&mut Namespaces::new(), &mut out);
     Ok(out)
 }
 

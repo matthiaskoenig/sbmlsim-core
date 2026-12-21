@@ -387,3 +387,143 @@ fn the_ids_of_submodels_and_ports_of_level_3_version_2_are_the_ones_of_core() {
         }
     );
 }
+
+/// A member with an annotated parameter, a nested product and an element of another package.
+const ANNOTATED: &str = r##"<comp:modelDefinition id="member">
+  <listOfParameters>
+    <parameter id="k" metaid="meta_k" value="2" constant="true">
+      <annotation>
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/">
+          <rdf:Description rdf:about="#meta_k">
+            <bqbiol:is><rdf:Bag><rdf:li rdf:resource="https://identifiers.org/sbo/SBO:0000009"/></rdf:Bag></bqbiol:is>
+          </rdf:Description>
+        </rdf:RDF>
+      </annotation>
+    </parameter>
+    <parameter id="x" metaid="meta_x" constant="false">
+      <distrib:listOfUncertainties><distrib:uncertainty/></distrib:listOfUncertainties>
+    </parameter>
+  </listOfParameters>
+  <listOfRules>
+    <assignmentRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k</ci><ci>k</ci><apply><times/><ci>k</ci><cn sbml:units="dimensionless" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">2</cn></apply></apply></math></assignmentRule>
+  </listOfRules>
+</comp:modelDefinition>"##;
+
+fn annotated(model: &str) -> String {
+    composed(model, ANNOTATED).replace(
+        r#" level="3""#,
+        r#" xmlns:distrib="http://www.sbml.org/sbml/level3/version1/distrib/version1" distrib:required="true" level="3""#,
+    )
+}
+
+#[test]
+fn the_flattened_document_keeps_the_prefixes_of_its_namespaces() {
+    let flat = flatten_comp(
+        &annotated(
+            r#"<model id="top"><comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="member"/></comp:listOfSubmodels></model>"#,
+        ),
+        &|_| Err("no sources".into()),
+    )
+    .unwrap();
+    // the package of the root and its elements, and the annotation, as the source wrote them
+    assert!(flat.contains(
+        r#"xmlns:distrib="http://www.sbml.org/sbml/level3/version1/distrib/version1" distrib:required="true""#
+    ));
+    assert!(flat.contains("<distrib:listOfUncertainties><distrib:uncertainty/>"));
+    assert!(flat.contains(
+        r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/">"#
+    ));
+    assert!(flat.contains(r#"<rdf:li rdf:resource="https://identifiers.org/sbo/SBO:0000009"/>"#));
+    assert!(flat.contains(r#" sbml:units="dimensionless">2</cn>"#));
+    // nothing of the package is left, and no prefix is made up
+    assert!(!flat.contains("comp"));
+    assert!(!flat.contains("xmlns:a0") && !flat.contains("xmlns:ns0"));
+    read(&flat).unwrap();
+}
+
+#[test]
+fn an_annotation_follows_the_meta_id_of_its_element() {
+    let flat = flatten_comp(
+        &annotated(
+            r#"<model id="top"><comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="member"/></comp:listOfSubmodels></model>"#,
+        ),
+        &|_| Err("no sources".into()),
+    )
+    .unwrap();
+    assert!(flat.contains(r#"metaid="A__meta_k""#));
+    assert!(flat.contains(r##"rdf:about="#A__meta_k""##));
+    assert!(!flat.contains(r##"rdf:about="#meta_k""##));
+
+    // the replacement of an element of the model takes its meta id, and its annotation with it
+    let flat = flatten_comp(
+        &annotated(
+            r#"<model id="top">
+  <listOfParameters><parameter id="k" metaid="top_k" constant="true"><comp:replacedBy comp:submodelRef="A" comp:idRef="k"/></parameter></listOfParameters>
+  <comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="member"/></comp:listOfSubmodels>
+</model>"#,
+        ),
+        &|_| Err("no sources".into()),
+    )
+    .unwrap();
+    assert!(flat.contains(r#"<parameter id="k" metaid="top_k""#));
+    assert!(flat.contains(r##"rdf:about="#top_k""##));
+}
+
+#[test]
+fn the_math_of_a_submodel_is_written_as_its_source_wrote_it() {
+    let flat = flatten_comp(
+        &annotated(
+            r#"<model id="top"><comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="member"/></comp:listOfSubmodels></model>"#,
+        ),
+        &|_| Err("no sources".into()),
+    )
+    .unwrap();
+    // the nested product stays nested
+    assert!(
+        flat.contains("<apply><times/><ci>A__k</ci><ci>A__k</ci><apply><times/><ci>A__k</ci><cn ")
+    );
+}
+
+#[test]
+fn a_replacement_of_another_class_is_refused() {
+    let replaced = |element: &str| {
+        composed(
+            &format!(
+                r#"<model id="top">
+  <listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+  {element}
+  <comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="decay"/></comp:listOfSubmodels>
+</model>"#
+            ),
+            DECAY,
+        )
+    };
+    let flatten = |text: String| flatten_comp(&text, &|_| Err("no sources".into()));
+    let wrong = [
+        // a parameter replaces a parameter, and nothing else
+        r#"<listOfReactions><reaction id="r" reversible="false"><listOfReactants><speciesReference species="k" stoichiometry="1" constant="true"/></listOfReactants><comp:replacedBy comp:submodelRef="A" comp:idRef="k"/></reaction></listOfReactions>"#,
+        r#"<listOfFunctionDefinitions><functionDefinition id="f"><comp:listOfReplacedElements><comp:replacedElement comp:submodelRef="A" comp:idRef="k"/></comp:listOfReplacedElements></functionDefinition></listOfFunctionDefinitions>"#,
+    ];
+    for element in wrong {
+        let ReadError::Xml(message) = flatten(replaced(element)).unwrap_err() else {
+            panic!("an error of the flattening")
+        };
+        assert!(message.contains("cannot replace"), "{message}");
+    }
+    // a species, which has a value, replaces a parameter, and is replaced by none
+    let species = |replacement: &str| {
+        format!(
+            r#"<listOfSpecies><species id="s" compartment="c" initialAmount="1" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false">{replacement}</species></listOfSpecies>"#
+        )
+    };
+    flatten(replaced(&species(
+        r#"<comp:listOfReplacedElements><comp:replacedElement comp:submodelRef="A" comp:idRef="k"/></comp:listOfReplacedElements>"#,
+    )))
+    .unwrap();
+    assert!(
+        flatten(replaced(&species(
+            r#"<comp:replacedBy comp:submodelRef="A" comp:idRef="k"/>"#
+        )))
+        .is_err()
+    );
+}

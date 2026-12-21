@@ -1047,8 +1047,10 @@ fn elements_from_a_document_with_other_prefixes_and_packages_stay_in_their_names
     assert_eq!(reread.ports(definition("m__model")).unwrap().len(), 1);
     assert_eq!(reread.elements(MAIN).unwrap().len(), 2);
     assert!(reread.check().is_empty());
+    // the flattened model keeps the prefix the source gave its elements
     let flat = doc.flatten(&HashMap::new()).unwrap();
-    assert_eq!(flat.matches("<species ").count(), 1);
+    assert_eq!(flat.matches(r#"species id="x""#).count(), 1);
+    assert!(flat.contains(r#"<s:species id="x""#) && flat.contains(r#"fbc:charge="0""#));
 
     // a document of another version of SBML is refused
     let mut old = CompDocument::new(1).unwrap();
