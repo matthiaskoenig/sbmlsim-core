@@ -517,8 +517,8 @@ fn a_tell_is_one_result_per_simulation_asked_for() {
 
 #[test]
 fn a_stopped_fit_of_the_levenberg_marquardt_keeps_its_steps() {
-    // the Levenberg-Marquardt runs every step again from its start, which a stop must not
-    // take for the boundary it ends at
+    // the Levenberg-Marquardt resumes from the checkpoint of its last step, which a stop ends
+    // at, and its trace is the one of the run which was not stopped
     let settings = Settings {
         algorithm: Algorithm::LevenbergMarquardt(Default::default()),
         ..Settings::default()
@@ -676,10 +676,6 @@ fn opened(settings: &Settings) -> Asking {
 #[test]
 fn the_work_of_an_optimizer_grows_with_its_steps_and_its_memory_stays_within_a_step() {
     for settings in every_optimizer(200) {
-        if matches!(settings.algorithm, Algorithm::LevenbergMarquardt(_)) {
-            // its solver has no checkpoint: it runs again from its start
-            continue;
-        }
         let name = format!("{:?}", settings.algorithm);
         let (fit, asks, steps, kept) = drive_working(opened(&settings));
         // an optimizer resumes from the step it completed last: it runs every step once, and

@@ -48,7 +48,7 @@ The one runtime dependency of the wheel is [NumPy](https://numpy.org) (>=1.16.0,
 | --- | --- | --- | --- |
 | [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators | 7.9.0 | BSD-3-Clause |
 | [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (AMD) | the fill-reducing ordering of the sparse direct solver of the integrators, ported to Rust (the solver itself is sbmlsim-core's own, MIT) | 7.14.1 (AMD 3.3.4) | BSD-3-Clause |
-| [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution | 4.1.0 | MIT OR Apache-2.0 |
+| [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution | [4.2.0](https://github.com/jolars/basin/releases/tag/v4.2.0) | MIT OR Apache-2.0 |
 | [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch | 1.12.0 | MIT OR Apache-2.0 |
 | [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math, the same bits on every platform | 0.2.16 | MIT |
 | [charton](https://github.com/wangjiawen2013/charton), [resvg](https://github.com/linebender/resvg), [tiny-skia](https://github.com/linebender/tiny-skia) | the figures, SVG and PNG | 0.9.2, 0.51.0, 0.12.0 | Apache-2.0, Apache-2.0 OR MIT, BSD-3-Clause |

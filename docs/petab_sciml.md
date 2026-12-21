@@ -9,7 +9,7 @@
 
 ## Support status
 
-| Workflow | Supported in sbmlsim-core 0.100.0 |
+| Workflow | Supported in sbmlsim-core 0.101.0 |
 | --- | --- |
 | [Hybrid models](#hybrid-layers-and-limits) | Load a PEtab SciML 0.1.0 problem with one SBML model, network YAML and HDF5 arrays. Use network outputs for initial values, ODE dynamics or observables. |
 | [Native CPU](#fit-a-problem-in-python) | Simulate, evaluate likelihoods and posteriors, fit parameters with priors, compute forward sensitivities and export weights to HDF5. |
@@ -23,7 +23,7 @@ The standard Python wheel includes CPU execution. Burn and CUDA require a native
 ## Fit a problem in Python
 
 ```bash
-pip install "sbmlsim-core>=0.100.0"
+pip install "sbmlsim-core>=0.101.0"
 ```
 
 Download the [Lotka-Volterra example folder](https://github.com/matthiaskoenig/sbmlsim/tree/develop/examples/sciml/lotka_volterra) and run this code from its parent directory. Keep the relative paths in the YAML. The wheel uses NumPy for its array interface. It reads HDF5 directly, without h5py, SymPy or PyTorch.
