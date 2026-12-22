@@ -2,6 +2,7 @@
 pub mod annotation;
 pub mod augment;
 pub mod build;
+pub mod clamp;
 pub mod comp;
 pub use comp::pretty_xml;
 pub mod decode;
