@@ -44,6 +44,7 @@ annotation_terms = _native.annotation_terms
 mathml_formula = _native.mathml_formula
 promote_local_variables = _native.promote_local_variables
 flatten = _native.flatten
+pretty_xml = _native.pretty_xml
 format_unit = _native.format_unit
 parse_unit = _native.parse_unit
 formula_mathml = _native.formula_mathml

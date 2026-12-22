@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-document"
-version = "0.104.0"
+version = "0.105.0"
 dependencies = [
  "serde_json",
  "thiserror",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-reader"
-version = "0.104.0"
+version = "0.105.0"
 dependencies = [
  "roxmltree",
  "sbmlsim-document",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sbml"
-version = "0.104.0"
+version = "0.105.0"
 dependencies = [
  "roxmltree",
  "thiserror",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-utils"
-version = "0.104.0"
+version = "0.105.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -305,14 +305,14 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "sbmlutils-core",
 ]
 
 [[package]]
 name = "sbmlutils-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "pyo3",
  "pythonize",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-python"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "pyo3",
  "sbmlutils-core",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlutils-wasm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "sbmlutils-core",
 ]

@@ -45,6 +45,30 @@ text = doc.to_xml()
 
 A document which is read and written keeps its content: elements, attributes and their order, namespaces and their prefixes, notes, annotations, comments, whitespace and the elements of other packages. The writer normalizes the XML declaration, the quoting and escaping of values and the spelling of empty elements to the ones libSBML writes, so a document libSBML wrote is written back byte for byte. Elements which are added get one line each in a document which is laid out that way, and no whitespace in a document without.
 
+## A laid out text
+
+`to_xml()` writes the whitespace of the document, so a text which is assembled has it as it was assembled: the lists of a flattened model on one line each, and the notes, annotations and elements which were set without indentation. `to_xml(indent=2)` writes the same document laid out, with one element per line and two spaces per level of nesting, which is what libSBML writes. `flatten(indent=2)`, `sbml.flatten(text, indent=2)` and `sbml.Document.flatten(indent=2)` do the same for a flattened model, and `sbml.pretty_xml(text, indent=2)` for the text of any XML document. Without `indent`, which is the default, `to_xml` and `flatten` write what they wrote before. In Rust these are `CompDocument::to_xml_pretty(indent)`, `CompDocument::flatten_pretty(&sources, indent)` and `sbmlsim_utils::pretty_xml(xml, indent)`, and the JavaScript module of `sbmlutils-core` has `flatten(xml, sources, indent)` and `prettyXml(xml, indent)`.
+
+```python
+doc = sbml.CompDocument(open("body.xml").read())
+open("body.xml", "w").write(doc.to_xml(indent=2))
+open("body_flat.xml", "w").write(doc.flatten(indent=2))
+```
+
+Only whitespace without a meaning changes, and the document itself keeps its whitespace:
+
+| Content of an element | Written as |
+| --- | --- |
+| elements, comments and processing instructions, no text | one line per child, indented by its nesting; the whitespace between the children is replaced and blank lines go |
+| nothing | `<parameter id="k"/>` |
+| text only | on one line with its text as it is: `<vCard:Family>Doe</vCard:Family>` |
+| the tokens `ci`, `cn` and `csymbol` of MathML | on one line with their text between single spaces, as libSBML writes them: `<ci> x </ci>`, `<cn type="e-notation"> 1.50 <sep/> -3 </cn>`. MathML ignores the whitespace around the text of a token |
+| mixed content: text next to elements | as it is, with everything in it |
+| XHTML, the content of notes and messages | laid out only where all children are block elements (`body`, `div`, `p`, `h1`, `ul`, `li`, `table`, `tr`, ...), around which whitespace is not rendered. A paragraph with text or inline elements is written as it is, and so is the content of `pre`, `script`, `style` and `textarea` |
+| an element with `xml:space="preserve"` | as it is, with everything in it |
+
+Elements, their order and their nesting, attributes and their order, namespace declarations and prefixes, text, numbers and comments are kept. The math is not nested again: the product `a * b * (c * d)` keeps its inner `apply`, and no number is written anew. The XML declaration and the newline at the end are the ones of `to_xml()`. The laid out text is a fixed point, laying it out again gives the same text, so a file in version control changes only where the model changes. A document libSBML wrote keeps its lines; only notes which libSBML indented by the depth they once had move to their place.
+
 ## Editing
 
 An edit is checked when it is made. An id which is taken, or a model, a submodel, a port, a deletion or an element which does not exist, raises `ValueError` in Python (`Error::Request` in Rust) and leaves the document as it was:
@@ -175,6 +199,8 @@ This is still no general editor of SBML core: there is no typed access to the pa
 flat = doc.flatten()
 model = sbmlsim_core.Runtime().load_sbml(flat)
 ```
+
+The flattening writes the lists of the model on one line each. `doc.flatten(indent=2)` gives the same model with one element per line, see [A laid out text](#a-laid-out-text).
 
 ## A composition from two models
 

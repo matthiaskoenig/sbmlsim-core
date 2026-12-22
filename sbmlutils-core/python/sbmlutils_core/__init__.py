@@ -41,6 +41,7 @@ from ._core import merge as merge
 from ._core import parse_equation as parse_equation
 from ._core import parse_factory_equation as parse_factory_equation
 from ._core import parse_unit as parse_unit
+from ._core import pretty_xml as pretty_xml
 from ._core import promote_local_variables as promote_local_variables
 from ._core import run as run
 from ._core import summary as summary

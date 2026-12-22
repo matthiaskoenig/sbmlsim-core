@@ -1,7 +1,7 @@
 //! Versioned byte interface shared by the Python, CLI and WebAssembly hosts.
 pub use sbmlsim_utils::{
     Document, Error, MAX_INPUT, Result, annotation, build, comp, decode, edit, equation,
-    extensions, flatten, formula, inspect, merge, promote, unit_expression, validate,
+    extensions, flatten, formula, inspect, merge, pretty_xml, promote, unit_expression, validate,
 };
 use serde_json::{Value, json};
 
@@ -163,8 +163,13 @@ fn execute(input: &[u8]) -> Result<Value> {
                     .transpose()
                     .map_err(request_error)?
                     .unwrap_or_default();
-                Value::String(flatten(&xml, &sources)?)
+                let flat = flatten(&xml, &sources)?;
+                Value::String(match indent(fields)? {
+                    Some(indent) => pretty_xml(&flat, indent)?,
+                    None => flat,
+                })
             }
+            Some("pretty_xml") => Value::String(pretty_xml(&xml, indent(fields)?.unwrap_or(2))?),
             Some("validate") => {
                 let sources = fields
                     .remove("sources")
@@ -202,6 +207,16 @@ fn execute(input: &[u8]) -> Result<Value> {
         return Err(Error::Request(format!("unexpected field: {key}")));
     }
     Ok(result)
+}
+
+/// The optional number of spaces per level of nesting of a laid out document.
+fn indent(fields: &mut serde_json::Map<String, Value>) -> Result<Option<u8>> {
+    match fields.remove("indent") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value)
+            .map(Some)
+            .map_err(|_| Error::Request("expected indent of 0 to 255 spaces".into())),
+    }
 }
 
 fn fail(error: Error) -> Vec<u8> {

@@ -443,6 +443,29 @@ impl Element {
     /// an element or attribute, as in an element copied from another document, is declared
     /// where it is used.
     fn write(&self, scope: &mut Scope, out: &mut String) {
+        let (mark, qname) = self.write_open(scope, out);
+        if self.children.is_empty() {
+            out.push_str("/>");
+        } else {
+            out.push('>');
+            for child in &self.children {
+                write_node(child, scope, out);
+            }
+            self.write_close(&qname, out);
+        }
+        scope.truncate(mark);
+    }
+
+    fn write_close(&self, qname: &str, out: &mut String) {
+        out.push_str("</");
+        out.push_str(qname);
+        out.push('>');
+    }
+
+    /// Write the start tag up to its attributes, without the `>` or `/>` which ends it. The
+    /// declarations of the element are in `scope` from the returned mark on, which the caller
+    /// truncates to once the element is written.
+    fn write_open(&self, scope: &mut Scope, out: &mut String) -> (usize, String) {
         let mark = scope.len();
         scope.extend(self.decls.iter().cloned());
         let mut prefix = self.prefix.clone();
@@ -516,18 +539,192 @@ impl Element {
             escape(&attr.value, true, out);
             out.push('"');
         }
-        if self.children.is_empty() {
-            out.push_str("/>");
-        } else {
-            out.push('>');
-            for child in &self.children {
-                write_node(child, scope, out);
-            }
-            out.push_str("</");
-            out.push_str(&qname);
-            out.push('>');
+        (mark, qname)
+    }
+}
+
+/// The namespace of MathML.
+const MATHML_NS: &str = "http://www.w3.org/1998/Math/MathML";
+
+/// The namespace of XHTML, the one of the content of notes and messages.
+const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+
+/// The elements of XHTML which start a line of their own when they are rendered, so that
+/// whitespace before and after them is not rendered, and the ones of the head of a page.
+const XHTML_BLOCKS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "blockquote",
+    "body",
+    "caption",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hgroup",
+    "hr",
+    "html",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "meta",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "ul",
+];
+
+/// The elements of XHTML whose whitespace is rendered or read as it is written.
+const XHTML_VERBATIM: &[&str] = &["pre", "script", "style", "textarea"];
+
+/// The whitespace of XML, which is narrower than the one of Unicode: a no-break space is text.
+fn trim(text: &str) -> &str {
+    text.trim_matches([' ', '\t', '\n', '\r'])
+}
+
+/// How the content of an element is written by the pretty printer.
+enum Layout {
+    /// As the tree has it: an empty element, text, mixed content and what keeps its
+    /// whitespace.
+    Verbatim,
+    /// A token of MathML on one line, its text between single spaces, as libSBML writes it.
+    Token,
+    /// One line per child, without the whitespace between the children.
+    Lines,
+}
+
+impl Element {
+    fn is_xhtml(&self) -> bool {
+        self.ns.as_deref() == Some(XHTML_NS)
+    }
+
+    fn is_xhtml_block(&self) -> bool {
+        self.is_xhtml() && XHTML_BLOCKS.contains(&self.name.as_str())
+    }
+
+    fn layout_of(&self, preserve: bool) -> Layout {
+        if preserve || self.children.is_empty() {
+            return Layout::Verbatim;
         }
-        scope.truncate(mark);
+        let mathml = self.ns.as_deref() == Some(MATHML_NS);
+        if mathml && matches!(self.name.as_str(), "ci" | "cn" | "csymbol") {
+            let token = self.children.iter().all(|node| match node {
+                Node::Text(_) => true,
+                Node::Element(e) => e.is(MATHML_NS, "sep") && e.children.is_empty(),
+                _ => false,
+            });
+            let text = self
+                .children
+                .iter()
+                .any(|node| matches!(node, Node::Text(text) if !trim(text).is_empty()));
+            return if token && text {
+                Layout::Token
+            } else {
+                Layout::Verbatim
+            };
+        }
+        let mut nodes = false;
+        for node in &self.children {
+            match node {
+                Node::Text(text) if trim(text).is_empty() => {}
+                Node::Text(_) => return Layout::Verbatim,
+                // whitespace next to an inline element of XHTML is rendered as a space
+                Node::Element(e) if e.is_xhtml() && !e.is_xhtml_block() => {
+                    return Layout::Verbatim;
+                }
+                Node::Element(e) if self.is_xhtml() && !e.is_xhtml() => return Layout::Verbatim,
+                _ => nodes = true,
+            }
+        }
+        if !nodes || (self.is_xhtml() && XHTML_VERBATIM.contains(&self.name.as_str())) {
+            return Layout::Verbatim;
+        }
+        Layout::Lines
+    }
+
+    /// Write the element laid out, see [`write_pretty`]. The line of the element is indented
+    /// by the caller.
+    fn write_pretty(&self, scope: &mut Scope, indent: &str, depth: usize, out: &mut String) {
+        let preserve = self.attr_ns(XML_NS, "space") == Some("preserve");
+        match self.layout_of(preserve) {
+            Layout::Verbatim => self.write(scope, out),
+            Layout::Token => {
+                let (mark, qname) = self.write_open(scope, out);
+                out.push('>');
+                for node in &self.children {
+                    match node {
+                        Node::Text(text) if trim(text).is_empty() => {}
+                        Node::Text(text) => {
+                            out.push(' ');
+                            escape(trim(text), false, out);
+                        }
+                        node => {
+                            out.push(' ');
+                            write_node(node, scope, out);
+                        }
+                    }
+                }
+                out.push(' ');
+                self.write_close(&qname, out);
+                scope.truncate(mark);
+            }
+            Layout::Lines => {
+                let (mark, qname) = self.write_open(scope, out);
+                out.push('>');
+                for node in &self.children {
+                    if matches!(node, Node::Text(_)) {
+                        continue;
+                    }
+                    new_line(indent, depth + 1, out);
+                    match node {
+                        Node::Element(e) => e.write_pretty(scope, indent, depth + 1, out),
+                        node => write_node(node, scope, out),
+                    }
+                }
+                new_line(indent, depth, out);
+                self.write_close(&qname, out);
+                scope.truncate(mark);
+            }
+        }
+    }
+}
+
+fn new_line(indent: &str, depth: usize, out: &mut String) {
+    out.push('\n');
+    for _ in 0..depth {
+        out.push_str(indent);
     }
 }
 
@@ -541,13 +738,40 @@ impl Element {
 }
 
 pub(crate) fn write(before: &[Node], root: &Element, after: &[Node]) -> String {
+    write_document(before, root, after, None)
+}
+
+/// Write a document laid out, with `indent` spaces per level of nesting.
+///
+/// - An element which holds elements, comments or processing instructions and no text gets
+///   one line per child. The whitespace between its children is replaced.
+/// - An empty element is written `<a/>`, and an element with text only on one line with its
+///   text as it is.
+/// - The tokens `ci`, `cn` and `csymbol` of MathML are written as libSBML writes them, with
+///   their text between single spaces: `<ci> x </ci>`, `<cn type="e-notation"> 1 <sep/> 3 </cn>`.
+/// - Mixed content, text next to elements, is written as it is, with everything in it.
+/// - In XHTML, the content of notes, an element is only laid out when all its children are
+///   block elements; `pre`, `script`, `style` and `textarea` keep their content.
+/// - An element with `xml:space="preserve"` is written as it is, with everything in it.
+///
+/// Names, prefixes, namespace declarations, attributes and their order, text, comments and
+/// numbers are the ones of [`write`], and so are the XML declaration and the newline at the
+/// end. A document which is laid out and read again is laid out to the same text.
+pub(crate) fn write_pretty(before: &[Node], root: &Element, after: &[Node], indent: u8) -> String {
+    write_document(before, root, after, Some(&" ".repeat(indent.into())))
+}
+
+fn write_document(before: &[Node], root: &Element, after: &[Node], indent: Option<&str>) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let mut scope = Scope::new();
     for node in before {
         write_node(node, &mut scope, &mut out);
         out.push('\n');
     }
-    root.write(&mut scope, &mut out);
+    match indent {
+        Some(indent) => root.write_pretty(&mut scope, indent, 0, &mut out),
+        None => root.write(&mut scope, &mut out),
+    }
     for node in after {
         out.push('\n');
         write_node(node, &mut scope, &mut out);

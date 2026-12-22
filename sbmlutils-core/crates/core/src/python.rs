@@ -162,14 +162,18 @@ impl PyDocument {
         .map_err(failure)
     }
 
-    #[pyo3(signature=(*, sources=None))]
+    #[pyo3(signature=(*, sources=None, indent=None))]
     fn flatten(
         &self,
         py: Python<'_>,
         sources: Option<HashMap<String, String>>,
+        indent: Option<u8>,
     ) -> PyResult<String> {
-        py.detach(|| self.0.flatten(&sources.unwrap_or_default()))
-            .map_err(failure)
+        py.detach(|| {
+            let flat = self.0.flatten(&sources.unwrap_or_default())?;
+            laid_out(flat, indent)
+        })
+        .map_err(failure)
     }
 
     #[pyo3(signature=(*, sources=None, options=None))]
@@ -390,15 +394,34 @@ fn promote_local_variables(
         .map_err(failure)
 }
 
-/// Flatten a composition using an explicit map of XML sources.
-#[pyfunction(signature=(source,*,sources=None))]
+/// Flatten a composition using an explicit map of XML sources. With `indent` the text is
+/// laid out with this number of spaces per level of nesting, see `pretty_xml`.
+#[pyfunction(signature=(source,*,sources=None,indent=None))]
 fn flatten(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
     sources: Option<HashMap<String, String>>,
+    indent: Option<u8>,
 ) -> PyResult<String> {
     let text = xml(source)?;
-    py.detach(|| core::flatten(text, &sources.unwrap_or_default()))
+    py.detach(|| laid_out(core::flatten(text, &sources.unwrap_or_default())?, indent))
+        .map_err(failure)
+}
+
+/// The text of a flattened model, laid out with `indent`.
+fn laid_out(flat: String, indent: Option<u8>) -> core::Result<String> {
+    match indent {
+        Some(indent) => core::pretty_xml(&flat, indent),
+        None => Ok(flat),
+    }
+}
+
+/// Lay out the text of an XML document with `indent` spaces per level of nesting. Only
+/// whitespace without a meaning changes.
+#[pyfunction(signature=(source,*,indent=2))]
+fn pretty_xml(py: Python<'_>, source: &Bound<'_, PyAny>, indent: u8) -> PyResult<String> {
+    let text = xml(source)?;
+    py.detach(|| core::pretty_xml(text, indent))
         .map_err(failure)
 }
 
@@ -448,6 +471,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(merge, module)?)?;
     module.add_function(wrap_pyfunction!(promote_local_variables, module)?)?;
     module.add_function(wrap_pyfunction!(flatten, module)?)?;
+    module.add_function(wrap_pyfunction!(pretty_xml, module)?)?;
     module.add_function(wrap_pyfunction!(mathml_formula, module)?)?;
     module.add_function(wrap_pyfunction!(decode_annotation, module)?)?;
     module.add_function(wrap_pyfunction!(build_annotation, module)?)?;
