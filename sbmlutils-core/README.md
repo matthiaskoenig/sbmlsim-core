@@ -2,7 +2,7 @@
 
 SBML authoring, editing and inspection for Rust, Python and WebAssembly. The implementation lives in the `sbmlsim-utils` crate of **sbmlsim-core**. This workspace provides one versioned interface, a command-line executable, a PyO3 wheel and a [JavaScript module with TypeScript declarations](js/README.md).
 
-See [package and metadata authoring](../crates/sbmlutils/DOCUMENT.md), [reaction equations and units](../crates/sbmlutils/EXPRESSIONS.md) and [Level 3 formulas](../crates/sbmlutils/FORMULA.md). Pass `equation` on a reaction or `expression` on a unit definition to use the parsers directly in the builder. Package and document metadata are supported by `build` and `decode_document`. Merging package definitions is unsupported.
+See [package and metadata authoring](../crates/sbmlutils/DOCUMENT.md), [reaction equations and units](../crates/sbmlutils/EXPRESSIONS.md), [Level 3 formulas](../crates/sbmlutils/FORMULA.md) and [hierarchical model composition](../crates/sbmlutils/COMP.md). Pass `equation` on a reaction or `expression` on a unit definition to use the parsers directly in the builder. Package and document metadata are supported by `build` and `decode_document`. Merging package definitions is unsupported.
 
 ## Local build
 

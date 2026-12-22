@@ -16,6 +16,7 @@ nav = [
   { "Installation" = "installation.md" },
   { "Models" = [
     { "Compiling" = "compiling.md" },
+    { "Model composition" = "comp.md" },
     { "Units" = "units.md" },
     { "Delay equations" = "delays.md" },
     { "Semantics" = "semantics.md" },

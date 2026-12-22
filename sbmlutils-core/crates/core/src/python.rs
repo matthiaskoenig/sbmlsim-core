@@ -5,6 +5,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString};
 use std::collections::HashMap;
 
+mod comp;
+
 fn failure(error: Error) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
@@ -431,6 +433,7 @@ fn run<'py>(py: Python<'py>, request: &Bound<'_, PyBytes>) -> Bound<'py, PyBytes
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("CONTRACT", core::CONTRACT)?;
     module.add_class::<PyDocument>()?;
+    comp::register(module)?;
     module.add_function(wrap_pyfunction!(decode_factory, module)?)?;
     module.add("VALIDATION_OPTIONS", true)?;
     module.add("VALIDATION_EXTENDED_REPORT", true)?;

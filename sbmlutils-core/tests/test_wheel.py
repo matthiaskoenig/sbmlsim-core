@@ -1,6 +1,7 @@
 """Cross-check the installed wheel and its byte contract."""
 
 import json
+import typing
 
 import pytest
 import sbmlutils_core as core
@@ -274,3 +275,82 @@ def test_document_retains_json_types(data):
         core.build(data)
     with pytest.raises(ValueError):
         core.Document.from_model(data)
+
+
+def test_comp_object_model():
+    """Compose two models through the object model of comp and flatten them."""
+    liver = core.CompDocument.new(version=2)
+    liver.set_model_attribute("id", "liver")
+    liver.add_element("compartment", "Vext", attributes={"size": "1"})
+    liver.add_element("parameter", "k", attributes={"value": "0.1"})
+    liver.add_port(core.Port("Vext_port", id_ref="Vext"))
+    assert core.CompDocument(liver.to_xml()).ports() == liver.ports()
+    blood = core.build({"id": "blood", "compartments": [{"id": "Vext", "size": 3}]})
+
+    doc = core.CompDocument.new(version=2)
+    doc.set_model_attribute("id", "body")
+    doc.add_model_definition(liver, "liver__model")
+    doc.add_model_definition(blood, "blood__model")
+    doc.add_submodel(core.Submodel("liver", "liver__model"))
+    doc.add_submodel(core.Submodel("blood", "blood__model"))
+    doc.copy_element("Vext", source_model="blood__model")
+    doc.add_replaced_element(
+        "Vext", core.ReplacedElement("liver", port_ref="Vext_port")
+    )
+    doc.add_replaced_element("Vext", core.ReplacedElement("blood", id_ref="Vext"))
+    with pytest.raises(ValueError, match="no port 'k_port'"):
+        doc.add_deletion("liver", core.Deletion(port_ref="k_port"))
+    doc.add_deletion("liver", core.Deletion(id_ref="k"))
+    assert doc.check() == []
+    assert doc.submodels()[0].deletions == [core.Deletion(id_ref="k")]
+
+    xml = doc.to_xml()
+    assert core.CompDocument(xml).to_xml() == xml
+    flat = doc.flatten()
+    assert flat == core.flatten(xml)
+    model = core.inspect(flat)
+    assert [c["id"] for c in model["compartments"]] == ["Vext"]
+    assert model["compartments"][0]["size"] == 3
+    assert model["parameters"] == []
+
+
+def test_comp_references_and_parts():
+    """Rename, remove with dependents and describe a model without its XML."""
+    doc = core.CompDocument(
+        core.build(
+            {
+                "id": "liver",
+                "compartments": [{"id": "Vli", "size": 1}, {"id": "Vfeces", "size": 1}],
+                "species": [
+                    {"id": "A", "compartment": "Vli", "initial_concentration": 1},
+                    {"id": "A_feces", "compartment": "Vfeces"},
+                ],
+                "parameters": [{"id": "sub__k", "value": 0.1}],
+                "reactions": [
+                    {"id": "EX", "equation": "A -> A_feces", "math": "sub__k * A"}
+                ],
+            }
+        )
+    )
+    assert typing.get_args(core.ElementBy)[0] == "id"
+    assert [r.via for r in doc.references("A")] == ["species", "math"]
+    assert doc.remove_id_prefix(["sub__"]).ids == {"sub__k": "k"}
+    assert doc.formula_ids("EX") == ["A", "k"]
+    doc.rename_id("A", "drug")
+    assert [(p.role, p.species) for p in doc.participants("EX")] == [
+        ("reactant", "drug"),
+        ("product", "A_feces"),
+    ]
+    removed = doc.remove_with_dependents(["Vfeces"])
+    assert [e.id for e in removed.elements] == ["Vfeces", "A_feces", "EX", "k"]
+    assert removed.ids("reaction") == ["EX"]
+
+    doc.set_model_attribute("metaid", "meta_liver")
+    doc.set_notes("A liver.")
+    creator = {"family_name": "Curie", "given_name": "Marie"}
+    doc.set_history({"creators": [creator], "created": "2026-01-02T03:04:05Z"})
+    history = doc.history()
+    assert history is not None
+    assert history["created"] == "2026-01-02T03:04:05Z"
+    assert "A liver." in (doc.notes() or "")
+    assert core.CompDocument(doc.to_xml()).to_xml() == doc.to_xml()

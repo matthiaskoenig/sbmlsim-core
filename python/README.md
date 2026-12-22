@@ -79,3 +79,5 @@ report = sbml.validate(changed)
 ```
 
 Use `sbml.decode` for the supported authoring subset, `sbml.merge` to combine plain definitions and `sbml.summary` for counts. The validation report covers part of Level 3 Core and selected package checks. Use libSBML on final output.
+
+`sbml.CompDocument` reads, edits, writes and flattens documents of the package `comp` through its object model: model definitions, submodels, ports, deletions and replacements. See [Model composition](https://matthiaskoenig.github.io/sbmlsim-core/comp/).
