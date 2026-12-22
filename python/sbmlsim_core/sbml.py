@@ -49,6 +49,7 @@ format_unit = _native.format_unit
 parse_unit = _native.parse_unit
 formula_mathml = _native.formula_mathml
 drive = _native.drive
+clamp = _native.clamp
 selection_math = _native.selection_math
 network_edit = _native.network_edit
 replace_annotation = _native.replace_annotation

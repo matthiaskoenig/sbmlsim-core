@@ -42,6 +42,29 @@ stepper.advance(&y, t0, t1)?;
 let exchanged = stepper.state()[d.exchange as usize]; // mmol, negative for what the cell took
 ```
 
+## Clamped species
+
+A clamped species is held on a target by an infusion which the model computes, as a clamp experiment holds the plasma glucose by a glucose infusion and reads the infusion rate. Other than a [driven species](#driven-species), which is named when the model is compiled and never is a state, a clamped species stays a state: a simulation switches its clamp on and off with [changes](simulating.md#changes), and the model is the one it was while the clamp is off.
+
+The clamp is an edit of the SBML, `sbml.clamp(xml, targets)` in Python (`sbmlsim_utils::clamp::clamp` in Rust), which keeps every other byte of the document. A target is `S`, the amount of a species, or `[S]`, its concentration. Per target it adds:
+
+- **The switch** `S__clamp`, a constant parameter, 0 (off) or 1 (on).
+- **The slope** `S__clamp_slope`, a constant parameter, 0: the rate of change of the target, of the concentration for `[S]` and of the amount for `S`, with a unit definition `S__clamp_slope_unit` when the model states the units of the species, of its compartment and of the time.
+- **The infusion** `S__clamp_rate`, a reaction with the product `S` and the rate `S__clamp * (slope - net)`: `slope` is `S__clamp_slope`, times the size of the compartment for `[S]`, and `net` is the rate the other reactions of the model change `S` with, the sum of their rates times the stoichiometries of `S`.
+
+With the switch on, the rate of `S` is the slope of the target whatever the model does: `S` stays where a change put it, or moves along a line, and the rate of `S__clamp_rate`, a selection like the rate of every reaction, is the infusion which holds it (negative when the model would have to lose `S`). This is the constraint `S = target` differentiated once. Since the infusion enters the species which is clamped, the result is an ordinary differential equation and no algebraic constraint, so CVODE integrates it, and the Jacobian, the forward sensitivities, the scans and the fits see a model like any other.
+
+A clamp of the plasma concentration `C` at 5 from time 0 to 120, then released:
+
+```json
+"changes": [
+  { "time": 0.0, "values": [["[C]", 5.0], ["C__clamp", 1.0]] },
+  { "time": 120.0, "values": [["C__clamp", 0.0]] }
+]
+```
+
+Refused, naming the species: a target which is no species; a boundary condition or constant species; the target of a rule; a concentration in a compartment whose size changes in time (by a rate rule, an event assignment, or an assignment rule which reads the time or what changes in time), where the amount can be clamped; a species given twice; a model which has one of the new ids already; a model below Level 3, whose math cannot read the rate of a reaction by its id.
+
 ## The differences a user meets first
 
 - **Accumulating events** end with `CV_TOO_MUCH_WORK` (flag -1): event executions within the relative tolerance (in time) of the last root share the budget of `maximum_num_steps` towards one output time. The bouncing ball (`x' = v`, `v' = -10`, event `x < 0`: `v = -0.5 v`, `x = 0`) fails at its accumulation point t = 1.3416; roadrunner lets the ball fall through and continues.

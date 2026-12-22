@@ -641,6 +641,19 @@ def drive(
     compose: bool,
     reference: str | None = None,
 ) -> tuple[str, list[str]]: ...
+def clamp(xml: str, targets: list[str]) -> str:
+    """Add the ideal clamp of species to a model of Level 3.
+
+    A target is `S`, the amount of a species, or `[S]`, its concentration. Per
+    target the model gets the constant parameters `S__clamp` (the switch, 0 off
+    and 1 on) and `S__clamp_slope` (the rate of change of the target, 0) and the
+    reaction `S__clamp_rate`, `S__clamp * (slope - net)` with the net rate of
+    the other reactions of `S`: while the switch is 1 the species follows its
+    target whatever the model does and the rate of the reaction is the infusion
+    which that takes. Every other byte of the document is kept. `ValueError`
+    for a target which cannot be clamped, naming it.
+    """
+
 def selection_math(
     math: str, concentrations: list[str], functions: dict[str, str]
 ) -> str: ...
