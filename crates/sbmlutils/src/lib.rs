@@ -3,6 +3,7 @@ pub mod annotation;
 pub mod augment;
 pub mod build;
 pub mod comp;
+pub use comp::pretty_xml;
 pub mod decode;
 mod document;
 pub use document::Document;

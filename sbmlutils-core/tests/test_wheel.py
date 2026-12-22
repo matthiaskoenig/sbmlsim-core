@@ -209,6 +209,13 @@ def test_factory_operations():
         request("annotation_terms", xml=annotation, meta_id="meta_m")["result"] == terms
     )
     assert core.flatten(xml) == request("flatten", xml=xml)["result"]
+    pretty = core.flatten(xml, indent=2)
+    assert pretty == request("flatten", xml=xml, indent=2)["result"]
+    assert pretty == core.pretty_xml(core.flatten(xml)) == core.pretty_xml(pretty)
+    assert pretty == request("pretty_xml", xml=pretty)["result"]
+    assert pretty == core.Document(xml).flatten(indent=2)
+    assert "".join(pretty.split()) == "".join(core.flatten(xml).split())
+    assert core.pretty_xml("<a><b/></a>", indent=4).endswith("<a>\n    <b/>\n</a>\n")
 
 
 def test_mixed_annotation():

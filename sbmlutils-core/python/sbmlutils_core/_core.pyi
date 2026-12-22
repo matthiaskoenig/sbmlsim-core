@@ -18,7 +18,9 @@ class Document:
     def edit(self, edits: list[dict[str, Any]]) -> Document: ...
     def decode(self) -> dict[str, Any]: ...
     def decode_factory(self) -> dict[str, Any]: ...
-    def flatten(self, *, sources: dict[str, str] | None = None) -> str: ...
+    def flatten(
+        self, *, sources: dict[str, str] | None = None, indent: int | None = None
+    ) -> str: ...
     def validate(
         self,
         *,
@@ -310,8 +312,24 @@ class CompDocument:
     @staticmethod
     def new(*, version: int = 2) -> CompDocument: ...
     def copy(self) -> CompDocument: ...
-    def to_xml(self) -> str: ...
-    def flatten(self, *, sources: dict[str, str] | None = None) -> str: ...
+    def to_xml(self, indent: int | None = None) -> str:
+        """The text of the document.
+
+        Without `indent` the text keeps the whitespace of the document: a document
+        which is read and written keeps its content. With `indent` the text is laid out
+        with this number of spaces per level of nesting, see `pretty_xml`. The document
+        itself is not changed.
+        """
+
+    def flatten(
+        self, *, sources: dict[str, str] | None = None, indent: int | None = None
+    ) -> str:
+        """The flattened model as the text of a document of SBML core.
+
+        `sources` has the text of the documents of the external model definitions by
+        their source. With `indent` the text is laid out with this number of spaces
+        per level of nesting, see `pretty_xml`.
+        """
     def check(self) -> list[str]: ...
     @property
     def version(self) -> int: ...
@@ -581,7 +599,30 @@ def annotation_terms(xml: str, meta_id: str) -> list[dict[str, Any]]: ...
 def promote_local_variables(
     source: str | bytes, *, suffix: str = "_promoted"
 ) -> str: ...
-def flatten(source: str | bytes, *, sources: dict[str, str] | None = None) -> str: ...
+def flatten(
+    source: str | bytes,
+    *,
+    sources: dict[str, str] | None = None,
+    indent: int | None = None,
+) -> str: ...
+def pretty_xml(source: str | bytes, *, indent: int = 2) -> str:
+    """Lay out the text of an XML document, with `indent` spaces per level of nesting.
+
+    Only whitespace without a meaning changes. An element which holds elements and no
+    text gets one line per child. An empty element is written `<a/>`, and an element
+    with text only stays on one line with its text as it is. The tokens `ci`, `cn` and
+    `csymbol` of MathML get their text between single spaces, `<ci> x </ci>`, as
+    libSBML writes them. Mixed content, which is text next to elements, is written as
+    it is. In XHTML, the content of notes, an element is only laid out when all its
+    children are block elements; `pre` keeps its content. An element with
+    `xml:space="preserve"` is written as it is.
+
+    Elements, attributes and their order, namespace declarations and prefixes, text,
+    numbers and comments are kept. The XML declaration and the newline at the end are
+    the ones of `CompDocument.to_xml`. The result is a fixed point: laying it out
+    again gives the same text.
+    """
+
 def format_unit(factors: list[dict[str, Any]], format: str = "str") -> str: ...
 def parse_factory_equation(text: str) -> dict[str, Any]: ...
 def parse_equation(text: str) -> dict[str, Any]: ...

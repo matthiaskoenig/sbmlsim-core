@@ -223,7 +223,8 @@ export type Request = { contract?: "sbmlutils/1" } & (
   | { op: "annotation_resources"; xml: string }
   | { op: "annotation_terms"; xml: string; meta_id: string }
   | { op: "promote_local_variables"; xml: string; suffix?: string }
-  | { op: "flatten"; xml: string; sources?: Readonly<Record<string, string>> }
+  | { op: "flatten"; xml: string; sources?: Readonly<Record<string, string>>; indent?: number }
+  | { op: "pretty_xml"; xml: string; indent?: number }
   | { op: "validate"; xml: string; sources?: Readonly<Record<string, string>>; options?: ValidationOptions }
   | { op: "summary"; xml: string }
 );
@@ -252,7 +253,8 @@ export interface SbmlUtils {
   annotationTerms(xml: string, meta_id: string): NonNullable<Extensions["cv_terms"]>;
   mathmlFormula(xml: string): string;
   promoteLocalVariables(xml: string, suffix?: string): string;
-  flatten(xml: string, sources?: Readonly<Record<string, string>>): string;
+  flatten(xml: string, sources?: Readonly<Record<string, string>>, indent?: number): string;
+  prettyXml(xml: string, indent?: number): string;
   formatUnit(factors: readonly UnitFactor[], format?: "str" | "latex"): string;
   parseFactoryEquation(text: string): ParsedEquation;
   parseEquation(text: string): ParsedEquation;

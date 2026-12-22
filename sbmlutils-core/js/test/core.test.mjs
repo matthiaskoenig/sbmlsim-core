@@ -216,6 +216,15 @@ test("shared factory operations work without a Python host", async () => {
   assert.equal(sbml.mathmlFormula(promoted.reactions[0].math), "R_k");
   assert.deepEqual(sbml.annotationTerms(promoted.extensions.annotation, "meta_m"), terms);
   assert.equal(sbml.decode(sbml.flatten(sbml.build(model))).id, "m");
+  // a laid out text: one element per line, the same content, a fixed point
+  const flat = sbml.flatten(xml);
+  const pretty = sbml.flatten(xml, {}, 2);
+  assert.equal(pretty, sbml.prettyXml(flat));
+  assert.equal(pretty, sbml.prettyXml(pretty, 2));
+  assert.equal(pretty.replace(/\s/g, ""), flat.replace(/\s/g, ""));
+  assert.match(sbml.prettyXml("<a><b>x</b><c/></a>"), /\?>\n<a>\n  <b>x<\/b>\n  <c\/>\n<\/a>\n$/);
+  assert.match(sbml.prettyXml("<a><b/></a>", 4), /<a>\n    <b\/>\n<\/a>\n$/);
+  assert.throws(() => sbml.prettyXml("<a/>", -1), /indent/);
 });
 
 test("edit structured history and retain application XML", async () => {

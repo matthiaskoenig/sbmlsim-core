@@ -90,7 +90,8 @@ echo '{"contract":"sbmlutils/1","op":"build","model":{"id":"m"}}' | cargo run -q
 | `annotation_resources` | `xml` | Direct CV resources and their owners across a complete SBML document |
 | `annotation_terms` | `xml`, `meta_id` | Flat CV terms from an annotation targeting the given metaid |
 | `promote_local_variables` | `xml`, optional `suffix` (default `_promoted`) | Level 3 Core XML with local parameters moved to model scope |
-| `flatten` | `xml`, optional `sources` map | Bounded comp expansion with ports removed |
+| `flatten` | `xml`, optional `sources` map and `indent` | Bounded comp expansion with ports removed, laid out with `indent` spaces per level when it is given |
+| `pretty_xml` | `xml`, optional `indent` (default 2) | The document laid out with one element per line; only whitespace without a meaning changes |
 | `parse_unit` | `text` | Ordered unit factors |
 | `formula_mathml` | `text`, optional `symbols` | Standalone Level 3 MathML |
 | `decode` | `xml` | A buildable Core definition with MathML, or an error for unsupported content |

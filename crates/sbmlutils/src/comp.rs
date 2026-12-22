@@ -817,6 +817,40 @@ pub struct CompDocument {
     indent: bool,
 }
 
+/// Lay out the text of an XML document, with `indent` spaces per level of nesting (2 is what
+/// libSBML writes). Only whitespace changes, and only where it carries no meaning:
+///
+/// - An element which holds elements, comments or processing instructions and no text gets
+///   one line per child, indented by its nesting. The whitespace between its children is
+///   replaced; blank lines go.
+/// - An empty element is written `<a/>`. An element which holds text only stays on one line
+///   with its text as it is.
+/// - The tokens `ci`, `cn` and `csymbol` of MathML are written as libSBML writes them, with
+///   their text between single spaces: `<ci> x </ci>` and
+///   `<cn type="e-notation"> 1 <sep/> 3 </cn>`. MathML ignores the whitespace around the text
+///   of a token.
+/// - Mixed content, which is text next to elements, is written as it is, with everything in
+///   it.
+/// - In XHTML, the content of notes and messages, an element is only laid out when all its
+///   children are block elements such as `body`, `div`, `p`, `ul`, `li`, `table` and `tr`,
+///   around which whitespace is not rendered. A paragraph with text or with inline elements
+///   is written as it is, and so is the content of `pre`, `script`, `style` and `textarea`.
+/// - An element with `xml:space="preserve"` is written as it is, with everything in it.
+///
+/// Elements, their order and their nesting, attributes and their order, namespace
+/// declarations and prefixes, text, numbers and comments are kept: the math is not nested
+/// again and no number is formatted. The XML declaration and the newline at the end are the
+/// ones of [`CompDocument::to_xml`]. The result is a fixed point: laying it out again gives
+/// the same text. The document needs not be one of SBML.
+pub fn pretty_xml(xml: &str, indent: u8) -> Result<String> {
+    let tree::Parsed {
+        before,
+        root,
+        after,
+    } = tree::parse(xml)?;
+    Ok(tree::write_pretty(&before, &root, &after, indent))
+}
+
 impl CompDocument {
     /// A new document of SBML Level 3 with the package enabled and an empty model.
     pub fn new(version: u32) -> Result<Self> {
@@ -883,10 +917,22 @@ impl CompDocument {
         tree::write(&self.before, &self.root, &self.after)
     }
 
+    /// The text of the document laid out, with `indent` spaces per level of nesting, see
+    /// [`pretty_xml`]. The document itself keeps its whitespace.
+    pub fn to_xml_pretty(&self, indent: u8) -> String {
+        tree::write_pretty(&self.before, &self.root, &self.after, indent)
+    }
+
     /// The flattened model as a document of SBML core, see [`crate::flatten`]. `sources` has
     /// the text of the documents of the external model definitions by their source.
     pub fn flatten(&self, sources: &HashMap<String, String>) -> Result<String> {
         crate::flatten(&self.to_xml(), sources)
+    }
+
+    /// The flattened model laid out, with `indent` spaces per level of nesting, see
+    /// [`pretty_xml`].
+    pub fn flatten_pretty(&self, sources: &HashMap<String, String>, indent: u8) -> Result<String> {
+        pretty_xml(&self.flatten(sources)?, indent)
     }
 
     /// The version of SBML Level 3 of the document.

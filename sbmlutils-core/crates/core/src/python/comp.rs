@@ -884,20 +884,32 @@ impl PyCompDocument {
     }
 
     /// The text of the document. A document which is read and written keeps its content.
-    fn to_xml(&self, py: Python<'_>) -> String {
-        py.detach(|| self.0.to_xml())
+    /// With `indent` the text is laid out with this number of spaces per level of nesting,
+    /// see `pretty_xml`.
+    #[pyo3(signature = (indent=None))]
+    fn to_xml(&self, py: Python<'_>, indent: Option<u8>) -> String {
+        py.detach(|| match indent {
+            Some(indent) => self.0.to_xml_pretty(indent),
+            None => self.0.to_xml(),
+        })
     }
 
     /// The flattened model as the text of a document of SBML core. `sources` has the text of
-    /// the documents of the external model definitions by their source.
-    #[pyo3(signature = (*, sources=None))]
+    /// the documents of the external model definitions by their source. With `indent` the
+    /// text is laid out with this number of spaces per level of nesting, see `pretty_xml`.
+    #[pyo3(signature = (*, sources=None, indent=None))]
     fn flatten(
         &self,
         py: Python<'_>,
         sources: Option<HashMap<String, String>>,
+        indent: Option<u8>,
     ) -> PyResult<String> {
-        py.detach(|| self.0.flatten(&sources.unwrap_or_default()))
-            .map_err(failure)
+        let sources = sources.unwrap_or_default();
+        py.detach(|| match indent {
+            Some(indent) => self.0.flatten_pretty(&sources, indent),
+            None => self.0.flatten(&sources),
+        })
+        .map_err(failure)
     }
 
     /// The references of the package which do not resolve, in the whole document: an empty

@@ -35,6 +35,17 @@ Every edit is checked before the document changes and fails with `Error::Request
 
 The document owns a tree which keeps namespaces with their prefixes and declarations, the order of attributes and children, whitespace, comments, processing instructions and unknown elements. Writing normalizes the XML declaration, the escaping of `& < > " '` and the spelling of empty elements to those of libSBML. An unedited document written by libSBML is reproduced byte for byte.
 
+## Laid out text
+
+`to_xml()` keeps the whitespace of the document. `to_xml(indent=2)` in Python and `to_xml_pretty(2)` in Rust write the same document with one element per line and two spaces per level of nesting, as libSBML writes SBML. `flatten(indent=2)` and `flatten_pretty(&sources, 2)` do the same for the flattened model, and `pretty_xml(xml, indent)` for the text of any XML document. The document is not changed.
+
+- An element which holds elements, comments or processing instructions and no text gets one line per child. An empty element is written `<a/>` and an element with text only stays on one line with its text as it is.
+- The tokens `ci`, `cn` and `csymbol` of MathML get their text between single spaces, `<ci> x </ci>`, the form libSBML writes.
+- Mixed content, which is text next to elements, is written as it is, and so is an element with `xml:space="preserve"`.
+- In XHTML an element is only laid out when all its children are block elements. A paragraph with text or inline elements and the content of `pre`, `script`, `style` and `textarea` are written as they are.
+
+Elements, attributes and their order, namespace declarations and prefixes, text, numbers and comments are kept, and the math keeps its nesting. Laying out a laid out text gives the same text.
+
 A model, element or unit definition copied from another document keeps its content. A namespace which the target document does not declare is declared on the root when its prefix is free, and at the place of use otherwise. Copying between Level 3 Version 1 and Version 2 is unsupported: convert the source with `set_version(2)` first.
 
 ## Core editing
