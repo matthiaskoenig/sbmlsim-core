@@ -90,6 +90,15 @@ pub(crate) fn drive(
         .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+/// Add the ideal clamp of species to a model of Level 3: per target `S` (the amount) or
+/// `[S]` (the concentration) the switch `S__clamp`, the slope of the target
+/// `S__clamp_slope` and the reaction `S__clamp_rate`, whose rate is the infusion which
+/// holds the species while the switch is 1. Every other byte of the document is kept.
+#[pyfunction]
+pub(crate) fn clamp(xml: &str, targets: Vec<String>) -> PyResult<String> {
+    sbmlsim_utils::clamp::clamp(xml, &targets).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 #[pyfunction]
 pub(crate) fn selection_math(
     math: &str,

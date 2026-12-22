@@ -197,6 +197,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     network_edit::register(&sbml)?;
     augment::register(&sbml)?;
     sbml.add_function(wrap_pyfunction!(info::drive, &sbml)?)?;
+    sbml.add_function(wrap_pyfunction!(info::clamp, &sbml)?)?;
     sbml.add_function(wrap_pyfunction!(info::selection_math, &sbml)?)?;
     m.add_submodule(&sbml)?;
     m.add_function(wrap_pyfunction!(info::validate_sbml, m)?)?;
