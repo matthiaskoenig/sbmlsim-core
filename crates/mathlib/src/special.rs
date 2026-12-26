@@ -5,7 +5,7 @@
 //!
 //! A function of a probability or a parameter outside of its domain, or of not a number, is not
 //! a number, as in scipy. The tests hold every function to scipy and mpmath
-//! (`oracles/special.json`): the normal distribution to 1e-13 relative, the logarithm of the
+//! (`crates/stats/oracles/special.json`): the normal distribution to 1e-13 relative, the logarithm of the
 //! beta function to 1e-12, the incomplete beta function and the t and binomial distributions
 //! to 1e-10, the binomial quantile exactly; the error function to 1e-15, the gamma function
 //! and the chi-squared quantile to 1e-13, and the incomplete gamma function and the
@@ -672,7 +672,7 @@ fn gamma_tails(a: f64, x: f64) -> (f64, f64) {
 /// Stirling from ten on, for a small `a` up to `x` 1.1 the series of `Q` of scipy
 /// (`igamc_series`, a `Q` of about `a E1(x)`), the closed forms of `a` one half and one, and
 /// from 1e6 on the uniform asymptotic expansion of Temme. The tests hold it to mpmath at 40
-/// digits (`oracles/special.json`), to 1e-13 times `max(1, min(|x - a|, (x - a)² / a))`, the
+/// digits (`crates/stats/oracles/special.json`), to 1e-13 times `max(1, min(|x - a|, (x - a)² / a))`, the
 /// growth of the rounding of the exponent `a (ln λ - (λ - 1))`, `λ = x / a`. As scipy, not a number for a negative parameter, an `x` below zero and `P(0,
 /// 0)`, and the limits `P(0, x) = 1` of a positive `x` and `P(∞, x) = 0` of a finite one.
 #[must_use]
@@ -864,14 +864,14 @@ fn gamma_newton(a: f64, target: f64, upper: bool, start: f64, low: f64, high: f6
 /// `sbmlsim_mathlib`, which the draws of distrib compute with).
 #[must_use]
 pub fn normal_cdf(x: f64) -> f64 {
-    sbmlsim_mathlib::f::math_normal_cdf(x)
+    crate::f::math_normal_cdf(x)
 }
 
 /// The quantile of the standard normal distribution, `scipy.stats.norm.ppf`: the algorithm AS
 /// 241 of Wichura (of `sbmlsim_mathlib`), minus and plus infinity at zero and one.
 #[must_use]
 pub fn normal_ppf(p: f64) -> f64 {
-    sbmlsim_mathlib::f::math_normal_ppf(p)
+    crate::f::math_normal_ppf(p)
 }
 
 /// The distribution function of the Student t distribution of `df` degrees of freedom,
@@ -1042,6 +1042,64 @@ pub fn binom_ppf(q: f64, n: u64, p: f64) -> f64 {
         }
     }
     low as f64
+}
+
+/// The distribution function of the Poisson distribution of the mean `mu` at `k`,
+/// `scipy.stats.poisson.cdf`: `Q(floor(k) + 1, mu)` of [`gamma_q`], zero below zero. Not a
+/// number of a mean which is negative, infinite or not a number, or of a `k` which is not a
+/// number; a mean of zero has all its mass at zero.
+#[must_use]
+pub fn poisson_cdf(k: f64, mu: f64) -> f64 {
+    if !(mu >= 0.0 && mu.is_finite()) || k.is_nan() {
+        return f64::NAN;
+    }
+    if k < 0.0 {
+        return 0.0;
+    }
+    if mu == 0.0 || k == f64::INFINITY {
+        return 1.0;
+    }
+    gamma_q(libm::floor(k) + 1.0, mu)
+}
+
+/// The quantile of the Poisson distribution of the mean `mu`, `scipy.stats.poisson.ppf`: the
+/// smallest `k` whose distribution function reaches `q`, as a double; as scipy -1 at `q` zero
+/// and infinite at `q` one. A distribution function within eight roundings of `q` reaches it,
+/// as the one of [`binom_ppf`].
+///
+/// By bisection of the counts up to a bound the distribution function reaches: the mean plus
+/// ten of its standard deviations plus ten, doubled until it does.
+#[must_use]
+pub fn poisson_ppf(q: f64, mu: f64) -> f64 {
+    if !(mu >= 0.0 && mu.is_finite() && (0.0..=1.0).contains(&q)) {
+        return f64::NAN;
+    }
+    if q == 0.0 {
+        return -1.0;
+    }
+    if q == 1.0 {
+        return if mu == 0.0 { 0.0 } else { f64::INFINITY };
+    }
+    let reached = |k: f64| poisson_cdf(k, mu) >= q * (1.0 - BINOM_TIE);
+    let mut low = 0.0;
+    let mut high = libm::ceil(mu + 10.0 * libm::sqrt(mu) + 10.0);
+    while !reached(high) {
+        if high >= 2f64.powi(52) {
+            // a count above the integers of a double: its distribution function is not one
+            return f64::NAN;
+        }
+        low = high + 1.0;
+        high *= 2.0;
+    }
+    while low < high {
+        let middle = low + libm::floor((high - low) / 2.0);
+        if reached(middle) {
+            high = middle;
+        } else {
+            low = middle + 1.0;
+        }
+    }
+    low
 }
 
 /// The distribution function of the chi-squared distribution of `df` degrees of freedom,

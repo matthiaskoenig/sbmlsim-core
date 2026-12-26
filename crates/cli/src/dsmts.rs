@@ -12,6 +12,17 @@
 //! - `Z = sqrt(n) (mean - mu) / sigma`, which is to be in the `meanRange` of the settings,
 //! - `Y = sqrt(n / 2) (S^2 / sigma^2 - 1)`, which is to be in their `sdRange`.
 //!
+//! An output of the mean alone whose results give no standard deviation (the cases of the
+//! Cauchy distribution, which has none: the suite gives its median as the expected mean)
+//! takes the standard deviation of the replicates as `sigma`, the statistic of Student. Of
+//! the Cauchy distribution without bounds this statistic stays bounded but is a weak test, of
+//! a shift of the location by about its scale or more.
+//!
+//! A point of the logarithm of a variable (`ln(X)-mean`) which is zero in every replicate, its
+//! initial value before the first draw, is not compared where the results give the mean 0 and
+//! the standard deviation 0: the logarithm has no value there (the cases 56 and 64 at the time
+//! 0). With another expected value the point is outside.
+//!
 //! A point with an expected standard deviation of 0 (the initial state) is to have the mean
 //! `mu` and the standard deviation 0. A statistic is outside of its range by chance now and
 //! then, also for a correct method, and the points of one case are correlated in time, so a
@@ -184,8 +195,9 @@ impl Settings {
 pub struct Expected {
     /// `mean[output][row]`.
     pub mean: Vec<Vec<f64>>,
-    /// `sd[output][row]`.
-    pub sd: Vec<Vec<f64>>,
+    /// `sd[output][row]`; `None` for an output of the mean alone whose results have no
+    /// standard deviation (a Cauchy distribution has none).
+    pub sd: Vec<Option<Vec<f64>>>,
 }
 
 impl Expected {
@@ -225,8 +237,14 @@ impl Expected {
         let (mut mean, mut sd) = (Vec::new(), Vec::new());
         for output in &settings.outputs {
             mean.push(column(format!("{}-mean", output.name()))?);
-            // Z needs the expected standard deviation, also where Y is not asked for
-            sd.push(column(format!("{}-sd", output.name()))?);
+            // Z needs the expected standard deviation, also where Y is not asked for; the
+            // results of an output of the mean alone may have none
+            let name = format!("{}-sd", output.name());
+            sd.push(if output.sd || header.contains(&name.as_str()) {
+                Some(column(name)?)
+            } else {
+                None
+            });
         }
         Ok(Expected { mean, sd })
     }
@@ -297,6 +315,8 @@ pub struct Run {
 struct Sums {
     sum: f64,
     squares: f64,
+    /// The replicates whose value is zero, of an output of a logarithm.
+    zeros: usize,
 }
 
 /// The statistics of the replicates `values` (each the table of a replicate, row major with
@@ -314,9 +334,12 @@ pub fn statistics(
         for row in 0..n_rows {
             for (k, output) in settings.outputs.iter().enumerate() {
                 let x = table[row * columns + 1 + k];
+                let at = &mut sums[row * n_outputs + k];
+                if output.log && x == 0.0 {
+                    at.zeros += 1;
+                }
                 let x = if output.log { x.ln() } else { x };
                 let d = x - expected.mean[k][row];
-                let at = &mut sums[row * n_outputs + k];
                 at.sum += d;
                 at.squares += d * d;
             }
@@ -329,10 +352,26 @@ pub fn statistics(
     for row in 0..n_rows {
         let time = settings.start + settings.duration * row as f64 / f64::from(settings.steps);
         for (k, output) in settings.outputs.iter().enumerate() {
-            let Sums { sum, squares } = sums[row * n_outputs + k];
+            let Sums {
+                sum,
+                squares,
+                zeros,
+            } = sums[row * n_outputs + k];
+            // the logarithm of a variable which is zero in every replicate (its initial
+            // value, before the first draw) has no value: the results give 0 and 0 there,
+            // and the point is not compared
+            let unspecified = expected.mean[k][row] == 0.0
+                && expected.sd[k].as_ref().is_none_or(|sd| sd[row] == 0.0);
+            if zeros == values.len() && unspecified {
+                continue;
+            }
             let deviation = sum / n;
             let variance = (squares - sum * sum / n) / (n - 1.0);
-            let sigma = expected.sd[k][row];
+            // without an expected standard deviation, the one of the replicates
+            let sigma = match &expected.sd[k] {
+                Some(sd) => sd[row],
+                None => variance.sqrt(),
+            };
             let z = if sigma == 0.0 {
                 // a point without noise: the mean is the expected one
                 if deviation == 0.0 { 0.0 } else { f64::INFINITY }
@@ -890,6 +929,31 @@ mod tests {
         let found: Vec<(char, f64)> = outside.iter().map(|o| (o.statistic, o.time)).collect();
         assert_eq!(found, [('Z', 0.0), ('Z', 1.0)]);
         assert_eq!(largest[0], 4.0);
+    }
+
+    #[test]
+    fn the_logarithm_of_an_initial_zero_is_not_compared() {
+        let settings = Settings::parse(
+            "start: 0\nduration: 1\nsteps: 1\noutput: ln(X)-mean, ln(X)-sd\n\
+             meanRange: (-3, 3)\nsdRange: (-5, 5)\n",
+        )
+        .unwrap();
+        let values: Vec<Vec<f64>> = [1.0f64, 2.0, 3.0, 4.0]
+            .iter()
+            .map(|x| vec![0.0, 0.0, 1.0, x.exp()])
+            .collect();
+        // the results give 0 and 0 for the logarithm of the initial 0
+        let expected =
+            Expected::parse("time,ln(X)-mean,ln(X)-sd\n0,0,0\n1,2.5,1.3\n", &settings).unwrap();
+        let (outside, points, _) = statistics(&settings, &expected, &values);
+        assert!(outside.is_empty(), "{outside:?}");
+        assert_eq!(points, [1, 1]);
+        // an expected value there is not met by a variable which is zero
+        let expected =
+            Expected::parse("time,ln(X)-mean,ln(X)-sd\n0,1,0\n1,2.5,1.3\n", &settings).unwrap();
+        let (outside, points, _) = statistics(&settings, &expected, &values);
+        assert_eq!(outside.len(), 2, "{outside:?}");
+        assert_eq!(points, [2, 2]);
     }
 
     #[test]

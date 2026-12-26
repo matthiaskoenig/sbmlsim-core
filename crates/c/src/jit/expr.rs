@@ -22,7 +22,7 @@ pub(super) const F64: types::Type = types::F64;
 
 /// The functions of mathlib the code calls, by their symbol, with their arity. Each is the
 /// function of the C target of the same name (`sbmlsim_mathlib_<name>`).
-pub(super) const MATH: [(&str, usize); 18] = [
+pub(super) const MATH: [(&str, usize); 26] = [
     ("math_exp", 1),
     ("math_log", 1),
     ("math_pow", 2),
@@ -41,6 +41,16 @@ pub(super) const MATH: [(&str, usize); 18] = [
     ("math_factorial", 1),
     ("math_normal_ppf", 1),
     ("math_normal_cdf", 1),
+    // the functions of the draws of distrib without a closed form (`sbmlsim_ir::Special`),
+    // which the C target has not
+    ("math_gamma_p", 2),
+    ("math_gamma_q", 2),
+    ("math_gamma_p_inv", 2),
+    ("math_gamma_q_inv", 2),
+    ("math_poisson_cdf", 2),
+    ("math_poisson_ppf", 2),
+    ("math_binomial_cdf", 3),
+    ("math_binomial_ppf", 3),
 ];
 
 /// The address of the function of mathlib of the symbol `name` of [`MATH`].
@@ -65,7 +75,11 @@ pub(super) fn math_address(name: &str) -> *const u8 {
         "math_factorial" => m::math_factorial as *const u8,
         "math_normal_ppf" => m::math_normal_ppf as *const u8,
         "math_normal_cdf" => m::math_normal_cdf as *const u8,
-        _ => unreachable!("{name} is no function of mathlib the JIT calls"),
+        _ => sbmlsim_ir::Special::ALL
+            .into_iter()
+            .find(|special| special.name() == name)
+            .map(sbmlsim_ir::Special::address)
+            .unwrap_or_else(|| unreachable!("{name} is no function of mathlib the JIT calls")),
     }
 }
 
@@ -349,6 +363,15 @@ impl<'f, 'a> Body<'f, 'a> {
         self.b.inst_results(inst)[0]
     }
 
+    /// The call of a function of the draws of distrib.
+    fn special(&mut self, special: sbmlsim_ir::Special, args: &[Expr]) -> Result<Value, CError> {
+        let values = args
+            .iter()
+            .map(|a| self.value(a))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.call(special.name(), &values))
+    }
+
     fn call1(&mut self, name: &'static str, e: &Expr) -> Result<Value, CError> {
         let x = self.value(e)?;
         Ok(self.call(name, &[x]))
@@ -524,6 +547,11 @@ impl<'f, 'a> Body<'f, 'a> {
 
     /// An arithmetic operator or a function.
     fn apply(&mut self, op: Op, args: &[Expr]) -> Result<Value, CError> {
+        // before the operators, so that the frame of this function, which recurses through
+        // every nested expression, holds nothing of the call
+        if let Op::Special(special) = op {
+            return self.special(special, args);
+        }
         Ok(match op {
             Op::Delay | Op::HistoryQuery => {
                 return Err(CError::JitUnsupported {
@@ -597,6 +625,7 @@ impl<'f, 'a> Body<'f, 'a> {
             Op::Exp => self.call1("math_exp", &args[0])?,
             Op::Ln => self.call1("math_log", &args[0])?,
             Op::Factorial => self.call1("math_factorial", &args[0])?,
+            Op::Special(_) => unreachable!("returned above"),
             Op::NormalPpf => self.call1("math_normal_ppf", &args[0])?,
             Op::NormalCdf => self.call1("math_normal_cdf", &args[0])?,
             Op::Log1p => self.call1("math_log1p", &args[0])?,

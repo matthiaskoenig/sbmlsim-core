@@ -447,7 +447,8 @@ pub struct Constants {
     /// The constant of each tree, keyed by its prefix traversal.
     index: HashMap<Vec<TreeToken>, u32>,
     scratch: Vec<TreeToken>,
-    /// Whether each parameter is assigned by no assignment rule.
+    /// Whether each parameter is assigned by no assignment rule and is no uniform number of a
+    /// draw of an event assignment, which the engine sets during a simulation.
     free: Vec<bool>,
     // For native C only, rule targets materialized into the exact same constant.
     stored: Option<HashMap<u32, Symbol>>,
@@ -461,6 +462,10 @@ impl Constants {
             if let Symbol::Param(i) = a.target {
                 free[i as usize] = false;
             }
+        }
+        // a uniform number of a draw of an event assignment changes at every evaluation
+        for i in model.event_draw_parameters() {
+            free[i as usize] = false;
         }
         Constants {
             free,

@@ -166,10 +166,25 @@ impl<'m> Formatter<'m> {
                 ud
             }
             Op::Function(name) => self.function(name, args),
-            // a draw of uniform or normal has the units of its arguments, which share them;
-            // one of lognormal or exponential has units the arguments do not declare
-            Op::Distrib(Distrib::Uniform | Distrib::Normal) => self.arg_units_return(&children),
-            Op::Distrib(Distrib::LogNormal | Distrib::Exponential) => {
+            // a draw of a location and a scale (uniform, normal, cauchy, laplace) or of a scale
+            // alone (rayleigh) has the units of its arguments, which share them; one of another
+            // distribution has units the arguments do not declare
+            Op::Distrib(
+                Distrib::Uniform
+                | Distrib::Normal
+                | Distrib::Cauchy
+                | Distrib::Laplace
+                | Distrib::Rayleigh,
+            ) => self.arg_units_return(&children),
+            Op::Distrib(
+                Distrib::LogNormal
+                | Distrib::Exponential
+                | Distrib::Gamma
+                | Distrib::ChiSquare
+                | Distrib::Bernoulli
+                | Distrib::Binomial
+                | Distrib::Poisson,
+            ) => {
                 self.undeclared = true;
                 Vec::new()
             }

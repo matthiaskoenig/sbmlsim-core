@@ -472,7 +472,7 @@ impl Run<'_> {
                 }
             }
         }
-        if self.firings % CHECK_EVERY == 0 {
+        if self.firings.is_multiple_of(CHECK_EVERY) {
             self.model.check_error()?;
         }
         Ok(())
@@ -510,7 +510,7 @@ impl Run<'_> {
         while i < leaves {
             let (left, right) = (tree[2 * i], tree[2 * i + 1]);
             // without a branch, which a uniform number would mispredict at every level
-            let down = (target < left && left > 0.0) || !(right > 0.0);
+            let down = (target < left && left > 0.0) || right <= 0.0;
             target -= if down { 0.0 } else { left };
             i = 2 * i + usize::from(!down);
         }

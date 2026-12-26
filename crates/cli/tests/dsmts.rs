@@ -71,32 +71,73 @@ fn a_few_cases_have_the_expected_means_and_standard_deviations() {
     }
 }
 
-/// A case the engine does not simulate is refused with its diagnostic: the draw of distrib
-/// in an event assignment of the case 40.
+/// The cases of the distributions of the package distrib, a draw in an event assignment at
+/// every time unit: the normal distribution of 40, the gamma distribution of 46, the Cauchy
+/// distribution of 48 (of the mean alone), the Bernoulli distribution of 53, the logarithm of
+/// the log-normal one of 56 and the truncated binomial, Laplace, Poisson and Rayleigh
+/// distributions of 58, 63, 65 and 66: 2000 replicates each, of the one seed 1.
+#[test]
+fn a_few_cases_of_the_distributions_have_the_expected_means_and_standard_deviations() {
+    let Some(cases) = cases() else {
+        return;
+    };
+    let report = report(&args(cases, "40,46,48,53,56,58,63,65,66", 2000, 0)).unwrap();
+    assert_eq!(report.cases.len(), 9);
+    for case in &report.cases {
+        assert_eq!(case.status, Status::Pass, "{case:?}");
+        // a model without reactions: its replicates are the draws of the child seeds
+        assert_eq!(case.method, Some("deterministic"));
+        let run = &case.runs[0];
+        assert_eq!(run.replicates, 2000);
+        assert!(run.points >= 51, "{case:?}");
+    }
+}
+
+/// A case the engine does not simulate is refused with its diagnostic: the case 40 with its
+/// draw moved from the event assignment into the rate rule of the clock.
 #[test]
 fn a_case_the_engine_does_not_simulate_is_refused() {
     let Some(cases) = cases() else {
         return;
     };
-    let report = report(&args(cases, "40", 10, 0)).unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("dsmts-refused");
+    let case = dir.join("00040");
+    std::fs::create_dir_all(&case).unwrap();
+    for file in ["settings.txt", "results.csv"] {
+        let name = format!("00040-{file}");
+        std::fs::copy(cases.join("00040").join(&name), case.join(&name)).unwrap();
+    }
+    let model = std::fs::read_to_string(cases.join("00040/00040-sbml-l3v2.xml")).unwrap();
+    let draw = r#"<apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/normal">normal</csymbol><cn>0</cn><cn>1</cn></apply>"#;
+    let rule = model.find("<rateRule").unwrap();
+    let math = rule + model[rule..].find("<cn").unwrap();
+    let end = math + model[math..].find("</cn>").unwrap() + "</cn>".len();
+    let moved = format!("{}{draw}{}", &model[..math], &model[end..]);
+    std::fs::write(case.join("00040-sbml-l3v2.xml"), moved).unwrap();
+    std::fs::copy(cases.join("SUITE_VERSION"), dir.join("SUITE_VERSION")).unwrap();
+    let report = report(&args(dir, "40", 10, 0)).unwrap();
     assert_eq!(report.cases[0].status, Status::Refused);
     let message = report.cases[0].message.as_deref().unwrap();
-    assert!(message.contains("distrib"), "{message}");
+    assert!(
+        message.contains("distrib") && message.contains("rateRule"),
+        "{message}"
+    );
     assert!(report.cases[0].runs.is_empty());
 }
 
-/// The 39 cases of the Discrete Stochastic Model Test Suite with 10000 replicates, a case
-/// which does not pass run again with the next seed: no case fails twice.
+/// The 100 stochastic cases of the SBML Test Suite, the 39 of the Discrete Stochastic Model
+/// Test Suite and the 61 of the distributions, with 10000 replicates, a case which does not
+/// pass run again with the next seed: no case fails twice.
 #[test]
-#[ignore = "slow, the whole DSMTS: its results of 1000000 replicates are in docs/stochastic.md"]
-fn the_discrete_stochastic_model_test_suite_passes() {
+#[ignore = "slow, the whole suite: its results of a Slurm job are in docs/stochastic.md"]
+fn the_stochastic_cases_of_the_test_suite_pass() {
     let Some(cases) = cases() else {
         return;
     };
-    let mut args = args(cases, "1-39", 10_000, 1);
+    let mut args = args(cases, "1-100", 10_000, 1);
     args.threads = None;
     let report = report(&args).unwrap();
-    assert_eq!(report.cases.len(), 39);
+    assert_eq!(report.cases.len(), 100);
     for case in &report.cases {
         assert!(
             matches!(case.status, Status::Pass | Status::PassRerun),

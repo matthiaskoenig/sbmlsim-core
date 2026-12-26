@@ -808,6 +808,7 @@ mod test_models {
                         initial_value: e.initial_value,
                         use_values_from_trigger_time: e.use_values_from_trigger_time,
                         n_assignments: e.assignments.len() as u32,
+                        draws: Vec::new(),
                     })
                     .collect(),
                 n_algebraic: 0,

@@ -159,6 +159,7 @@ fn eval(e: &Expr, y: &[f64], p: &[f64], d: &[f64]) -> f64 {
                 Op::Factorial => panic!("factorial is not evaluated here"),
                 Op::Log1p => a[0].ln_1p(),
                 Op::Expm1 => a[0].exp_m1(),
+                Op::Special(special) => special.eval(&a),
                 Op::NormalCdf => sbmlsim_mathlib::f::math_normal_cdf(a[0]),
                 Op::NormalPpf => sbmlsim_mathlib::f::math_normal_ppf(a[0]),
                 Op::Gt => rel(|a, b| a > b),

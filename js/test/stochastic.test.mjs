@@ -146,3 +146,40 @@ test("an event executes and a negative net rate fires in reverse on request", as
     pool.close();
   }
 });
+
+test("the draws of distrib of the event assignments are the ones of the native engine", async () => {
+  // testdata/models/event_draws.xml: the immigration and death of X with two events which
+  // draw (poisson, normal plus gamma, a truncated binomial distribution). The numbers are the
+  // ones of `sbmlsim-core simulate` of the native engine with the seed 3.
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const sbmlText = fs.readFileSync(path.join(root, "testdata/models/event_draws.xml"), "utf8");
+  const drawing = readModel(compileSbml(sbmlText, "event-draws"));
+  const instance = await runtime.instantiate(drawing.wasm, drawing.json);
+  assert.deepEqual(instance.description.events.map((event) => event.draws), [
+    ["burst__X__0", "burst__noise__0", "burst__noise__1"],
+    ["late__wait__0"],
+  ]);
+  const fields = { seed: 3, end: 8, output: { uniform: { steps: 8 } }, selections: ["time", "X", "noise", "wait"] };
+  const result = instance.simulate(gillespie(fields));
+  const column = (k) => Array.from({ length: result.nRows }, (_, i) => result.values[4 * i + k]);
+  assert.deepEqual(column(1), [0, 3, 7, 14, 23, 62, 64, 72, 67]);
+  assert.deepEqual(column(2), [0, 0, 0, 0, 0, ...Array(4).fill(0.4984289068690174)]);
+  assert.deepEqual(column(3), [0, 0, 0, 2, 2, 2, 2, 2, 2]);
+  // the deterministic simulation draws the same numbers at its events
+  const deterministic = instance.simulate(gillespie(fields, { method: "deterministic" }));
+  assert.equal(deterministic.values[4 * 8 + 2], 0.4984289068690174);
+  assert.equal(deterministic.values[4 * 8 + 3], 2);
+  // the points of a prepared request draw from the child seeds of the seed
+  const plan = instance.prepare(gillespie(fields));
+  assert.deepEqual(bits(instance.simulatePrepared(plan, [], 0)), bits(result));
+  const other = instance.simulatePrepared(plan, [], 1);
+  assert.notEqual(other.values[4 * 8 + 2], 0.4984289068690174);
+  plan.close();
+  // without a seed the model is refused
+  const unseeded = gillespie(fields, { method: "deterministic" });
+  delete unseeded.seed;
+  assert.throws(
+    () => instance.simulate(unseeded),
+    (error) => error instanceof EngineError && error.kind === "request" && /burst__X__0.*event assignments.*seed/.test(error.message),
+  );
+});

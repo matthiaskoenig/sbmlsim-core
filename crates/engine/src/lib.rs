@@ -92,7 +92,9 @@ mod steady;
 mod stepper;
 mod stops;
 
-use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX, child_seed, draw_unit, no_seed};
+use sbmlsim_abi::draws::{
+    DRAW_U_PREFIX, DRAW_X_PREFIX, child_seed, draw_unit, draws_at_events, no_seed,
+};
 use sbmlsim_abi::{
     DEFAULT_SEED, IntegratorSettings, JacobianChoice, JacobianKind, LinearSolver, MODEL_CONTRACT,
     ModelDescription, ModelSizes, Output, SIMULATION_CONTRACT, SimulationRequest, SimulationResult,
@@ -1179,6 +1181,10 @@ pub(crate) fn draws_of(
     given: &[(String, f64)],
 ) -> Result<Vec<(String, f64)>, EngineError> {
     if desc.draws.is_empty() {
+        // the draws of the event assignments are drawn at the events, from the seed as well
+        if seed.is_none() && draws_at_events(desc) {
+            return Err(no_seed(desc));
+        }
         return Ok(Vec::new());
     }
     let Some(seed) = seed else {
@@ -1535,6 +1541,9 @@ fn sensitivities_of(
     }
     if desc.n_algebraic > 0 {
         return refuse("the algebraic rules of a model");
+    }
+    if draws_at_events(desc) {
+        return refuse("the draws of distrib of the event assignments of a model");
     }
     if desc.n_delays > 0 {
         return refuse("the delays of a model");

@@ -68,6 +68,7 @@
 
 use rand_pcg::Pcg64;
 use rand_pcg::rand_core::{Rng, SeedableRng};
+use sbmlsim_abi::draws::{DRAW_U_PREFIX, Stream, draw_stream, next_unit};
 use sbmlsim_abi::{EventInfo, ModelDescription};
 
 use crate::model::ModelFns;
@@ -159,6 +160,41 @@ pub(crate) struct Scratch {
     pending_values: usize,
     executions_at: f64,
     rng: Option<Pcg64>,
+    /// The draws of distrib of the event assignments, each with its stream where the
+    /// integration before left it.
+    draws: Vec<Draw>,
+}
+
+/// A draw of distrib of an event assignment ([`EventInfo::draws`]).
+#[derive(Clone)]
+struct Draw {
+    /// The event.
+    event: usize,
+    /// The index in `p` of its uniform number, the parameter `distrib__u__<id>`.
+    parameter: usize,
+    /// The stream of its uniform numbers, of the seed of the simulation and its id.
+    stream: Stream,
+}
+
+/// The draws of the event assignments of a model with their streams of `seed`, into `draws`.
+fn draws_of(desc: &ModelDescription, seed: u64, draws: &mut Vec<Draw>) {
+    draws.clear();
+    for (event, info) in desc.events.iter().enumerate() {
+        for id in &info.draws {
+            let hidden = desc.parameters.iter().position(|e| {
+                e.id.strip_prefix(DRAW_U_PREFIX)
+                    .is_some_and(|rest| rest == id)
+            });
+            // a description which names a draw has its parameter
+            if let Some(parameter) = hidden {
+                draws.push(Draw {
+                    event,
+                    parameter,
+                    stream: draw_stream(seed, id),
+                });
+            }
+        }
+    }
 }
 
 impl Scratch {
@@ -226,6 +262,8 @@ pub(crate) struct Events<'a, const DAE: bool> {
     /// For a simulation whose state is constant between its stops (the stochastic one,
     /// [`Events::freeze`]): per event, whether its trigger reads the time.
     frozen: Option<&'a [bool]>,
+    /// The draws of distrib of the event assignments, in the order of the events.
+    draws: Vec<Draw>,
 }
 
 /// The values of the triggers at a time: at the time itself, or right after it (a trigger which
@@ -263,6 +301,7 @@ impl<const DAE: bool> Drop for Events<'_, DAE> {
         scratch.current = std::mem::take(&mut self.current);
         scratch.y_probe = std::mem::take(&mut self.y_probe);
         scratch.ydot = std::mem::take(&mut self.ydot);
+        scratch.draws = std::mem::take(&mut self.draws);
     }
 }
 
@@ -288,8 +327,10 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             mut current,
             mut y_probe,
             mut ydot,
+            mut draws,
             ..
         } = storage;
+        draws_of(desc, seed, &mut draws);
         armed.clear();
         armed.extend(desc.events.iter().map(|e| e.initial_value));
         probed_until.clear();
@@ -331,6 +372,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             carry: None,
             window: 0.0,
             frozen: None,
+            draws,
         };
         events.set_window(start, end);
         events
@@ -385,6 +427,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             carry: None,
             window: 0.0,
             frozen: None,
+            draws: storage.draws,
         };
         events.set_window(start, end);
         events
@@ -699,6 +742,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
                     .try_reserve(1)
                     .map_err(|_| self.limit_error(t))?;
                 let values = if event.use_values_from_trigger_time {
+                    Self::draw(&mut self.draws, model, i, p);
                     Some(self.snapshot(i, t, y, p)?)
                 } else {
                     None
@@ -752,7 +796,10 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             }
             let values = match chosen.values {
                 Some(values) => values,
-                None => self.snapshot(i, t, y, p)?,
+                None => {
+                    Self::draw(&mut self.draws, model, i, p);
+                    self.snapshot(i, t, y, p)?
+                }
             };
             if let Some(before) = before.take() {
                 // Selections compute their own assignment rules. Refreshing the
@@ -799,6 +846,22 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
         }
     }
 
+    /// Draws the draws of distrib of the assignments of the event `i`: each of its uniform
+    /// numbers in `p` is the next one of its stream. Every evaluation of the values of the
+    /// assignments ([`Events::snapshot`]) follows one call, so an execution of an event has
+    /// draws of its own, drawn at the time its values are computed (the time of the trigger
+    /// of an event which uses the values from then, else the time of the execution).
+    fn draw(draws: &mut [Draw], model: &dyn ModelFns, i: usize, p: &mut [f64]) {
+        let mut drawn = false;
+        for draw in draws.iter_mut().filter(|draw| draw.event == i) {
+            p[draw.parameter] = next_unit(&mut draw.stream);
+            drawn = true;
+        }
+        if drawn {
+            model.parameters_changed();
+        }
+    }
+
     fn snapshot(&self, i: usize, t: f64, y: &[f64], p: &[f64]) -> Result<Vec<f64>, EngineError> {
         let count = self.info[i].n_assignments as usize;
         if count > self.limits.assignment_values {
@@ -811,6 +874,16 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
         values.resize(count, 0.0);
         self.model.event_values(i as u32, t, y, p, &mut values);
         self.model.check_error()?;
+        if !self.info[i].draws.is_empty() && values.iter().any(|value| value.is_nan()) {
+            return Err(EngineError::Request(format!(
+                "a value of the assignments of the event {} with the draws {} of distrib is not a \
+                 number at the time {t}: the interval of a draw has no mass, its bounds are in \
+                 the wrong order or its arguments are outside their domain (a scale of 0, \
+                 say) or no numbers",
+                self.name(i),
+                self.info[i].draws.join(", ")
+            )));
+        }
         Ok(values)
     }
 

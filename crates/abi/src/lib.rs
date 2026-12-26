@@ -1036,6 +1036,13 @@ pub struct EventInfo {
     pub use_values_from_trigger_time: bool,
     /// The number of assignments.
     pub n_assignments: u32,
+    /// The ids of the draws of distrib of the assignments ([`draws`]), in the order of their
+    /// sites; absent for an event without draws. The draw `<id>` is the parameter
+    /// `distrib__u__<id>`: before the engine evaluates the values of the assignments of the
+    /// event (`model_event_values`) it sets each to the next uniform number of (0, 1) of the
+    /// stream [`draws::draw_stream`] of the seed of the simulation and the id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draws: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1284,6 +1291,7 @@ mod tests {
                 initial_value: true,
                 use_values_from_trigger_time: true,
                 n_assignments: 2,
+                draws: Vec::new(),
             }],
             n_roots: 3,
             n_discontinuity_roots: 1,

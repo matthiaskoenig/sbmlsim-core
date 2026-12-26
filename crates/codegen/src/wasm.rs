@@ -80,6 +80,8 @@ pub(crate) enum MathFn {
     NormalCdf,
     Log1p,
     Expm1,
+    /// A function of the draws of distrib which have no closed form.
+    Special(sbmlsim_ir::Special),
 }
 
 impl MathFn {
@@ -104,6 +106,7 @@ impl MathFn {
             MathFn::NormalCdf => "math_normal_cdf",
             MathFn::Log1p => "math_log1p",
             MathFn::Expm1 => "math_expm1",
+            MathFn::Special(special) => special.name(),
         }
     }
 
@@ -111,6 +114,7 @@ impl MathFn {
     fn arity(self) -> usize {
         match self {
             MathFn::Pow | MathFn::Fmod => 2,
+            MathFn::Special(special) => special.arity(),
             _ => 1,
         }
     }
@@ -1178,6 +1182,12 @@ impl Body<'_> {
                 };
                 self.f64(&args[0]);
                 self.call(f);
+            }
+            Op::Special(special) => {
+                for a in args {
+                    self.f64(a);
+                }
+                self.call(MathFn::Special(special));
             }
             Op::Sec | Op::Csc | Op::Cot | Op::Sech | Op::Csch => {
                 let f = match op {

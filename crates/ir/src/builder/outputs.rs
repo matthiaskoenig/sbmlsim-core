@@ -75,7 +75,11 @@ impl<'m> Builder<'m> {
             let s = ia.symbol.as_str();
             let element = name(ia.id.as_ref(), "initialAssignment", position, Some(s));
             let math = ia.math.as_ref().expect("an initial assignment with math");
-            self.drawing = Some((s.to_string(), 0));
+            self.drawing = Some(Drawing {
+                id: s.to_string(),
+                n: 0,
+                event: false,
+            });
             let value = expr::build(math, self, &Scope::global(&element));
             self.drawing = None;
             let value = value?;
@@ -129,6 +133,36 @@ impl<'m> Builder<'m> {
         Ok(out)
     }
 
+    /// The hidden parameter of every draw of the event assignments, pushed behind
+    /// `parameters`: `distrib__u__<id>`, the uniform number the engine sets before it
+    /// evaluates the assignments of the event. An id which is the one of the model or of
+    /// another draw is refused.
+    pub(super) fn event_draw_parameters(
+        &self,
+        parameters: &mut Vec<Entity>,
+    ) -> Result<(), CompileError> {
+        debug_assert_eq!(parameters.len(), self.first_event_draw);
+        for id in &self.event_draws {
+            let hidden = format!("{DRAW_U_PREFIX}{id}");
+            if self.symbols.contains_key(hidden.as_str())
+                || parameters.iter().any(|e| e.id == hidden)
+            {
+                return Err(super::invalid(format!(
+                    "the id '{hidden}' of the hidden parameter of the draw {id} of distrib of \
+                     an event assignment is the one of the model or of another draw"
+                )));
+            }
+            parameters.push(Entity {
+                id: hidden,
+                kind: EntityKind::Parameter,
+                default: f64::NAN,
+                settable: false,
+                unit: None,
+            });
+        }
+        Ok(())
+    }
+
     /// The event `e` of its trigger `t` with the math `math`; a delay or a priority without math
     /// is none and an event assignment without math is ignored, as libroadrunner does.
     pub(super) fn event(
@@ -151,6 +185,7 @@ impl<'m> Builder<'m> {
         let delay = optional(&e.delay, &e.delay_id, "delay")?;
         let priority = optional(&e.priority, &e.priority_id, "priority")?;
         let mut assignments = Vec::new();
+        let first_draw = self.event_draws.len();
         for (i, a) in e.assignments.iter().enumerate() {
             let Some(math) = &a.math else {
                 continue;
@@ -171,7 +206,16 @@ impl<'m> Builder<'m> {
                      assignment rule"
                 )));
             }
-            let value = expr::build(math, self, &Scope::global(&element))?;
+            // the id of an event without one is its place among the events of the document
+            let event_id = e.id.clone().unwrap_or_else(|| format!("event{position}"));
+            self.drawing = Some(Drawing {
+                id: format!("{event_id}__{v}"),
+                n: 0,
+                event: true,
+            });
+            let value = expr::build(math, self, &Scope::global(&element));
+            self.drawing = None;
+            let value = value?;
             let compartment = match self.items[v] {
                 Item::Species(s) => {
                     let info = self.species[s];
@@ -186,6 +230,7 @@ impl<'m> Builder<'m> {
             });
         }
         Ok(Event {
+            draws: self.event_draws[first_draw..].to_vec(),
             id: e.id.clone(),
             trigger,
             initial_value: t.initial_value,

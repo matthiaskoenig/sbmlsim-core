@@ -42,3 +42,4 @@ import "./panels-population.test.mjs";
 import "./petab-fit.test.mjs";
 import "./borrow.test.mjs";
 import "./draws.test.mjs";
+import "./stochastic.test.mjs";

@@ -734,14 +734,14 @@ fn network() -> String {
         reaction("ab", "A", "B", &times("k2", "A")),
         reaction("bc", "B", "C", &times("k3", "m")).replace(
             &times("k3", "m"),
-            &format!("<apply><times/><ci>k3</ci><ci>m</ci><ci>B</ci></apply>")
+            "<apply><times/><ci>k3</ci><ci>m</ci><ci>B</ci></apply>"
         ),
         reaction("ca", "C", "A", &times("k2", "C")),
         reaction(
             "out",
             "C",
             "",
-            &format!("<apply><times/><ci>k3</ci><ci>C</ci><ci>C</ci></apply>")
+            "<apply><times/><ci>k3</ci><ci>C</ci><ci>C</ci></apply>"
         ),
         event(
             "<apply><geq/><ci>C</ci><cn>12</cn></apply>",

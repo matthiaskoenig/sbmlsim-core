@@ -947,6 +947,7 @@ fn size_functions(
 /// The module of a model from the programs of the optimizer, with the outputs of the code as
 /// written (see [`module`]); `model_defaults`, `model_event_apply` and the sizes are the code
 /// as written.
+#[allow(clippy::too_many_arguments)]
 fn optimized_module(
     model: &Model,
     jacobian: &JacobianIr,
@@ -1549,6 +1550,7 @@ pub fn description(
                 initial_value: e.initial_value,
                 use_values_from_trigger_time: e.use_values_from_trigger_time,
                 n_assignments: e.assignments.len() as u32,
+                draws: e.draws.clone(),
             })
             .collect(),
         n_roots,
@@ -1684,6 +1686,7 @@ mod tests {
         let rule_value = Expr::Symbol(model.assignment_rules[1].target);
         model.events.push(Event {
             id: None,
+            draws: Vec::new(),
             trigger: differential.clone(),
             initial_value: false,
             persistent: true,

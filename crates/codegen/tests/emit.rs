@@ -554,6 +554,7 @@ fn the_events_are_described() {
                 initial_value: false,
                 use_values_from_trigger_time: true,
                 n_assignments: 1,
+                draws: Vec::new(),
             },
             abi::EventInfo {
                 id: String::new(),
@@ -563,6 +564,7 @@ fn the_events_are_described() {
                 initial_value: true,
                 use_values_from_trigger_time: false,
                 n_assignments: 0,
+                draws: Vec::new(),
             }
         ]
     );

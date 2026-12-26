@@ -360,6 +360,7 @@ fn invalid_steady_states_and_other_descriptions_are_refused() {
         initial_value: false,
         use_values_from_trigger_time: false,
         n_assignments: 1,
+        draws: Vec::new(),
     }];
     assert_request(simulate(&model, &desc, &base), &["1 events", "0 events"]);
     simulate(&model, &model.description(), &base).unwrap();
