@@ -208,8 +208,9 @@ export function double(value) {
 
 /** A seed of 53 bits of `crypto.getRandomValues`, which a double holds exactly. */
 export function drawSeed() {
-  const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
-  return (high & 0x1fffff) * 2 ** 32 + low;
+  // the upper 53 of 64 random bits: one shift of one word, no arithmetic on random numbers
+  const [word] = globalThis.crypto.getRandomValues(new BigUint64Array(1));
+  return Number(word >> 11n);
 }
 
 /**
