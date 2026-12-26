@@ -692,6 +692,9 @@ impl LoadedModel {
             simulate_prepared_fn: engine
                 .get_typed_func(&mut store, "engine_simulate_prepared")
                 .ok(),
+            simulate_prepared_at_fn: engine
+                .get_typed_func(&mut store, "engine_simulate_prepared_at")
+                .ok(),
             release_prepared_fn: engine
                 .get_typed_func(&mut store, "engine_release_prepared")
                 .ok(),
@@ -1410,6 +1413,7 @@ pub struct Instance {
     prepared: BTreeMap<usize, CachedPrepared>,
     prepare_fn: Option<TypedFunc<(i32, i32), i32>>,
     simulate_prepared_fn: Option<TypedFunc<(i32, i32, i32), i32>>,
+    simulate_prepared_at_fn: Option<TypedFunc<(i32, i64, i32, i32), i32>>,
     release_prepared_fn: Option<TypedFunc<i32, ()>>,
     input_ptr: i32,
     input_capacity: usize,
@@ -1591,6 +1595,19 @@ impl Instance {
         prepared: &PreparedSimulation,
         values: &[f64],
     ) -> Result<SimulationResult, EngineError> {
+        self.simulate_prepared_at(prepared, values, 0)
+    }
+
+    /// [`Instance::simulate_prepared`] as the point `point` of a batch, whose draws of distrib,
+    /// order of simultaneous events and firings of a stochastic simulation come from the child
+    /// seed `point` of the seed of the request (the seed itself for the point 0), with the
+    /// bits of [`NativeInstance::simulate_prepared_at`](crate::NativeInstance).
+    pub fn simulate_prepared_at(
+        &mut self,
+        prepared: &PreparedSimulation,
+        values: &[f64],
+        point: u64,
+    ) -> Result<SimulationResult, EngineError> {
         if !Arc::ptr_eq(&self.identity, &prepared.inner.model) {
             return Err(EngineError::Request(
                 "prepared request belongs to a different loaded model".into(),
@@ -1606,6 +1623,14 @@ impl Instance {
         let function = self.simulate_prepared_fn.clone().ok_or_else(|| {
             EngineError::Unsupported("engine.wasm does not support prepared requests".into())
         })?;
+        let function_at = match point {
+            0 => None,
+            _ => Some(self.simulate_prepared_at_fn.clone().ok_or_else(|| {
+                EngineError::Unsupported(
+                    "engine.wasm does not support the points of a prepared request".into(),
+                )
+            })?),
+        };
         self.clean_prepared()?;
         let key = Arc::as_ptr(&prepared.inner) as usize;
         let id = match self.prepared.get(&key) {
@@ -1646,8 +1671,13 @@ impl Instance {
         for (bytes, value) in destination.as_chunks_mut::<8>().0.iter_mut().zip(values) {
             *bytes = value.to_le_bytes();
         }
-        let code = self
-            .guard(|this| function.call(&mut this.store, (id as i32, ptr, values.len() as i32)))?;
+        let n_values = values.len() as i32;
+        let code = self.guard(|this| match function_at {
+            Some(function) => {
+                function.call(&mut this.store, (id as i32, point as i64, ptr, n_values))
+            }
+            None => function.call(&mut this.store, (id as i32, ptr, n_values)),
+        })?;
         match (code, self.output()?) {
             (0, Output::Table(result)) => Ok(result),
             (1, Output::Error(error)) => Err(engine_error(error)),

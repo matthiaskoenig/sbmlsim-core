@@ -4,6 +4,7 @@ mod algebraic;
 mod entities;
 mod outputs;
 mod rates;
+mod stochastic;
 
 use outputs::ordered;
 
@@ -226,6 +227,7 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
         Symbol::Common(_) => unreachable!("no rule assigns a common subexpression"),
         Symbol::Constant(_) => unreachable!("no rule assigns a constant of the optimizer"),
     };
+    let rules_of = rules.clone();
     let assignment_rules = ordered(rules.clone(), id_of, "assignment rules")?;
     let mut entries = initial_entries;
     entries.extend(rules);
@@ -235,6 +237,7 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
         .map(|(k, e, trigger, math)| b.event(k, e, trigger, math))
         .collect::<Result<_, _>>()?;
     let mut selections = b.selections()?;
+    let stochastic = b.stochastic(&rules_of)?;
     if b.delay_seen && b.rate_of_seen && !prehistory {
         return build_with_history(m, true);
     }
@@ -280,5 +283,6 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
         units,
         unit_definitions,
         draws: b.draws.into_iter().map(|(id, _)| id).collect(),
+        stochastic,
     })
 }

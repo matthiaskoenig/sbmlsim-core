@@ -464,6 +464,64 @@ pub struct ModelDescription {
     /// selections, and no sensitivity or fitted parameter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub draws: Vec<String>,
+    /// The reactions of the model as a stochastic simulation fires them ([`Stochastic`]);
+    /// absent for a model without reactions and in a description before 0.107.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stochastic: Option<Stochastic>,
+}
+
+/// The reactions of a model for a stochastic simulation ([`Method::Gillespie`]): what the
+/// firing of each reaction changes. The rates of the states of the model hold the reactions
+/// summed, so a simulation which fires one reaction at a time reads them here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Stochastic {
+    /// The reactions, in the order of the model.
+    pub reactions: Vec<StochasticReaction>,
+    /// The features of the model a stochastic simulation refuses, each as the text of its
+    /// diagnostic; empty for a model it runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
+}
+
+/// A reaction of a stochastic simulation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StochasticReaction {
+    /// The id of the reaction, the id of the selection of its rate, which is its propensity.
+    pub id: String,
+    /// Whether the reaction is reversible: its kinetic law is a net rate, which may become
+    /// negative.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub reversible: bool,
+    /// The states a firing changes, each once, in the order of the state vector.
+    pub changes: Vec<StochasticChange>,
+}
+
+/// The change of a state by one firing of a reaction: the sum of its terms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StochasticChange {
+    /// The id of the state.
+    pub state: String,
+    /// The terms, one per species reference of the reaction to the species.
+    pub terms: Vec<StochasticTerm>,
+}
+
+/// A term of the change of a state: `factor * stoichiometry * conversion`, the parameters
+/// read when the simulation starts and after every change of the request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StochasticTerm {
+    /// The signed constant: the stoichiometry of a product, minus the one of a reactant; `1`
+    /// or `-1` with a `stoichiometry` parameter.
+    pub factor: f64,
+    /// The id of the parameter of the stoichiometry, a species reference with an id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stoichiometry: Option<String>,
+    /// The id of the parameter of the conversion factor of the species.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<String>,
 }
 
 /// A driven species: a species which left the state vector and follows the prescribed path
@@ -1017,6 +1075,8 @@ mod tests {
                 nonlinear_convergence_coefficient: 0.05,
                 stability_limit_detection: true,
                 suppress_algebraic: true,
+                method: Method::Deterministic,
+                maximum_num_firings: None,
             },
             seed: Some(42),
             sensitivities: vec!["k".to_string(), "V".to_string()],
@@ -1194,6 +1254,7 @@ mod tests {
             time_dependent: true,
             autonomous: false,
             draws: Vec::new(),
+            stochastic: None,
         };
         let sizes = ModelSizes::of(&d);
         assert_eq!(sizes.words(), [1, 0, 1, 1, 3, 2, 1]);

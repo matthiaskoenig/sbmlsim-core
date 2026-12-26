@@ -1509,7 +1509,18 @@ pub fn description(
         time_dependent,
         autonomous: !time_dependent && model.driven.is_empty(),
         draws: model.draws.clone(),
+        stochastic: stochastic(model),
     }
+}
+
+/// The reactions of the model for a stochastic simulation: those of the representation, with
+/// the driven species of the model among the refused features (their paths follow the time).
+fn stochastic(model: &Model) -> Option<sbmlsim_abi::Stochastic> {
+    let mut stochastic = model.stochastic.clone()?;
+    if !model.driven.is_empty() {
+        stochastic.refused.push("a driven species".to_string());
+    }
+    Some(stochastic)
 }
 
 /// The parameters, compartments and species references (no species) whose value as loaded an

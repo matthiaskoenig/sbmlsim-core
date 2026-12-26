@@ -87,6 +87,7 @@ pub mod model;
 mod roots;
 mod segments;
 mod solver;
+mod ssa;
 mod steady;
 mod stepper;
 mod stops;
@@ -152,6 +153,8 @@ pub const STEADY_STATE_FLAG: i32 = -1004;
 
 /// A delayed-event queue or assignment snapshot exceeded its resource policy.
 pub const PENDING_EVENT_LIMIT_FLAG: i32 = -1005;
+
+pub use ssa::STOCHASTIC_FLAG;
 
 /// Bounds event storage independently of numerical step settings.
 #[derive(Debug, Clone, Copy)]
@@ -242,6 +245,8 @@ struct Plan {
     /// The targets of the forward sensitivities of the run, resolved, with their ids and
     /// whether they vary on their linear scale (`linear_sensitivities` of the request).
     sensitivities: Vec<(String, Target, bool)>,
+    /// The reactions of a request of the method of Gillespie, `None` for a deterministic one.
+    stochastic: Option<ssa::Reactions>,
 }
 
 impl Plan {
@@ -288,6 +293,7 @@ struct Scratch {
     steady_rates: Vec<f64>,
     events: events::Scratch,
     segments: segments::Scratch,
+    ssa: ssa::Scratch,
     /// DAE-only state stays out of the ODE scratch allocation.
     dae: Option<Box<DaeScratch>>,
 }
@@ -1305,6 +1311,7 @@ fn prepare(
         }
     }
     let sensitivities = sensitivities_of(desc, metadata, req)?;
+    let source = req;
     let mut settings = req.settings.clone();
     let config = configure(desc, &mut settings, sensitivities.len())?;
     let req = RunSettings {
@@ -1339,9 +1346,11 @@ fn prepare(
             mask[*index] = 1;
         }
     }
+    let stochastic = ssa::prepare(desc, &metadata.selections, n_selections, source)?;
     // Keep requests with explicit solver limits on the integrator: they can fail even
     // when the trajectory is constant. Extremely small error weights can fail as well.
-    let probe_equilibrium = desc.autonomous
+    let probe_equilibrium = stochastic.is_none()
+        && desc.autonomous
         && !desc.time_dependent
         && !desc.states.is_empty()
         && desc.n_algebraic == 0
@@ -1381,6 +1390,7 @@ fn prepare(
         config,
         mask,
         sensitivities,
+        stochastic,
     })
 }
 
@@ -1712,6 +1722,11 @@ fn run(
     prefix: &dyn Fn(&[String]) -> usize,
     stats: &mut SimulationStats,
 ) -> Result<RecordedValues, EngineError> {
+    if let Some(reactions) = &plan.stochastic {
+        return run_stochastic(
+            model, desc, metadata, plan, reactions, values, seed, scratch, prefix, stats,
+        );
+    }
     match cache {
         SolverCache::Ode(cache) => run_model(
             model,
@@ -1743,6 +1758,67 @@ fn run(
             model, desc, metadata, plan, values, seed, scratch, prefix, stats,
         ),
     }
+}
+
+/// The stochastic simulation of a request of the method of Gillespie ([`ssa`]): the
+/// initialization of a deterministic run, then the firings of the reactions.
+#[allow(clippy::too_many_arguments)]
+fn run_stochastic(
+    model: &dyn ModelFns,
+    desc: &ModelDescription,
+    metadata: &Metadata,
+    plan: &Plan,
+    reactions: &ssa::Reactions,
+    values: &[f64],
+    seed: u64,
+    scratch: &mut Scratch,
+    prefix: &dyn Fn(&[String]) -> usize,
+    stats: &mut SimulationStats,
+) -> Result<RecordedValues, EngineError> {
+    *stats = SimulationStats::default();
+    let req = &plan.req;
+    scratch.preinit.clone_from(&plan.preinit);
+    for (&slot, &value) in plan.varying.iter().zip(values) {
+        scratch.preinit[slot].1 = value;
+    }
+    let preinit = std::mem::take(&mut scratch.preinit);
+    let initialized = initial_values(model, desc, &preinit, scratch);
+    scratch.preinit = preinit;
+    initialized?;
+    let prefix = prefix(&plan.names);
+    let mut recorder = Recorder::with_scratch(
+        model,
+        &plan.columns,
+        &plan.mask,
+        &mut scratch.selections,
+        metadata.max_output_values,
+        prefix,
+    )?;
+    let times = (!req.steps).then_some(plan.times.as_slice());
+    if let Some(times) = times {
+        recorder.reserve(times.len())?;
+    }
+    let mut y = std::mem::take(&mut scratch.y);
+    let mut p = std::mem::take(&mut scratch.p);
+    let outcome = ssa::simulate(
+        model,
+        reactions,
+        &mut scratch.ssa,
+        seed,
+        req.settings.maximum_num_firings,
+        req.start,
+        req.end,
+        times,
+        &plan.changes,
+        &mut y,
+        &mut p,
+        &mut recorder,
+        stats,
+    );
+    let recorded = outcome.map(|()| RecordedValues::from_recorder(recorder, prefix));
+    scratch.y = y;
+    scratch.p = p;
+    recorded
 }
 
 /// The ids of the states of a model, in the order of its state vector.

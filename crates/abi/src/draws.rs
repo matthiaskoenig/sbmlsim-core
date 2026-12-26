@@ -12,7 +12,7 @@
 //! A request which runs many simulations (the points of a scan, the resets of a stepper, the
 //! conditions of a fit) gives simulation `i` the seed [`child_seed`] of its seed and `i`.
 
-use sbmlsim_sensitivity::random::Stream;
+pub use sbmlsim_sensitivity::random::Stream;
 
 /// The prefix of the hidden parameter of the uniform number of a draw.
 pub const DRAW_U_PREFIX: &str = "distrib__u__";

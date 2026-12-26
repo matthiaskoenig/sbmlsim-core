@@ -798,6 +798,29 @@ pub unsafe extern "C" fn engine_prepare(ptr: i32, len: i32) -> i32 {
 /// unchanged during the call. It may be zero when `n_values` is zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn engine_simulate_prepared(id: i32, ptr: i32, n_values: i32) -> i32 {
+    unsafe { simulate_prepared_point(id, 0, ptr, n_values) }
+}
+
+/// [`engine_simulate_prepared`] as the point `point` of a batch: the draws of distrib, the
+/// order of simultaneous events and the firings of a stochastic simulation come from the
+/// child seed `point` of the seed of the request (the seed itself for the point 0), so the
+/// points of a batch are independent replicates with the bits of the native batch.
+///
+/// # Safety
+/// As [`engine_simulate_prepared`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_simulate_prepared_at(
+    id: i32,
+    point: i64,
+    ptr: i32,
+    n_values: i32,
+) -> i32 {
+    unsafe { simulate_prepared_point(id, point as u64, ptr, n_values) }
+}
+
+/// # Safety
+/// As [`engine_simulate_prepared`].
+unsafe fn simulate_prepared_point(id: i32, point: u64, ptr: i32, n_values: i32) -> i32 {
     install_panic_hook();
     STATE.with_borrow_mut(|state| state.stats = [0; SimulationStats::WORDS]);
     if !(0..=i32::MAX / 8).contains(&n_values)
@@ -830,7 +853,7 @@ pub unsafe extern "C" fn engine_simulate_prepared(id: i32, ptr: i32, n_values: i
         .iter()
         .map(|(id, _, _)| id.clone())
         .collect();
-    let result = engine.simulate_prepared_with_prefix(&plan, values, 0, &|columns| {
+    let result = engine.simulate_prepared_with_prefix(&plan, values, point, &|columns| {
         header_slots(&targets, columns, guard)
     });
     let stats = engine.stats().words().map(u64::to_le);

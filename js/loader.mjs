@@ -638,8 +638,18 @@ class Instance {
     return plan;
   }
 
-  simulatePrepared(plan, values = []) {
+  /**
+   * Runs a prepared request. `point` is the point of a batch: its draws of distrib, its order
+   * of simultaneous events and the firings of a stochastic simulation come from the child
+   * seed `point` of the seed of the request (the seed itself for the point 0), so the points
+   * of a batch are independent replicates.
+   */
+  simulatePrepared(plan, values = [], point = 0) {
     const state = preparedStates.get(plan);
+    if (!Number.isSafeInteger(point) || point < 0) throw new EngineError("request", `the point ${point} of a prepared request is no index`);
+    if (point !== 0 && typeof this.exports.engine_simulate_prepared_at !== "function") {
+      throw new UnsupportedError("this engine does not support the points of a prepared request");
+    }
     if (!state || state.instance !== this || state.closed) throw new EngineError("request", "foreign or closed prepared request");
     if (this.trapped) throw new EngineError("internal", "the instance trapped before and is not used again");
     if ((!Array.isArray(values) && !(values instanceof Float64Array)) || values.length !== state.nValues || values.findIndex((value) => !Number.isFinite(value)) >= 0) {
@@ -648,7 +658,11 @@ class Instance {
     const ptr = this.inputBuffer(values.length * 8);
     const view = new DataView(this.memory.buffer, ptr, values.length * 8);
     for (let i = 0; i < values.length; i++) view.setFloat64(i * 8, values[i], true);
-    const code = this.guard(() => this.exports.engine_simulate_prepared(state.handle, ptr, values.length));
+    const code = this.guard(() =>
+      point === 0
+        ? this.exports.engine_simulate_prepared(state.handle, ptr, values.length)
+        : this.exports.engine_simulate_prepared_at(state.handle, BigInt(point), ptr, values.length),
+    );
     const output = this.output();
     if (code === 0 && output.table) return output.table;
     if (output.error) throw output.error;

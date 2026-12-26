@@ -19,6 +19,8 @@ exports = ["dep:serde", "dep:serde_json"]
 [dependencies]
 sbmlsim-abi = { path = "../abi" }
 sbmlsim-csolvers = { path = "../csolvers" }
+# the logarithm of the firing times of a stochastic simulation, the bits of every host
+sbmlsim-mathlib = { path = "../mathlib" }
 # the generator which orders simultaneous events of equal priority, seeded by the request
 rand_pcg = { version = "0.10", default-features = false }
 
