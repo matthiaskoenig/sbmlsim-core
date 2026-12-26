@@ -480,3 +480,50 @@ fn runtime_writes_the_modules_and_the_notices_of_the_engine() {
     assert!(!notices.contains("LGPL") && !notices.contains("Lesser General Public"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Runs `simulate` on the reversible exchange of `X` and `Y` with a dose at the time 5
+/// (`testdata/models/reversible_dose.xml`) with the method of Gillespie and `args`.
+fn simulate_reversible_dose(args: &[&str]) -> Output {
+    let sbml =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/models/reversible_dose.xml");
+    let request = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reversible-dose.json");
+    let text = std::fs::read_to_string(model_dir().join("request.json")).unwrap();
+    std::fs::write(&request, text.replace("\"y\"", "\"X\", \"Y\"")).unwrap();
+    let mut all = vec![
+        "simulate".as_ref(),
+        sbml.as_os_str(),
+        request.as_os_str(),
+        "--method".as_ref(),
+        "gillespie".as_ref(),
+        "--seed".as_ref(),
+        "3".as_ref(),
+    ];
+    all.extend(args.iter().map(std::ffi::OsStr::new));
+    run(&all)
+}
+
+#[test]
+fn simulate_fires_a_negative_net_rate_in_reverse_on_request() {
+    // the net rate of the exchange becomes negative, which fails the simulation
+    let output = simulate_reversible_dose(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("negative_propensity"), "{stderr}");
+    let output = simulate_reversible_dose(&["--negative-propensity", "error"]);
+    assert_eq!(output.status.code(), Some(1));
+    // in reverse the particles are kept, and the event of the time 5 adds its 50
+    let output = simulate_reversible_dose(&["--negative-propensity", "reverse"]);
+    assert!(output.status.success(), "{output:?}");
+    let csv = String::from_utf8(output.stdout).unwrap();
+    let mut lines = csv.lines();
+    assert_eq!(lines.next().unwrap(), "time,X,Y");
+    let rows: Vec<Vec<f64>> = lines
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 11);
+    for row in &rows {
+        let expected = if row[0] >= 5.0 { 100.0 } else { 50.0 };
+        assert_eq!(row[1] + row[2], expected, "{row:?}");
+    }
+    assert!(rows[4][2] > 0.0 && rows[10][1] > 50.0, "{rows:?}");
+}

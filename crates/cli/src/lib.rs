@@ -1,9 +1,11 @@
 //! The library of the command line of sbmlsim-core: the runner of the SBML Test Suite, the
-//! benchmark and the CSV of a result.
+//! one of its stochastic cases, the benchmarks and the CSV of a result.
 
 pub mod bench;
 pub mod csv;
+pub mod dsmts;
 pub mod scaling;
+pub mod stochastic;
 pub mod testsuite;
 
 /// The values of `--native-backend`.

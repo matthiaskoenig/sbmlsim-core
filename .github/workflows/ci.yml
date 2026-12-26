@@ -158,6 +158,9 @@ jobs:
     # otherwise compile and link into every fit test binary on CPU runners.
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # the tests over the cases of the DSMTS fail without them instead of skipping
+      SBMLSIM_CORE_REQUIRE_DSMTS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -190,6 +193,13 @@ jobs:
       - name: Download the PEtab benchmark collection
         if: steps.petab-benchmark.outputs.cache-hit != 'true'
         run: uv run scripts/petab_benchmark.py download
+      # the stochastic cases of the SBML Test Suite (DSMTS), a few of which crates/cli/tests/dsmts.rs
+      # runs; the archive is pinned by its version and sha256 in the script
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/sbmlsim/dsmts
+          key: dsmts-${{ hashFiles('scripts/dsmts.py') }}
+      - run: python3 scripts/dsmts.py download || python3 scripts/dsmts.py download
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest

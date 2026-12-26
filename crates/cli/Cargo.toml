@@ -29,6 +29,8 @@ clap = { version = "4.5", features = ["derive"] }
 sbmlsim-abi = { path = "../abi" }
 # the C target, whose model the native engine simulates
 sbmlsim-c = { path = "../c" }
+# the replicates of a stochastic simulation, which run on the threads of a batch
+sbmlsim-batch = { path = "../batch" }
 sbmlsim-compiler = { path = "../compiler" }
 sbmlsim-engine = { path = "../engine" }
 # the fit of a model, which needs the native engine of its batch
