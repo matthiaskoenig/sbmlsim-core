@@ -527,8 +527,8 @@ var sbmlsimCore = (() => {
     return typeof value === "string" && Object.hasOwn(NON_FINITE, value) ? NON_FINITE[value] : value;
   }
   function drawSeed() {
-    const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
-    return (high & 2097151) * 2 ** 32 + low;
+    const [word] = globalThis.crypto.getRandomValues(new BigUint64Array(1));
+    return Number(word >> 11n);
   }
   function seedDigits(seed, what) {
     if (seed === void 0 || seed === null) return void 0;
