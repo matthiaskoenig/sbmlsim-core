@@ -175,6 +175,9 @@ impl ModelFns for NativeCode {
     fn delay(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
         self.current().delay(i, t, y, p)
     }
+    fn propensity(&self, j: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
+        self.current().propensity(j, t, y, p)
+    }
     fn event_values(&self, i: u32, t: f64, y: &[f64], p: &[f64], out: &mut [f64]) {
         self.current().event_values(i, t, y, p, out)
     }

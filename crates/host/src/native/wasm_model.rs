@@ -73,6 +73,12 @@ pub(crate) fn native_model(
         "model.wasm does not export {} of the Jacobian in the parameters of its description",
         abi::JAC_P
     );
+    let propensity = get(abi::PROPENSITY).ok();
+    anyhow::ensure!(
+        propensity.is_some() || !desc.stochastic.as_ref().is_some_and(|s| s.propensity),
+        "model.wasm does not export {} of the stochastic simulation of its description",
+        abi::PROPENSITY
+    );
     let selections_batch = instance
         .get_typed_func(&mut store, abi::SELECTIONS_BATCH)
         .ok();
@@ -102,6 +108,10 @@ pub(crate) fn native_model(
         assign: assign.typed(&store)?,
         jac_p: match jac_p {
             Some(jac_p) => Some(jac_p.typed(&store)?),
+            None => None,
+        },
+        propensity: match propensity {
+            Some(propensity) => Some(propensity.typed(&store)?),
             None => None,
         },
         sizes: sizes.typed(&store)?,
@@ -163,6 +173,8 @@ struct Functions {
     trigger: TypedFunc<(i32, f64, i32, i32), i32>,
     priority: TypedFunc<(i32, f64, i32, i32), f64>,
     delay: TypedFunc<(i32, f64, i32, i32), f64>,
+    /// `model_propensity`, which a model carries only with the flag of its description.
+    propensity: Option<TypedFunc<(i32, f64, i32, i32), f64>>,
     event_values: TypedFunc<(i32, f64, i32, i32, i32), ()>,
     event_apply: TypedFunc<(i32, f64, i32, i32, i32), ()>,
     selections: TypedFunc<(f64, i32, i32, i32, i32), ()>,
@@ -531,6 +543,14 @@ impl<const CACHE_PARAMETERS: bool> ModelFns for WasmModel<CACHE_PARAMETERS> {
         let (mut m, l) = self.enter(y, p);
         let args = (i as i32, t, ptr(l.y), ptr(l.p));
         self.ok(self.functions.priority.call(&mut m.store, args))
+    }
+    fn propensity(&self, j: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
+        let Some(propensity) = self.functions.propensity.as_ref() else {
+            return f64::NAN;
+        };
+        let (mut m, l) = self.enter(y, p);
+        let args = (j as i32, t, ptr(l.y), ptr(l.p));
+        self.ok(propensity.call(&mut m.store, args))
     }
     fn delay(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
         let (mut m, l) = self.enter(y, p);

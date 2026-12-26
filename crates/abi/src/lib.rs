@@ -48,6 +48,11 @@
 //! - `model_priority(i, t, y, p) -> f64` is the priority of event `i`, 0 for an event without
 //!   one.
 //! - `model_delay(i, t, y, p) -> f64` is the delay of event `i`, 0 for an event without one.
+//! - `model_propensity(j, t, y, p) -> f64` is the kinetic law of the reaction `j` of
+//!   [`Stochastic::reactions`], which a stochastic simulation evaluates after a firing for the
+//!   reactions whose law reads a state the firing changed. A model carries it only with
+//!   [`Stochastic::propensity`] (since 0.107.0); the engine evaluates the kinetic laws as
+//!   selections without it.
 //! - `model_event_values(i, t, y, p, out)` writes the values of the assignments of event `i`,
 //!   [`EventInfo::n_assignments`] values in document order, each in the quantity its math gives
 //!   (the concentration of a species of a concentration).
@@ -274,6 +279,9 @@ pub const TRIGGER: &str = "model_trigger";
 pub const PRIORITY: &str = "model_priority";
 /// Export name of `model_delay`.
 pub const DELAY: &str = "model_delay";
+/// Export name of `model_propensity`, which a model carries only with
+/// [`Stochastic::propensity`].
+pub const PROPENSITY: &str = "model_propensity";
 /// Export name of `model_event_values`.
 pub const EVENT_VALUES: &str = "model_event_values";
 /// Export name of `model_event_apply`.
@@ -492,6 +500,12 @@ pub struct Stochastic {
     /// only at these values, which are stops of the simulation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub time_roots: Vec<StochasticTimeRoot>,
+    /// Whether the model has `model_propensity`, the kinetic law of one reaction. With it a
+    /// simulation evaluates after a firing only the kinetic laws which read a state the
+    /// firing changed ([`StochasticReaction::reads`]); without it, it evaluates them all as
+    /// selections.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub propensity: bool,
 }
 
 /// A root function of a trigger which is `time - c` or `c - time`, with a value `c` which does
@@ -520,6 +534,11 @@ pub struct StochasticReaction {
     /// negative.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub reversible: bool,
+    /// The states the kinetic law reads, directly or through assignment rules, in the order
+    /// of the state vector: a firing which changes none of them leaves the propensity as it
+    /// is. Read only with [`Stochastic::propensity`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
     /// The states a firing changes, each once, in the order of the state vector.
     pub changes: Vec<StochasticChange>,
 }

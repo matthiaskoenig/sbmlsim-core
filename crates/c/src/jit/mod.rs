@@ -572,6 +572,16 @@ fn compile(
     let trigger = indexed(&mut unit, &plan.trigger, true)?;
     let priority = indexed(&mut unit, &plan.priority, false)?;
     let delay = indexed(&mut unit, &plan.delay, false)?;
+    // propensity(i, t, y, p): the kinetic law of a reaction of a stochastic simulation
+    let propensity = if description
+        .stochastic
+        .as_ref()
+        .is_some_and(|s| s.propensity)
+    {
+        Some(indexed(&mut unit, &plan.propensity, false)?)
+    } else {
+        None
+    };
 
     // event_values(i, t, y, p, out)
     let event_values = unit.function(
@@ -727,6 +737,7 @@ fn compile(
             trigger: Callback::Plain(cast(address(trigger))),
             priority: Callback::Plain(cast(address(priority))),
             delay: Callback::Plain(cast(address(delay))),
+            propensity: propensity.map(|id| cast(address(id))),
             event_values: Callback::Plain(cast(address(event_values))),
             event_apply: Callback::Plain(cast(address(event_apply))),
             selections: Callback::Plain(cast(address(selections))),

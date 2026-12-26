@@ -157,6 +157,9 @@
     "reactions": [
       {
         "id": "J",
+        "reads": [
+          "S"
+        ],
         "changes": [
           {
             "state": "S",

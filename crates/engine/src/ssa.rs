@@ -21,6 +21,16 @@
 //! evaluated at each of them, at the time and right after it, which is the next number after
 //! the time. Nothing is located by a search and no window makes an event early.
 //!
+//! After a firing only the kinetic laws of the reactions which read a state the firing
+//! changed are evaluated again ([`sbmlsim_abi::StochasticReaction::reads`]), each by the
+//! function of the model for one reaction (`model_propensity`); a model without the function
+//! evaluates them all as selections. The propensities are the leaves of a binary tree of
+//! sums: a node is the floating point sum of its two children, the root the sum of all
+//! propensities, and a changed propensity updates the nodes above it. So a node is a function
+//! of the leaves below it alone, the sum of a state does not depend on the firings which led
+//! to it and does not drift, and the reaction which fires is found by a descent of the tree.
+//! The tree is the same on every host: its shape is the number of the reactions.
+//!
 //! The firings are drawn from one stream of xoshiro256++ of the seed of the simulation, the
 //! logarithm of a firing time is the one of `sbmlsim-mathlib`, and the propensities are the
 //! values of the compiled model: a simulation gives the same bits on every host.
@@ -64,6 +74,11 @@ struct Reaction {
     selection: usize,
     /// Its entries of [`Reactions::states`].
     entries: Range<usize>,
+    /// Its entries of [`Reactions::dependents`].
+    dependents: Range<usize>,
+    /// Whether a firing changes so many propensities that the tree is summed again as a
+    /// whole instead of along their paths.
+    rebuild: bool,
 }
 
 /// The reactions of a model resolved for one engine.
@@ -75,6 +90,15 @@ pub(crate) struct Reactions {
     /// The terms of every entry.
     terms: Vec<Range<usize>>,
     all_terms: Vec<Term>,
+    /// The reactions whose propensity a firing of a reaction changes: the ones which read a
+    /// state it changes, ascending.
+    dependents: Vec<usize>,
+    /// Whether the model has the function of the kinetic law of one reaction; the kinetic
+    /// laws are selections without it, all evaluated after every firing.
+    compiled: bool,
+    /// The leaves of the tree of the sums of the propensities: the power of two which holds
+    /// the reactions.
+    leaves: usize,
     /// The mask of the selections of the propensities.
     mask: Vec<u8>,
     /// The ids of the states, for the diagnostics.
@@ -97,10 +121,12 @@ pub(crate) struct Reactions {
 /// The workspace of the stochastic simulations of an engine.
 #[derive(Default)]
 pub(crate) struct Scratch {
-    /// The selections of the model, of which the kinetic laws are read.
+    /// The selections of a model without the function of one kinetic law.
     selections: Vec<f64>,
-    /// The propensity of every reaction, the absolute value of its kinetic law.
-    propensities: Vec<f64>,
+    /// The tree of the sums of the propensities: the node `i` is the sum of the nodes `2 i`
+    /// and `2 i + 1`, the node 1 the sum of all, and the leaf of the reaction `j`, its
+    /// propensity (the absolute value of its kinetic law), is the node `leaves + j`.
+    tree: Vec<f64>,
     /// Whether the kinetic law of every reaction is negative, so that it fires in reverse.
     reversed: Vec<bool>,
     /// The change of the state of every entry.
@@ -215,6 +241,9 @@ pub(crate) fn prepare(
         states: Vec::new(),
         terms: Vec::new(),
         all_terms: Vec::new(),
+        dependents: Vec::new(),
+        compiled: stochastic.propensity,
+        leaves: stochastic.reactions.len().next_power_of_two(),
         mask: vec![0; n_selections],
         state_ids: desc.states.iter().map(|e| e.id.clone()).collect(),
         negative: req.settings.negative_propensity,
@@ -224,12 +253,24 @@ pub(crate) fn prepare(
         time_roots_follow_state: stochastic.time_roots.iter().any(|root| root.state),
         n_roots,
     };
+    // the reactions which read each state, ascending
+    let mut readers = vec![Vec::new(); desc.states.len()];
+    if resolved.compiled {
+        for (j, reaction) in stochastic.reactions.iter().enumerate() {
+            for id in &reaction.reads {
+                readers[state(id)?].push(j);
+            }
+        }
+    }
+    // the nodes above a leaf
+    let levels = resolved.leaves.trailing_zeros() as usize;
     for reaction in &stochastic.reactions {
         let selection = *selections
             .get(&reaction.id)
             .ok_or_else(|| invalid("reaction", &reaction.id))?;
         resolved.mask[selection] = 1;
         let first = resolved.states.len();
+        let first_dependent = resolved.dependents.len();
         for change in &reaction.changes {
             let state = state(&change.state)?;
             let first_term = resolved.all_terms.len();
@@ -242,11 +283,26 @@ pub(crate) fn prepare(
             }
             resolved.states.push(state);
             resolved.terms.push(first_term..resolved.all_terms.len());
+            resolved.dependents.extend(&readers[state]);
         }
+        resolved.dependents[first_dependent..].sort_unstable();
+        let mut last = None;
+        let mut kept = first_dependent;
+        for at in first_dependent..resolved.dependents.len() {
+            let dependent = resolved.dependents[at];
+            if last != Some(dependent) {
+                resolved.dependents[kept] = dependent;
+                kept += 1;
+                last = Some(dependent);
+            }
+        }
+        resolved.dependents.truncate(kept);
         resolved.ids.push(reaction.id.clone());
         resolved.reactions.push(Reaction {
             selection,
             entries: first..resolved.states.len(),
+            dependents: first_dependent..resolved.dependents.len(),
+            rebuild: (resolved.dependents.len() - first_dependent) * levels >= resolved.leaves,
         });
     }
     Ok(Some(resolved))
@@ -300,6 +356,10 @@ pub(crate) struct Setup<'a> {
     pub event_limits: EventLimits,
 }
 
+/// The firings between two checks of the error of the model: a model which failed gives no
+/// propensity, so the check is of the model code alone and not of the simulation.
+const CHECK_EVERY: u64 = 256;
+
 /// The simulation of one run: its propensities and its stream.
 struct Run<'a> {
     model: &'a dyn ModelFns,
@@ -308,25 +368,33 @@ struct Run<'a> {
     stream: Stream,
     firings: u64,
     limit: Option<u64>,
-    /// The sum of the propensities.
-    a0: f64,
 }
 
 impl Run<'_> {
-    /// Reads the kinetic law of the reaction `j` of the selections as its propensity.
-    fn read(&mut self, j: usize, t: f64) -> Result<(), EngineError> {
-        let reaction = &self.reactions.reactions[j];
-        let a = self.scratch.selections[reaction.selection];
+    /// The kinetic law `a` of the reaction `j` as its propensity, the leaf of the tree.
+    #[inline]
+    fn read(&mut self, j: usize, a: f64, t: f64) -> Result<(), EngineError> {
+        let leaf = self.reactions.leaves + j;
         // a NaN is neither
         if a >= 0.0 && a.is_finite() {
-            self.scratch.propensities[j] = a;
+            self.scratch.tree[leaf] = a;
             self.scratch.reversed[j] = false;
             return Ok(());
         }
         if a < 0.0 && a.is_finite() && self.reactions.negative == NegativePropensity::Reverse {
-            self.scratch.propensities[j] = -a;
+            self.scratch.tree[leaf] = -a;
             self.scratch.reversed[j] = true;
             return Ok(());
+        }
+        Err(self.unusable(j, a, t))
+    }
+
+    /// The error of the kinetic law `a` of the reaction `j`, which is no propensity; the
+    /// error of the model when it failed.
+    #[cold]
+    fn unusable(&self, j: usize, a: f64, t: f64) -> EngineError {
+        if let Err(error) = self.model.check_error() {
+            return error;
         }
         let id = &self.reactions.ids[j];
         let why = if a < 0.0 {
@@ -336,37 +404,93 @@ impl Run<'_> {
         } else {
             "the kinetic law of a stochastic simulation is finite"
         };
-        Err(failed(
+        failed(
             t,
             format!("the propensity of the reaction {id} is {a}: {why}"),
-        ))
+        )
     }
 
-    /// Evaluates the propensities at the time `t` and sums them.
+    /// Sums the tree from its leaves.
+    fn sum(&mut self) {
+        let tree = &mut self.scratch.tree;
+        for i in (1..self.reactions.leaves).rev() {
+            tree[i] = tree[2 * i] + tree[2 * i + 1];
+        }
+    }
+
+    /// The sum of the propensities.
+    #[inline]
+    fn total(&self) -> f64 {
+        self.scratch.tree[1]
+    }
+
+    /// Evaluates every propensity at the time `t` and sums them.
     fn propensities(&mut self, t: f64, y: &[f64], p: &[f64]) -> Result<(), EngineError> {
         let reactions = self.reactions;
-        self.model
-            .selections(t, y, p, &reactions.mask, &mut self.scratch.selections);
-        self.model.check_error()?;
-        for j in 0..reactions.reactions.len() {
-            self.read(j, t)?;
+        let n = reactions.reactions.len();
+        if reactions.compiled {
+            for j in 0..n {
+                let a = self.model.propensity(j as u32, t, y, p);
+                self.read(j, a, t)?;
+            }
+        } else {
+            self.model
+                .selections(t, y, p, &reactions.mask, &mut self.scratch.selections);
+            for j in 0..n {
+                let a = self.scratch.selections[reactions.reactions[j].selection];
+                self.read(j, a, t)?;
+            }
         }
-        self.a0 = self.scratch.propensities.iter().sum();
+        self.model.check_error()?;
+        self.sum();
+        Ok(())
+    }
+
+    /// Evaluates the propensities which the firing of the reaction `fired` changed, at the
+    /// time `t`, and the sums above them.
+    #[inline]
+    fn update(&mut self, fired: usize, t: f64, y: &[f64], p: &[f64]) -> Result<(), EngineError> {
+        let reactions = self.reactions;
+        if !reactions.compiled {
+            return self.propensities(t, y, p);
+        }
+        let reaction = &reactions.reactions[fired];
+        let dependents = &reactions.dependents[reaction.dependents.clone()];
+        for &j in dependents {
+            let a = self.model.propensity(j as u32, t, y, p);
+            self.read(j, a, t)?;
+        }
+        if reaction.rebuild {
+            self.sum();
+        } else {
+            let tree = &mut self.scratch.tree;
+            for &j in dependents {
+                let mut i = (reactions.leaves + j) / 2;
+                while i > 0 {
+                    tree[i] = tree[2 * i] + tree[2 * i + 1];
+                    i /= 2;
+                }
+            }
+        }
+        if self.firings % CHECK_EVERY == 0 {
+            self.model.check_error()?;
+        }
         Ok(())
     }
 
     /// The time of the next firing after `t`, infinite when no reaction can fire.
     fn next(&mut self, t: f64) -> f64 {
-        if self.a0 > 0.0 {
-            t - sbmlsim_mathlib::arm::log(open_unit(&mut self.stream)) / self.a0
+        let a0 = self.total();
+        if a0 > 0.0 {
+            t - sbmlsim_mathlib::arm::log(open_unit(&mut self.stream)) / a0
         } else {
             f64::INFINITY
         }
     }
 
-    /// Fires one reaction at the time `t`, drawn with the propensities of the last call of
-    /// [`Run::propensities`].
-    fn fire(&mut self, t: f64, y: &mut [f64]) -> Result<(), EngineError> {
+    /// Fires one reaction at the time `t`, drawn with the propensities of the tree, and gives
+    /// its index.
+    fn fire(&mut self, t: f64, y: &mut [f64]) -> Result<usize, EngineError> {
         if self.limit.is_some_and(|limit| self.firings >= limit) {
             return Err(failed(
                 t,
@@ -376,20 +500,21 @@ impl Run<'_> {
                 ),
             ));
         }
-        let target = self.stream.uniform() * self.a0;
-        let mut cumulative = 0.0;
-        let mut fired = None;
-        for (j, &a) in self.scratch.propensities.iter().enumerate() {
-            if a > 0.0 {
-                // the last reaction which can fire takes the rounding of the sum
-                fired = Some(j);
-                cumulative += a;
-                if target < cumulative {
-                    break;
-                }
-            }
+        // the descent of the tree: into the left child when the target is below its sum,
+        // else into the right one with the target less that sum. A child without a sum is
+        // never entered, so the rounding of the sums ends at a reaction which can fire.
+        let leaves = self.reactions.leaves;
+        let tree = &self.scratch.tree;
+        let mut target = self.stream.uniform() * tree[1];
+        let mut i = 1;
+        while i < leaves {
+            let (left, right) = (tree[2 * i], tree[2 * i + 1]);
+            // without a branch, which a uniform number would mispredict at every level
+            let down = (target < left && left > 0.0) || !(right > 0.0);
+            target -= if down { 0.0 } else { left };
+            i = 2 * i + usize::from(!down);
         }
-        let j = fired.expect("a positive sum of the propensities");
+        let j = i - leaves;
         let reversed = self.scratch.reversed[j];
         for entry in self.reactions.reactions[j].entries.clone() {
             let state = self.reactions.states[entry];
@@ -418,7 +543,7 @@ impl Run<'_> {
             y[state] = after;
         }
         self.firings += 1;
-        Ok(())
+        Ok(j)
     }
 
     /// The values the triggers compare the time with, for the state `y` and the parameters
@@ -442,6 +567,9 @@ struct Rows<'r, 'a> {
     times: Option<&'r [f64]>,
     /// The next output time.
     next: usize,
+    /// The next output time itself, infinite when none is left or the rows are of the
+    /// firings.
+    pending: f64,
     /// The time of the last row.
     last: f64,
 }
@@ -453,7 +581,18 @@ impl Rows<'_, '_> {
     }
 
     /// The rows of the output times before `t`, and at `t` with `at`.
+    #[inline]
     fn until(&mut self, t: f64, at: bool, y: &[f64], p: &[f64]) -> Result<(), EngineError> {
+        // most firings are before the next output time
+        if self.pending < t || (at && self.pending == t) {
+            self.write(t, at, y, p)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// [`Rows::until`] with a row to write.
+    fn write(&mut self, t: f64, at: bool, y: &[f64], p: &[f64]) -> Result<(), EngineError> {
         let Some(times) = self.times else {
             return Ok(());
         };
@@ -461,6 +600,7 @@ impl Rows<'_, '_> {
             self.recorder.row(times[self.next], y, p)?;
             self.next += 1;
         }
+        self.pending = times.get(self.next).copied().unwrap_or(f64::INFINITY);
         Ok(())
     }
 
@@ -489,8 +629,8 @@ pub(crate) fn simulate(
     let n = reactions.reactions.len();
     scratch.selections.clear();
     scratch.selections.resize(reactions.mask.len(), 0.0);
-    scratch.propensities.clear();
-    scratch.propensities.resize(n, 0.0);
+    scratch.tree.clear();
+    scratch.tree.resize(2 * reactions.leaves, 0.0);
     scratch.reversed.clear();
     scratch.reversed.resize(n, false);
     scratch.roots.clear();
@@ -503,7 +643,6 @@ pub(crate) fn simulate(
         stream: Stream::new(setup.seed ^ SALT),
         firings: 0,
         limit: setup.limit,
-        a0: 0.0,
     };
     let mut events = reactions.events.then(|| {
         let mut events = Events::<false>::with_scratch(
@@ -522,6 +661,10 @@ pub(crate) fn simulate(
         recorder,
         times: setup.times,
         next: 0,
+        pending: setup
+            .times
+            .and_then(|times| times.first().copied())
+            .unwrap_or(f64::INFINITY),
         last: f64::NAN,
     };
     let outcome = segments(
@@ -535,7 +678,9 @@ pub(crate) fn simulate(
     );
     stats.steps = run.firings;
     run.scratch.before = before;
-    outcome
+    outcome?;
+    // the firings between two checks of the model
+    setup.model.check_error()
 }
 
 /// The loop of [`simulate`].
@@ -578,10 +723,13 @@ fn segments(
     }
     after(events.as_deref_mut(), rows, t, t >= last, y, p)?;
 
-    // whether the parameters or the state changed otherwise than by a firing, and whether
-    // a reaction fired
+    // whether the parameters or the state changed otherwise than by the firing `fired`
     let mut changed = true;
-    let mut fired = false;
+    let mut fired = None;
+    // the next change and the next stop which is no firing: a change, a pending execution of
+    // an event, or a value a trigger compares the time with
+    let mut change = f64::INFINITY;
+    let mut stop = f64::INFINITY;
     loop {
         if changed {
             reactions.coefficients(p, &mut run.scratch.coefficients);
@@ -589,27 +737,28 @@ fn segments(
             if !reactions.time_roots.is_empty() {
                 run.thresholds(y, p)?;
             }
-        } else if fired {
-            run.propensities(t, y, p)?;
+        } else if let Some(fired) = fired {
+            run.update(fired, t, y, p)?;
             if reactions.time_roots_follow_state {
                 run.thresholds(y, p)?;
             }
         }
-        changed = false;
-        fired = false;
-        let fire = run.next(t);
-        let change = changes.time(k).unwrap_or(f64::INFINITY);
-        // the next stop which is no firing: a change, a pending execution of an event, or a
-        // value a trigger compares the time with
-        let mut stop = change;
-        if let Some(events) = events.as_deref() {
-            stop = stop.min(events.next_time().unwrap_or(f64::INFINITY));
-        }
-        for &threshold in &run.scratch.thresholds {
-            if threshold > t {
-                stop = stop.min(threshold);
+        // without events the stop is the next change, which stays between two changes
+        if changed || events.is_some() {
+            change = changes.time(k).unwrap_or(f64::INFINITY);
+            stop = change;
+            if let Some(events) = events.as_deref() {
+                stop = stop.min(events.next_time().unwrap_or(f64::INFINITY));
+            }
+            for &threshold in &run.scratch.thresholds {
+                if threshold > t {
+                    stop = stop.min(threshold);
+                }
             }
         }
+        changed = false;
+        fired = None;
+        let fire = run.next(t);
         rows.until(fire.min(stop), false, y, p)?;
         if rows.done() {
             return Ok(());
@@ -646,8 +795,7 @@ fn segments(
             return Ok(());
         }
         t = fire;
-        run.fire(t, y)?;
-        fired = true;
+        fired = Some(run.fire(t, y)?);
         match events.as_deref_mut() {
             Some(events) => {
                 changed = stopped(events, rows, before, t, t >= last, timed, true, y, p)?;

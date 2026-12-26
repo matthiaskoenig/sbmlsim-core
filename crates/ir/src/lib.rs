@@ -391,6 +391,30 @@ pub struct Model {
 }
 
 impl Model {
+    /// The kinetic laws of the reactions of a stochastic simulation, in the order of
+    /// [`sbmlsim_abi::Stochastic::reactions`]: the selections of their ids. `None` for a model
+    /// such a simulation does not run (no reactions, a refused feature, a driven species), whose
+    /// code has no `model_propensity`.
+    pub fn propensity_laws(&self) -> Option<Vec<&Expr>> {
+        let stochastic = self.stochastic.as_ref()?;
+        if stochastic.reactions.is_empty()
+            || !stochastic.refused.is_empty()
+            || !self.driven.is_empty()
+        {
+            return None;
+        }
+        stochastic
+            .reactions
+            .iter()
+            .map(|r| {
+                self.selections
+                    .iter()
+                    .find(|s| s.id == r.id)
+                    .map(|s| &s.expr)
+            })
+            .collect()
+    }
+
     /// The symbol of an entity id.
     pub fn symbol(&self, id: &str) -> Option<Symbol> {
         let find = |v: &[Entity]| v.iter().position(|e| e.id == id).map(index);

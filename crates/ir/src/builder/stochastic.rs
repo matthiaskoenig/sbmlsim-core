@@ -288,6 +288,11 @@ impl Builder<'_> {
             reactions.push(StochasticReaction {
                 id: r.id.clone(),
                 reversible: r.reversible,
+                reads: state_reads
+                    .of(&rate)
+                    .into_iter()
+                    .map(|k| self.state_ids[k as usize].to_string())
+                    .collect(),
                 changes: changes
                     .into_values()
                     .map(|(state, terms)| StochasticChange { state, terms })
@@ -301,6 +306,8 @@ impl Builder<'_> {
             refused,
             timed_events,
             time_roots,
+            // the code generation sets it for a model whose code has the function
+            propensity: false,
         }))
     }
 }

@@ -9,7 +9,7 @@ use sbmlsim_abi::{
     SimulationRequest, SimulationResult,
 };
 use sbmlsim_compiler::{CompileOptions, CompiledModel, compile};
-use sbmlsim_host::{NativeInstance, Runtime};
+use sbmlsim_host::{ModuleCache, NativeBackend, NativeInstance, NativeRuntime, Runtime};
 
 const MATH: &str = r#"xmlns="http://www.w3.org/1998/Math/MathML""#;
 
@@ -650,15 +650,26 @@ fn a_negative_net_rate_fails_unless_the_request_fires_it_in_reverse() {
 }
 
 #[test]
-fn a_kinetic_law_follows_an_assignment_rule() {
-    // the law of the death reads X through an assignment rule
+fn the_description_holds_what_a_kinetic_law_reads() {
+    // the law of the death reads X through an assignment rule, the immigration no state
     let rule = format!(
         r#"<listOfRules><assignmentRule variable="m"><math {MATH}><apply><times/><cn>2</cn><ci>X</ci></apply></math></assignmentRule></listOfRules>"#
     );
     let death = DEATH.replace("<ci>X</ci>", "<ci>m</ci>");
     let model = compiled(&sbml_with_m(0.0, &format!("{IMMIGRATION}{death}"), &rule));
     let stochastic = model.description.stochastic.clone().unwrap();
+    let reads: Vec<(&str, &[String])> = stochastic
+        .reactions
+        .iter()
+        .map(|r| (r.id.as_str(), r.reads.as_slice()))
+        .collect();
+    assert_eq!(
+        reads,
+        [("immigration", &[][..]), ("death", &["X".to_string()][..])]
+    );
     assert!(stochastic.time_roots.is_empty() && stochastic.timed_events.is_empty());
+    // the model has the function of the kinetic law of one reaction
+    assert!(stochastic.propensity);
     // the propensity of the death follows the rule: the mean of the Poisson distribution
     let mut instance = native(&model);
     let prepared = instance
@@ -679,4 +690,143 @@ fn a_kinetic_law_follows_an_assignment_rule() {
         (mean - expected).abs() < 5.0 * (expected / n as f64).sqrt(),
         "mean {mean} of {expected}"
     );
+}
+
+/// A network of the species `A`, `B` and `C` with a kinetic law which reads `A` and `B`
+/// through an assignment rule, a law of the second order and an event of the state.
+fn network() -> String {
+    let species = |id: &str, amount: u32| {
+        format!(
+            r#"<species id="{id}" compartment="c" initialAmount="{amount}" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>"#
+        )
+    };
+    let reference = |id: &str| {
+        format!(r#"<speciesReference species="{id}" stoichiometry="1" constant="true"/>"#)
+    };
+    let reaction = |id: &str, from: &str, to: &str, law: &str| {
+        let list = |tag: &str, species: &str| {
+            if species.is_empty() {
+                String::new()
+            } else {
+                format!("<{tag}>{}</{tag}>", reference(species))
+            }
+        };
+        format!(
+            r#"<reaction id="{id}" reversible="false">{}{}<kineticLaw><math {MATH}>{law}</math></kineticLaw></reaction>"#,
+            list("listOfReactants", from),
+            list("listOfProducts", to)
+        )
+    };
+    let times = |a: &str, b: &str| format!("<apply><times/><ci>{a}</ci><ci>{b}</ci></apply>");
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="network">
+<listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies>{}{}{}</listOfSpecies>
+<listOfParameters><parameter id="k1" value="10" constant="true"/><parameter id="k2" value="0.1" constant="true"/><parameter id="k3" value="0.01" constant="true"/><parameter id="m" value="0" constant="false"/></listOfParameters>
+<listOfRules><assignmentRule variable="m"><math {MATH}><apply><plus/><ci>A</ci><ci>B</ci></apply></math></assignmentRule></listOfRules>
+<listOfReactions>{}{}{}{}{}</listOfReactions>
+{}
+</model></sbml>"#,
+        species("A", 20),
+        species("B", 0),
+        species("C", 5),
+        reaction("in", "", "A", "<ci>k1</ci>"),
+        reaction("ab", "A", "B", &times("k2", "A")),
+        reaction("bc", "B", "C", &times("k3", "m")).replace(
+            &times("k3", "m"),
+            &format!("<apply><times/><ci>k3</ci><ci>m</ci><ci>B</ci></apply>")
+        ),
+        reaction("ca", "C", "A", &times("k2", "C")),
+        reaction(
+            "out",
+            "C",
+            "",
+            &format!("<apply><times/><ci>k3</ci><ci>C</ci><ci>C</ci></apply>")
+        ),
+        event(
+            "<apply><geq/><ci>C</ci><cn>12</cn></apply>",
+            "",
+            "C",
+            "<apply><minus/><ci>C</ci><cn>6</cn></apply>"
+        ),
+    )
+}
+
+#[test]
+fn the_kinetic_laws_of_a_firing_are_the_ones_of_a_full_evaluation() {
+    let model = compiled(&network());
+    let stochastic = model.description.stochastic.clone().unwrap();
+    assert!(stochastic.propensity);
+    let reads: Vec<(&str, Vec<&str>)> = stochastic
+        .reactions
+        .iter()
+        .map(|r| (r.id.as_str(), r.reads.iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        reads,
+        [
+            ("in", vec![]),
+            ("ab", vec!["A"]),
+            ("bc", vec!["A", "B"]),
+            ("ca", vec!["C"]),
+            ("out", vec!["C"]),
+        ]
+    );
+    let mut request = request(Output::IntegratorSteps, Some(11));
+    request.selections = ["time", "A", "B", "C"].map(String::from).to_vec();
+    request.end = 20.0;
+    let result = native(&model).simulate(&request).unwrap();
+    assert!(result.values.len() / 4 > 500, "{}", result.values.len() / 4);
+    // the event executed
+    assert!(
+        rows(&result)
+            .windows(2)
+            .any(|pair| pair[1][3] == pair[0][3] - 6.0)
+    );
+    // the same bits in the wasm engine
+    let loaded = runtime().load(&model.wasm, &model.description).unwrap();
+    let wasm = loaded.instantiate().unwrap().simulate(&request).unwrap();
+    assert_eq!(bits(&result), bits(&wasm));
+    // and without the function of one kinetic law, when every law is evaluated after every
+    // firing as a selection: a description which does not name the function
+    let mut plain = model.description.clone();
+    plain.stochastic.as_mut().unwrap().propensity = false;
+    let full = runtime()
+        .instantiate_native(&model.wasm, &plain)
+        .unwrap()
+        .simulate(&request)
+        .unwrap();
+    assert_eq!(bits(&result), bits(&full));
+    let loaded = runtime().load(&model.wasm, &plain).unwrap();
+    let wasm = loaded.instantiate().unwrap().simulate(&request).unwrap();
+    assert_eq!(bits(&result), bits(&wasm));
+    // and with the model code of the JIT and of the C target
+    for backend in [NativeBackend::Jit, NativeBackend::C] {
+        let model = NativeRuntime::new(None, ModuleCache::Disabled)
+            .unwrap()
+            .with_backend(backend)
+            .load_sbml(&network(), &[])
+            .unwrap();
+        let native = model
+            .instantiate_native()
+            .unwrap()
+            .simulate(&request)
+            .unwrap();
+        assert_eq!(bits(&result), bits(&native), "{backend:?}");
+    }
+    // the replicates of an output of times as well
+    request.output = Output::Uniform { steps: 4 };
+    let mut compiled_instance = native(&model);
+    let mut full_instance = runtime().instantiate_native(&model.wasm, &plain).unwrap();
+    let prepared = compiled_instance.prepare(&request, &[]).unwrap();
+    let prepared_full = full_instance.prepare(&request, &[]).unwrap();
+    for point in 0..50 {
+        let one = compiled_instance
+            .simulate_prepared_at(&prepared, &[], point)
+            .unwrap();
+        let other = full_instance
+            .simulate_prepared_at(&prepared_full, &[], point)
+            .unwrap();
+        assert_eq!(bits(&one), bits(&other), "the point {point}");
+    }
 }

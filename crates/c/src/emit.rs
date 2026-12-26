@@ -1357,6 +1357,26 @@ pub(crate) fn source(
             b.line(&format!("return {value};"));
         });
     }
+    // propensity(i, t, y, p): the kinetic law of a reaction of a stochastic simulation
+    if description
+        .stochastic
+        .as_ref()
+        .is_some_and(|s| s.propensity)
+    {
+        let part = &plan.propensity;
+        indexed(
+            &mut unit,
+            "double",
+            "propensity",
+            INDEXED,
+            part,
+            "0.0",
+            |b, e| {
+                let value = b.f64(e);
+                b.line(&format!("return {value};"));
+            },
+        );
+    }
     let arguments = format!("{INDEXED}, double *restrict out");
     unit.function("void", "event_values", &arguments, |b| {
         b.program(&plan.event_values.prefix, |_, _, _| unreachable!("a let"));

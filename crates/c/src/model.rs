@@ -15,6 +15,7 @@ use crate::{CError, Library};
 pub(crate) type Defaults = unsafe extern "C" fn(*mut f64, *mut f64);
 pub(crate) type ParameterColumn =
     unsafe extern "C" fn(u32, f64, *const f64, *const f64, *mut f64, u32) -> c_int;
+pub(crate) type Propensity = unsafe extern "C" fn(u32, f64, *const f64, *const f64) -> f64;
 type Sizes = unsafe extern "C" fn(*mut u32);
 pub(crate) enum Callback<P, H> {
     Plain(P),
@@ -44,6 +45,9 @@ pub(crate) struct Functions {
     pub(crate) trigger: callback!((u32,f64,*const f64,*const f64)->c_int),
     pub(crate) priority: callback!((u32,f64,*const f64,*const f64)->f64),
     pub(crate) delay: callback!((u32,f64,*const f64,*const f64)->f64),
+    /// The kinetic law of a reaction, which a model carries only with
+    /// [`sbmlsim_abi::Stochastic::propensity`] (and no history).
+    pub(crate) propensity: Option<Propensity>,
     pub(crate) event_values: callback!((u32, f64, *const f64, *const f64, *mut f64)),
     pub(crate) event_apply: callback!((u32, f64, *const f64, *mut f64, *mut f64)),
     pub(crate) selections: callback!((f64, *const f64, *const f64, *const u8, *mut f64)),
@@ -146,6 +150,15 @@ impl CModel {
                 trigger: load!("trigger"),
                 priority: load!("priority"),
                 delay: load!("delay"),
+                propensity: if description
+                    .stochastic
+                    .as_ref()
+                    .is_some_and(|s| s.propensity)
+                {
+                    Some(library.symbol(&name("propensity"))?)
+                } else {
+                    None
+                },
                 event_values: load!("event_values"),
                 event_apply: load!("event_apply"),
                 selections: load!("selections"),
@@ -401,6 +414,15 @@ impl ModelFns for CModel {
         self.check(y, p);
         assert!(g.len() >= self.lengths().roots);
         unsafe { invoke!(self, roots, t, y.as_ptr(), p.as_ptr(), g.as_mut_ptr()) }
+    }
+
+    fn propensity(&self, j: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
+        let Some(propensity) = self.functions().propensity else {
+            return f64::NAN;
+        };
+        self.check(y, p);
+        // SAFETY: as the calls above; an index which is no reaction gives 0 and reads nothing.
+        unsafe { propensity(j, t, y.as_ptr(), p.as_ptr()) }
     }
 
     fn trigger(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> bool {
