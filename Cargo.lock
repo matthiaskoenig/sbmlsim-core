@@ -6595,6 +6595,7 @@ dependencies = [
  "clap",
  "rayon",
  "sbmlsim-abi",
+ "sbmlsim-batch",
  "sbmlsim-c",
  "sbmlsim-compiler",
  "sbmlsim-engine",

@@ -203,7 +203,7 @@ fn emit_limited(
         jacobian.pattern(),
         limits,
     );
-    let emit = |parameters: Option<&derive::ParameterJacobianIr>| {
+    let emit = |parameters: Option<&derive::ParameterJacobianIr>, propensity: bool| {
         if optimized && history.sites.is_empty() {
             // the common subexpressions add locals: without them when a function is above the
             // limits with them, and as written when it is above them still (the folding of a
@@ -224,6 +224,7 @@ fn emit_limited(
                     limits,
                     Some(&plan(true)),
                     lu.as_ref(),
+                    propensity,
                 ),
                 &|| {
                     within(
@@ -236,6 +237,7 @@ fn emit_limited(
                             limits,
                             Some(&plan(false)),
                             lu.as_ref(),
+                            propensity,
                         ),
                         &|| {
                             module(
@@ -247,6 +249,7 @@ fn emit_limited(
                                 limits,
                                 None,
                                 lu.as_ref(),
+                                propensity,
                             )
                         },
                     )
@@ -262,18 +265,28 @@ fn emit_limited(
                 limits,
                 None,
                 lu.as_ref(),
+                propensity,
             )
         }
     };
     // a `model_jac_p` above the limits is left out, as the only function of the module which
     // is optional at all
-    let (wasm, parameters) = match emit(parameters.as_ref()) {
+    // and so is a `model_propensity` above them, without which a stochastic simulation
+    // evaluates the kinetic laws as selections
+    let laws = model.propensity_laws().is_some();
+    let attempt = |parameters: Option<&derive::ParameterJacobianIr>| match emit(parameters, laws) {
+        Err(error) if wasm::is_above_the_limits(&error) && laws => {
+            emit(parameters, false).map(|module| (module, false))
+        }
+        other => other.map(|module| (module, laws)),
+    };
+    let (wasm, parameters) = match attempt(parameters.as_ref()) {
         Err(error) if wasm::is_above_the_limits(&error) && parameters.is_some() => {
-            (emit(None)?, None)
+            (attempt(None)?, None)
         }
         other => (other?, parameters),
     };
-    let (mut wasm, n_constants) = wasm;
+    let ((mut wasm, n_constants), propensity) = wasm;
     let n_delays = history.queries.len() as u32;
     if roots_independent_of_algebraic(model, d, n_delays) {
         let mut certificate = [1, 0, 0, 0, 0];
@@ -284,18 +297,19 @@ fn emit_limited(
         }
         .append_to(&mut wasm);
     }
-    Ok((
-        wasm,
-        description(
-            model,
-            jacobian,
-            parameters.map(|parameters| parameters.pattern),
-            d,
-            n_constants,
-            n_delays,
-            history.max_delay,
-        ),
-    ))
+    let mut description = description(
+        model,
+        jacobian,
+        parameters.map(|parameters| parameters.pattern),
+        d,
+        n_constants,
+        n_delays,
+        history.max_delay,
+    );
+    if let Some(stochastic) = &mut description.stochastic {
+        stochastic.propensity = propensity;
+    }
+    Ok((wasm, description))
 }
 
 /// Adds `model_jac(t, y, p, values)` as written to the module: the rules, their derivatives, the
@@ -585,6 +599,7 @@ fn module(
     limits: Limits,
     plan: Option<&Plan>,
     lu: Option<&lu_kernel::LuKernel>,
+    propensity: bool,
 ) -> Result<(Vec<u8>, u32), CompileError> {
     if let Some(plan) = plan {
         let wasm = optimized_module(
@@ -595,6 +610,7 @@ fn module(
             limits,
             plan,
             lu,
+            propensity,
         )?;
         return Ok((wasm, plan.n_constants()));
     }
@@ -718,6 +734,28 @@ fn module(
         m.indexed(
             &sig(name, &[I32, F64, I32, I32], &[F64], INDEXED),
             &prefix(events.iter().any(|e| part(e).is_some())),
+            &branches,
+            Tail::F64Zero,
+        )?;
+    }
+
+    // model_propensity(j, t, y, p) -> f64: the kinetic law of the reaction `j` after the
+    // assignment rules it reads
+    if let Some(laws) = model.propensity_laws().filter(|_| propensity) {
+        let branches: Vec<Option<Branch<'_>>> = laws
+            .into_iter()
+            .map(|law| {
+                Some(Branch::Program {
+                    stmts: optimize::rules_read(&model.assignment_rules, law)
+                        .into_iter()
+                        .map(|a| Stmt::Let(a.target, &a.expr))
+                        .collect(),
+                    end: End::F64(law),
+                })
+            })
+            .collect();
+        m.searched(
+            &sig(abi::PROPENSITY, &[I32, F64, I32, I32], &[F64], INDEXED),
             &branches,
             Tail::F64Zero,
         )?;
@@ -909,6 +947,7 @@ fn size_functions(
 /// The module of a model from the programs of the optimizer, with the outputs of the code as
 /// written (see [`module`]); `model_defaults`, `model_event_apply` and the sizes are the code
 /// as written.
+#[allow(clippy::too_many_arguments)]
 fn optimized_module(
     model: &Model,
     jacobian: &JacobianIr,
@@ -917,6 +956,7 @@ fn optimized_module(
     limits: Limits,
     plan: &Plan,
     lu: Option<&lu_kernel::LuKernel>,
+    propensity: bool,
 ) -> Result<Vec<u8>, CompileError> {
     let mut m = ModuleBuilder::default();
     m.limits = limits;
@@ -1008,6 +1048,22 @@ fn optimized_module(
         m.indexed(
             &sig(name, &[I32, F64, I32, I32], &[F64], INDEXED),
             &lets(&part.prefix),
+            &branches,
+            Tail::F64Zero,
+        )?;
+    }
+
+    // model_propensity(j, t, y, p) -> f64: the kinetic law of the reaction `j`
+    if propensity && !plan.propensity.branches.is_empty() {
+        let branches: Vec<Option<Branch<'_>>> = plan
+            .propensity
+            .branches
+            .iter()
+            .map(|b| b.as_ref().map(|b| returning(b, End::F64)))
+            .collect();
+        debug_assert!(plan.propensity.prefix.statements.is_empty());
+        m.searched(
+            &sig(abi::PROPENSITY, &[I32, F64, I32, I32], &[F64], INDEXED),
             &branches,
             Tail::F64Zero,
         )?;
@@ -1494,6 +1550,7 @@ pub fn description(
                 initial_value: e.initial_value,
                 use_values_from_trigger_time: e.use_values_from_trigger_time,
                 n_assignments: e.assignments.len() as u32,
+                draws: e.draws.clone(),
             })
             .collect(),
         n_roots,
@@ -1520,6 +1577,7 @@ fn stochastic(model: &Model) -> Option<sbmlsim_abi::Stochastic> {
     if !model.driven.is_empty() {
         stochastic.refused.push("a driven species".to_string());
     }
+    stochastic.propensity = model.propensity_laws().is_some();
     Some(stochastic)
 }
 
@@ -1628,6 +1686,7 @@ mod tests {
         let rule_value = Expr::Symbol(model.assignment_rules[1].target);
         model.events.push(Event {
             id: None,
+            draws: Vec::new(),
             trigger: differential.clone(),
             initial_value: false,
             persistent: true,

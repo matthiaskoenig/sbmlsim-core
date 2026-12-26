@@ -143,6 +143,7 @@ pub fn generate_model_with_options(
     jacobian: JacobianChoice,
     parameter_jacobian: bool,
 ) -> Result<CSource, CError> {
+    refuse_special(model)?;
     let discontinuities = model
         .try_discontinuity_roots()
         .map_err(|e| CError::Model(e.to_string()))?;
@@ -173,6 +174,22 @@ pub fn generate_model_with_options(
     Ok(CSource { code, description })
 }
 
+/// Refuses a model with a draw of distrib whose quantile has no closed form: the C of mathlib
+/// has the functions of the other draws alone; the JIT and the wasm target call the ones of
+/// mathlib itself.
+fn refuse_special(model: &Model) -> Result<(), CError> {
+    match model.special_function() {
+        Some(special) => Err(CError::Unsupported {
+            feature: format!(
+                "the function {} of a draw of distrib of the gamma, chisquare, binomial or \
+                 poisson distribution (the JIT and the wasm target compile it)",
+                special.name()
+            ),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// The programs of the optimizer of a model and its description; refuses a model which reads
 /// its history and a model without an analytic Jacobian.
 pub(crate) fn prepare(
@@ -181,6 +198,7 @@ pub(crate) fn prepare(
     choice: JacobianChoice,
     parameter_jacobian: bool,
 ) -> Result<(Plan, ModelDescription, bool), CError> {
+    refuse_special(model)?;
     let discontinuities = model
         .try_discontinuity_roots()
         .map_err(|e| CError::Model(e.to_string()))?;
@@ -1064,6 +1082,10 @@ impl Body {
             Op::Exp => self.call(self.flavour.libm("exp"), &args[0], level),
             Op::Ln => self.call(self.flavour.libm("log"), &args[0], level),
             Op::Factorial => self.call("sbmlsim_math_factorial", &args[0], level),
+            Op::Special(special) => unreachable!(
+                "{} is refused before the C of a model is written",
+                special.name()
+            ),
             Op::NormalPpf => self.call("sbmlsim_math_normal_ppf", &args[0], level),
             Op::NormalCdf => self.call("sbmlsim_math_normal_cdf", &args[0], level),
             Op::Log1p => self.call(self.flavour.libm("log1p"), &args[0], level),
@@ -1356,6 +1378,26 @@ pub(crate) fn source(
             let value = b.f64(e);
             b.line(&format!("return {value};"));
         });
+    }
+    // propensity(i, t, y, p): the kinetic law of a reaction of a stochastic simulation
+    if description
+        .stochastic
+        .as_ref()
+        .is_some_and(|s| s.propensity)
+    {
+        let part = &plan.propensity;
+        indexed(
+            &mut unit,
+            "double",
+            "propensity",
+            INDEXED,
+            part,
+            "0.0",
+            |b, e| {
+                let value = b.f64(e);
+                b.line(&format!("return {value};"));
+            },
+        );
     }
     let arguments = format!("{INDEXED}, double *restrict out");
     unit.function("void", "event_values", &arguments, |b| {

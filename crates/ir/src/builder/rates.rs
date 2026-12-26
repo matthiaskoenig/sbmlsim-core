@@ -165,16 +165,27 @@ impl Context for Builder<'_> {
     }
 
     fn begin_draw(&mut self, distrib: Distrib, element: &str) -> Result<usize, CompileError> {
-        let Some((target, n)) = &mut self.drawing else {
+        let Some(drawing) = &mut self.drawing else {
             return Err(expr::draw_refused(distrib, element));
         };
-        let id = format!("{target}__{n}");
-        *n += 1;
-        self.draws.push((id, None));
-        Ok(self.draws.len() - 1)
+        let id = format!("{}__{}", drawing.id, drawing.n);
+        drawing.n += 1;
+        if drawing.event {
+            self.event_draws.push(id);
+            Ok(self.event_draws.len() - 1)
+        } else {
+            self.draws.push((id, None));
+            Ok(self.draws.len() - 1)
+        }
     }
 
     fn end_draw(&mut self, site: usize, distrib: Distrib, args: Vec<Expr>) -> Expr {
+        if self.drawing.as_ref().is_some_and(|drawing| drawing.event) {
+            // the value of a draw of an event assignment is computed where it is read, from
+            // the uniform number the engine sets before every evaluation
+            let u = Symbol::Param(index(self.first_event_draw + site));
+            return crate::draws::inverse(distrib, Expr::Symbol(u), &args);
+        }
         self.draws[site].1 = Some((distrib, args));
         Expr::Symbol(Symbol::Param(index(self.first_draw + 2 * site + 1)))
     }

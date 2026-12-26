@@ -67,6 +67,13 @@ pub trait ModelFns {
     fn priority(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64;
     /// The delay of event `i`.
     fn delay(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64;
+    /// The kinetic law of the reaction `j` of a stochastic simulation
+    /// ([`sbmlsim_abi::Stochastic::reactions`]), with the bits of its selection. It is called
+    /// only for a model with [`sbmlsim_abi::Stochastic::propensity`]; a model without the
+    /// function gives no number.
+    fn propensity(&self, _j: u32, _t: f64, _y: &[f64], _p: &[f64]) -> f64 {
+        f64::NAN
+    }
     /// Evaluates the assignments of event `i` into `out`.
     fn event_values(&self, i: u32, t: f64, y: &[f64], p: &[f64], out: &mut [f64]);
     /// Applies the evaluated assignments of event `i` at the time `t`.
@@ -801,6 +808,7 @@ mod test_models {
                         initial_value: e.initial_value,
                         use_values_from_trigger_time: e.use_values_from_trigger_time,
                         n_assignments: e.assignments.len() as u32,
+                        draws: Vec::new(),
                     })
                     .collect(),
                 n_algebraic: 0,

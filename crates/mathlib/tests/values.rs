@@ -438,7 +438,7 @@ fn log1p_and_expm1_are_those_of_libm() {
     check1("expm1", f::math_expm1, f64::exp_m1, -40.0, 40.0);
 }
 
-const NAMES: [&str; 25] = [
+const NAMES: [&str; 33] = [
     "math_exp",
     "math_log",
     "math_log10",
@@ -464,7 +464,91 @@ const NAMES: [&str; 25] = [
     "math_normal_cdf",
     "math_log1p",
     "math_expm1",
+    "math_gamma_p",
+    "math_gamma_q",
+    "math_gamma_p_inv",
+    "math_gamma_q_inv",
+    "math_poisson_cdf",
+    "math_poisson_ppf",
+    "math_binomial_cdf",
+    "math_binomial_ppf",
 ];
+
+#[test]
+fn the_poisson_distribution_is_the_one_of_scipy() {
+    use sbmlsim_mathlib::special::{poisson_cdf, poisson_ppf};
+    // scipy.stats.poisson(mu).cdf(k)
+    for (mu, k, want) in [
+        (1.5, 0.0, 0.22313016014842982),
+        (1.5, 3.0, 0.9343575456215499),
+        (1.5, 3.9, 0.9343575456215499),
+        (250.0, 230.0, 0.10763990929171266),
+        (1e5, 100100.0, 0.6248647291365496),
+    ] {
+        let got = poisson_cdf(k, mu);
+        assert!((got - want).abs() <= 1e-12 * want, "cdf({k}; {mu}): {got}");
+    }
+    assert_eq!(poisson_cdf(-0.5, 1.5), 0.0);
+    assert_eq!(poisson_cdf(f64::INFINITY, 1.5), 1.0);
+    assert_eq!(poisson_cdf(0.0, 0.0), 1.0);
+    assert!(poisson_cdf(1.0, -1.0).is_nan());
+    assert!(poisson_cdf(f64::NAN, 1.0).is_nan());
+    // scipy.stats.poisson(mu).ppf(q)
+    for (mu, q, want) in [
+        (1.5, 0.2, 0.0),
+        (1.5, 0.99, 5.0),
+        (250.0, 1e-12, 147.0),
+        (1e5, 0.999999, 101507.0),
+        (0.001, 0.5, 0.0),
+        (1e9, 0.5, 1e9),
+    ] {
+        assert_eq!(poisson_ppf(q, mu), want, "ppf({q}; {mu})");
+    }
+    // the quantile is the smallest count whose distribution function reaches the probability
+    for mu in [0.3, 4.0, 77.7] {
+        for q in [1e-9, 0.1, 0.5, 0.9, 1.0 - 1e-9] {
+            let k = poisson_ppf(q, mu);
+            assert!(poisson_cdf(k, mu) >= q, "{mu} {q}");
+            assert!(k == 0.0 || poisson_cdf(k - 1.0, mu) < q, "{mu} {q}");
+        }
+    }
+    assert_eq!(poisson_ppf(0.0, 2.0), -1.0);
+    assert_eq!(poisson_ppf(1.0, 2.0), f64::INFINITY);
+    assert_eq!(poisson_ppf(0.7, 0.0), 0.0);
+    assert!(poisson_ppf(0.5, f64::INFINITY).is_nan());
+    assert!(poisson_ppf(1.5, 2.0).is_nan());
+}
+
+#[test]
+fn the_functions_of_the_draws_have_their_domains() {
+    use sbmlsim_mathlib::draws as d;
+    // below its support a distribution function is zero, and not a number stays one
+    assert_eq!(d::math_gamma_p(2.0, -1.0), 0.0);
+    assert_eq!(d::math_gamma_q(2.0, -1.0), 1.0);
+    assert!(d::math_gamma_p(2.0, f64::NAN).is_nan());
+    assert!(d::math_gamma_p(-2.0, 1.0).is_nan());
+    assert!((d::math_gamma_p(1.0, 2.0) - (1.0 - (-2f64).exp())).abs() < 1e-15);
+    assert!((d::math_gamma_p_inv(1.0, 0.5) - 2f64.ln()).abs() < 1e-15);
+    assert!((d::math_gamma_q_inv(1.0, 0.25) - 4f64.ln()).abs() < 1e-15);
+    assert_eq!(d::math_poisson_cdf(1.5, -1.0), 0.0);
+    assert_eq!(d::math_poisson_ppf(1.5, 0.0), 0.0);
+    assert!(d::math_poisson_ppf(1.5, f64::NAN).is_nan());
+    assert!(d::math_poisson_ppf(-1.5, 0.5).is_nan());
+    // the trials of a binomial distribution are a count
+    assert_eq!(d::math_binomial_cdf(10.0, 0.5, -1.0), 0.0);
+    assert_eq!(d::math_binomial_cdf(10.0, 0.5, 10.0), 1.0);
+    assert_eq!(d::math_binomial_cdf(10.0, 0.5, 12.5), 1.0);
+    assert!((d::math_binomial_cdf(10.0, 0.5, 5.7) - 0.623046875).abs() < 1e-12);
+    assert!(d::math_binomial_cdf(10.5, 0.5, 3.0).is_nan());
+    assert!(d::math_binomial_cdf(-1.0, 0.5, 3.0).is_nan());
+    assert!(d::math_binomial_cdf(10.0, 1.5, 12.0).is_nan());
+    assert!(d::math_binomial_cdf(10.0, 0.5, f64::NAN).is_nan());
+    assert_eq!(d::math_binomial_ppf(10.0, 0.5, 0.5), 5.0);
+    assert_eq!(d::math_binomial_ppf(10.0, 0.5, 0.0), 0.0);
+    assert_eq!(d::math_binomial_ppf(0.0, 0.5, 0.5), 0.0);
+    assert!(d::math_binomial_ppf(10.5, 0.5, 0.5).is_nan());
+    assert!(d::math_binomial_ppf(10.0, 0.5, f64::NAN).is_nan());
+}
 
 #[test]
 fn wasm_has_no_imports() {

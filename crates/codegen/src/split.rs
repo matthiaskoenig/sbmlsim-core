@@ -392,6 +392,32 @@ impl ModuleBuilder {
         Ok(())
     }
 
+    /// A function of an index (the local 0) of many branches without a prefix (the kinetic
+    /// law of a reaction): the branch is found by halving the range of the index, in a number
+    /// of comparisons which grows with the logarithm of the branches. Above the limits it is
+    /// [`ModuleBuilder::indexed`], whose helper functions try the branches in their order.
+    pub(crate) fn searched(
+        &mut self,
+        sig: &Signature<'_>,
+        branches: &[Option<Branch<'_>>],
+        tail: Tail,
+    ) -> Result<(), CompileError> {
+        let mut f = self.body(
+            sig.exported.then_some(sig.name),
+            sig.params,
+            sig.results,
+            sig.ctx,
+        );
+        emit_searched(&mut f, branches, 0, branches.len());
+        emit_tail(&mut f, tail);
+        if f.within_limits() {
+            f.finish()?;
+            return Ok(());
+        }
+        drop(f);
+        self.indexed(sig, &[], branches, tail)
+    }
+
     /// A function of an event index (the local 0): the lets of `prefix`, then per event its
     /// branch, `if i == k { ... return }`, then `tail`; split into helper functions of
     /// consecutive events, which the function dispatches to by the index, when it is above the
@@ -502,6 +528,26 @@ impl ModuleBuilder {
         f.finish()?;
         Ok(())
     }
+}
+
+/// The branches `from..to` of a function of an index without a prefix, found by halving the
+/// range of the index: `if i < middle { the lower half }`, then the upper half, down to four
+/// branches, which are tried in their order. Every branch returns, so an index without a
+/// branch leaves the halves for the tail.
+fn emit_searched(f: &mut Body<'_>, branches: &[Option<Branch<'_>>], from: usize, to: usize) {
+    if to - from <= 4 {
+        for (k, branch) in branches.iter().enumerate().take(to).skip(from) {
+            if let Some(branch) = branch {
+                emit_branch(f, k as u32, branch, &[]);
+            }
+        }
+        return;
+    }
+    let middle = from + (to - from) / 2;
+    f.if_index_below(middle as u32);
+    emit_searched(f, branches, from, middle);
+    f.end();
+    emit_searched(f, branches, middle, to);
 }
 
 /// The function of an event index as one function: the lets of the prefix, then the branches.

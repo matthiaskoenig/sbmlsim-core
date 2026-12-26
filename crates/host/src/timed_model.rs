@@ -89,6 +89,9 @@ impl ModelFns for TimedModel {
     fn delay(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
         self.model.delay(i, t, y, p)
     }
+    fn propensity(&self, j: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
+        self.model.propensity(j, t, y, p)
+    }
     fn event_values(&self, i: u32, t: f64, y: &[f64], p: &[f64], out: &mut [f64]) {
         self.model.event_values(i, t, y, p, out)
     }

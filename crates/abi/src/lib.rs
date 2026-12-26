@@ -48,6 +48,11 @@
 //! - `model_priority(i, t, y, p) -> f64` is the priority of event `i`, 0 for an event without
 //!   one.
 //! - `model_delay(i, t, y, p) -> f64` is the delay of event `i`, 0 for an event without one.
+//! - `model_propensity(j, t, y, p) -> f64` is the kinetic law of the reaction `j` of
+//!   [`Stochastic::reactions`], which a stochastic simulation evaluates after a firing for the
+//!   reactions whose law reads a state the firing changed. A model carries it only with
+//!   [`Stochastic::propensity`] (since 0.107.0); the engine evaluates the kinetic laws as
+//!   selections without it.
 //! - `model_event_values(i, t, y, p, out)` writes the values of the assignments of event `i`,
 //!   [`EventInfo::n_assignments`] values in document order, each in the quantity its math gives
 //!   (the concentration of a species of a concentration).
@@ -274,6 +279,9 @@ pub const TRIGGER: &str = "model_trigger";
 pub const PRIORITY: &str = "model_priority";
 /// Export name of `model_delay`.
 pub const DELAY: &str = "model_delay";
+/// Export name of `model_propensity`, which a model carries only with
+/// [`Stochastic::propensity`].
+pub const PROPENSITY: &str = "model_propensity";
 /// Export name of `model_event_values`.
 pub const EVENT_VALUES: &str = "model_event_values";
 /// Export name of `model_event_apply`.
@@ -482,6 +490,38 @@ pub struct Stochastic {
     /// diagnostic; empty for a model it runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<String>,
+    /// The events whose trigger reads the time (their indices, ascending); empty for a model
+    /// without. Such a trigger compares the time with values which do not read it
+    /// ([`Stochastic::time_roots`]); every other one is in `refused`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timed_events: Vec<u32>,
+    /// The root functions of the triggers which compare the time with a value. Between two
+    /// firings the state is constant, so the trigger of an event of `timed_events` changes
+    /// only at these values, which are stops of the simulation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_roots: Vec<StochasticTimeRoot>,
+    /// Whether the model has `model_propensity`, the kinetic law of one reaction. With it a
+    /// simulation evaluates after a firing only the kinetic laws which read a state the
+    /// firing changed ([`StochasticReaction::reads`]); without it, it evaluates them all as
+    /// selections.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub propensity: bool,
+}
+
+/// A root function of a trigger which is `time - c` or `c - time`, with a value `c` which does
+/// not read the time: the comparison of the trigger changes at the time `c`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StochasticTimeRoot {
+    /// The index of the root function among the [`ModelDescription::n_roots`] of
+    /// `model_roots`.
+    pub root: u32,
+    /// Whether the root function is `c - time`; it is `time - c` without.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub negated: bool,
+    /// Whether `c` reads a state, so that a firing may move it.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub state: bool,
 }
 
 /// A reaction of a stochastic simulation.
@@ -494,6 +534,11 @@ pub struct StochasticReaction {
     /// negative.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub reversible: bool,
+    /// The states the kinetic law reads, directly or through assignment rules, in the order
+    /// of the state vector: a firing which changes none of them leaves the propensity as it
+    /// is. Read only with [`Stochastic::propensity`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
     /// The states a firing changes, each once, in the order of the state vector.
     pub changes: Vec<StochasticChange>,
 }
@@ -991,6 +1036,13 @@ pub struct EventInfo {
     pub use_values_from_trigger_time: bool,
     /// The number of assignments.
     pub n_assignments: u32,
+    /// The ids of the draws of distrib of the assignments ([`draws`]), in the order of their
+    /// sites; absent for an event without draws. The draw `<id>` is the parameter
+    /// `distrib__u__<id>`: before the engine evaluates the values of the assignments of the
+    /// event (`model_event_values`) it sets each to the next uniform number of (0, 1) of the
+    /// stream [`draws::draw_stream`] of the seed of the simulation and the id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draws: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1077,6 +1129,7 @@ mod tests {
                 suppress_algebraic: true,
                 method: Method::Deterministic,
                 maximum_num_firings: None,
+                negative_propensity: NegativePropensity::Error,
             },
             seed: Some(42),
             sensitivities: vec!["k".to_string(), "V".to_string()],
@@ -1238,6 +1291,7 @@ mod tests {
                 initial_value: true,
                 use_values_from_trigger_time: true,
                 n_assignments: 2,
+                draws: Vec::new(),
             }],
             n_roots: 3,
             n_discontinuity_roots: 1,

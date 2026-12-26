@@ -16,7 +16,9 @@ use clap::{Args, Parser, Subcommand};
 use sbmlsim_abi::SimulationRequest;
 use sbmlsim_cli::bench::{self, BenchArgs};
 use sbmlsim_cli::csv::to_csv;
+use sbmlsim_cli::dsmts::{self, DsmtsArgs};
 use sbmlsim_cli::scaling::{self, ScalingArgs};
+use sbmlsim_cli::stochastic::{self, NegativePropensityArg, ReplicatesArgs};
 use sbmlsim_cli::testsuite::{self, TestsuiteArgs};
 use sbmlsim_cli::{MethodArg, NativeBackendArg};
 use sbmlsim_compiler::{CompileOptions, KernelOptions};
@@ -113,6 +115,11 @@ enum Command {
         /// `settings.maximum_num_firings` of the request.
         #[arg(long)]
         maximum_num_firings: Option<u64>,
+        /// What a stochastic simulation does with a negative kinetic law, instead of
+        /// `settings.negative_propensity` of the request: `error` fails the simulation,
+        /// `reverse` fires the reaction in its reverse direction.
+        #[arg(long, value_enum)]
+        negative_propensity: Option<NegativePropensityArg>,
     },
     /// Fits the parameters of a compiled model to data with a request of the contract `fit/1`.
     Fit {
@@ -140,6 +147,12 @@ enum Command {
     Bench(BenchArgs),
     /// Measures how a simulation scales with its output times and its selections.
     Scaling(ScalingArgs),
+    /// Runs the stochastic cases of the SBML Test Suite (DSMTS) and compares the means and
+    /// the standard deviations of their replicates with the expected ones.
+    Dsmts(DsmtsArgs),
+    /// Measures the replicates of a stochastic simulation of a model: the replicates and the
+    /// firings per second.
+    Replicates(ReplicatesArgs),
     /// Writes the `engine.wasm`, `mathlib.wasm`, `compiler.wasm` and `plot.wasm` of this build
     /// and the notices of the libraries of the engine (`THIRD_PARTY.md`) into a directory.
     #[cfg(feature = "browser")]
@@ -272,6 +285,7 @@ fn main() -> ExitCode {
             method,
             seed,
             maximum_num_firings,
+            negative_propensity,
         } => (|| {
             let backend = native_backend.backend();
             let mut req: SimulationRequest = read_json(&request)?;
@@ -283,6 +297,9 @@ fn main() -> ExitCode {
             }
             if let Some(firings) = maximum_num_firings {
                 req.settings.maximum_num_firings = Some(firings);
+            }
+            if let Some(negative) = negative_propensity {
+                req.settings.negative_propensity = negative.setting();
             }
             #[cfg(feature = "browser")]
             if browser {
@@ -309,6 +326,8 @@ fn main() -> ExitCode {
         Command::Testsuite(args) => testsuite::run(&args),
         Command::Bench(args) => bench::run(&args),
         Command::Scaling(args) => scaling::run(&args),
+        Command::Dsmts(args) => dsmts::run(&args),
+        Command::Replicates(args) => stochastic::run(&args),
         #[cfg(feature = "browser")]
         Command::Runtime { output } => testsuite::write_runtime(&output).map(|()| true),
     };

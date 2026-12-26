@@ -33,6 +33,26 @@ pub enum Distrib {
     LogNormal,
     /// `exponential(rate)` and `exponential(rate, lower, upper)`.
     Exponential,
+    /// `gamma(shape, scale)` and `gamma(shape, scale, lower, upper)`.
+    Gamma,
+    /// `chisquare(degrees of freedom)` and `chisquare(degrees of freedom, lower, upper)`.
+    ChiSquare,
+    /// `cauchy(scale)` of the location zero, `cauchy(location, scale)` and
+    /// `cauchy(location, scale, lower, upper)`.
+    Cauchy,
+    /// `laplace(scale)` of the location zero, `laplace(location, scale)` and
+    /// `laplace(location, scale, lower, upper)`.
+    Laplace,
+    /// `rayleigh(scale)` and `rayleigh(scale, lower, upper)`.
+    Rayleigh,
+    /// `bernoulli(probability)`: one with the probability, else zero.
+    Bernoulli,
+    /// `binomial(trials, probability)` and `binomial(trials, probability, lower, upper)`,
+    /// both bounds within the truncated form.
+    Binomial,
+    /// `poisson(rate)` and `poisson(rate, lower, upper)`, both bounds within the truncated
+    /// form.
+    Poisson,
 }
 
 impl Distrib {
@@ -44,6 +64,14 @@ impl Distrib {
             "normal" => Some(Self::Normal),
             "lognormal" => Some(Self::LogNormal),
             "exponential" => Some(Self::Exponential),
+            "gamma" => Some(Self::Gamma),
+            "chisquare" => Some(Self::ChiSquare),
+            "cauchy" => Some(Self::Cauchy),
+            "laplace" => Some(Self::Laplace),
+            "rayleigh" => Some(Self::Rayleigh),
+            "bernoulli" => Some(Self::Bernoulli),
+            "binomial" => Some(Self::Binomial),
+            "poisson" => Some(Self::Poisson),
             _ => None,
         }
     }
@@ -56,6 +84,14 @@ impl Distrib {
             Self::Normal => "normal",
             Self::LogNormal => "lognormal",
             Self::Exponential => "exponential",
+            Self::Gamma => "gamma",
+            Self::ChiSquare => "chisquare",
+            Self::Cauchy => "cauchy",
+            Self::Laplace => "laplace",
+            Self::Rayleigh => "rayleigh",
+            Self::Bernoulli => "bernoulli",
+            Self::Binomial => "binomial",
+            Self::Poisson => "poisson",
         }
     }
 
@@ -65,8 +101,10 @@ impl Distrib {
     pub const fn arities(self) -> &'static [usize] {
         match self {
             Self::Uniform => &[2],
-            Self::Normal | Self::LogNormal => &[2, 4],
-            Self::Exponential => &[1, 3],
+            Self::Normal | Self::LogNormal | Self::Gamma | Self::Binomial => &[2, 4],
+            Self::Exponential | Self::ChiSquare | Self::Rayleigh | Self::Poisson => &[1, 3],
+            Self::Cauchy | Self::Laplace => &[1, 2, 4],
+            Self::Bernoulli => &[1],
         }
     }
 }
@@ -493,8 +531,9 @@ fn apply(n: X) -> Result<Node, ReadError> {
                 let name = &url[DISTRIB_URL_PREFIX.len()..];
                 Op::Distrib(Distrib::of_name(name).ok_or_else(|| {
                     err(format!(
-                        "the distribution {name} of distrib is not compiled, only uniform, \
-                         normal, lognormal and exponential are"
+                        "{name} is no distribution of distrib: it has uniform, normal, \
+                         lognormal, exponential, gamma, chisquare, cauchy, laplace, rayleigh, \
+                         bernoulli, binomial and poisson"
                     ))
                 })?)
             }

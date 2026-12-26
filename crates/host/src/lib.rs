@@ -671,6 +671,23 @@ impl LoadedModel {
                 },
             )?;
         }
+        // The other optional model export: without it the engine evaluates the kinetic laws
+        // of a stochastic simulation as selections.
+        if model
+            .get_func(&mut store, sbmlsim_abi::PROPENSITY)
+            .is_none()
+        {
+            if desc.stochastic.as_ref().is_some_and(|s| s.propensity) {
+                bail!("model.wasm lacks the model_propensity of its description");
+            }
+            linker.func_wrap(
+                "model",
+                sbmlsim_abi::PROPENSITY,
+                |_: i32, _: f64, _: i32, _: i32| -> wasmtime::Result<f64> {
+                    wasmtime::bail!("model.wasm has no kinetic law of a reaction")
+                },
+            )?;
+        }
         link_lu_stubs(&mut linker, &mut store, model, &code.lu_stubs)?;
         wasi::reject_other_imports(&mut linker, engine_module)?;
         let engine = linker

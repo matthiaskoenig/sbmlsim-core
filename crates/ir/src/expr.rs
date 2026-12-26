@@ -118,6 +118,101 @@ pub enum Op {
     Log1p,
     /// Internal: `e^x - 1`.
     Expm1,
+    /// Internal: a function of the draws of distrib which have no closed form.
+    Special(Special),
+}
+
+/// A function of the draws of distrib which have no closed form, of
+/// `sbmlsim_mathlib::draws`: a distribution function or a quantile of the gamma, the Poisson
+/// or the binomial distribution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Special {
+    /// `P(a, x)` of `(a, x)`.
+    GammaP,
+    /// `Q(a, x)` of `(a, x)`.
+    GammaQ,
+    /// The `x` of `P(a, x) = p` of `(a, p)`.
+    GammaPInv,
+    /// The `x` of `Q(a, x) = q` of `(a, q)`.
+    GammaQInv,
+    /// The distribution function of the Poisson distribution of `(mean, k)`.
+    PoissonCdf,
+    /// The quantile of the Poisson distribution of `(mean, q)`.
+    PoissonPpf,
+    /// The distribution function of the binomial distribution of `(n, p, k)`.
+    BinomialCdf,
+    /// The quantile of the binomial distribution of `(n, p, q)`.
+    BinomialPpf,
+}
+
+impl Special {
+    /// Every function.
+    pub const ALL: [Special; 8] = [
+        Special::GammaP,
+        Special::GammaQ,
+        Special::GammaPInv,
+        Special::GammaQInv,
+        Special::PoissonCdf,
+        Special::PoissonPpf,
+        Special::BinomialCdf,
+        Special::BinomialPpf,
+    ];
+
+    /// The name of the function in mathlib (an import of a model).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Special::GammaP => "math_gamma_p",
+            Special::GammaQ => "math_gamma_q",
+            Special::GammaPInv => "math_gamma_p_inv",
+            Special::GammaQInv => "math_gamma_q_inv",
+            Special::PoissonCdf => "math_poisson_cdf",
+            Special::PoissonPpf => "math_poisson_ppf",
+            Special::BinomialCdf => "math_binomial_cdf",
+            Special::BinomialPpf => "math_binomial_ppf",
+        }
+    }
+
+    /// The number of its arguments.
+    #[must_use]
+    pub const fn arity(self) -> usize {
+        match self {
+            Special::BinomialCdf | Special::BinomialPpf => 3,
+            _ => 2,
+        }
+    }
+
+    /// Its value of `x`, of mathlib.
+    #[must_use]
+    pub fn eval(self, x: &[f64]) -> f64 {
+        use sbmlsim_mathlib::draws as m;
+        match self {
+            Special::GammaP => m::math_gamma_p(x[0], x[1]),
+            Special::GammaQ => m::math_gamma_q(x[0], x[1]),
+            Special::GammaPInv => m::math_gamma_p_inv(x[0], x[1]),
+            Special::GammaQInv => m::math_gamma_q_inv(x[0], x[1]),
+            Special::PoissonCdf => m::math_poisson_cdf(x[0], x[1]),
+            Special::PoissonPpf => m::math_poisson_ppf(x[0], x[1]),
+            Special::BinomialCdf => m::math_binomial_cdf(x[0], x[1], x[2]),
+            Special::BinomialPpf => m::math_binomial_ppf(x[0], x[1], x[2]),
+        }
+    }
+
+    /// The address of the function, for the code which calls it in the process.
+    #[must_use]
+    pub fn address(self) -> *const u8 {
+        use sbmlsim_mathlib::draws as m;
+        match self {
+            Special::GammaP => m::math_gamma_p as *const u8,
+            Special::GammaQ => m::math_gamma_q as *const u8,
+            Special::GammaPInv => m::math_gamma_p_inv as *const u8,
+            Special::GammaQInv => m::math_gamma_q_inv as *const u8,
+            Special::PoissonCdf => m::math_poisson_cdf as *const u8,
+            Special::PoissonPpf => m::math_poisson_ppf as *const u8,
+            Special::BinomialCdf => m::math_binomial_cdf as *const u8,
+            Special::BinomialPpf => m::math_binomial_ppf as *const u8,
+        }
+    }
 }
 
 /// An expression.
@@ -238,7 +333,9 @@ pub(crate) trait Context {
 pub(crate) fn draw_refused(distrib: Distrib, element: &str) -> CompileError {
     CompileError::Invalid(format!(
         "the draw {} of distrib in {element} is not compiled: a draw is compiled only in an \
-         initial assignment",
+         initial assignment, which draws it once, and in an event assignment, which draws it \
+         when the event is evaluated; in other math the times of its evaluation are not \
+         defined",
         distrib.name()
     ))
 }

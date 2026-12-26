@@ -1,0 +1,553 @@
+[
+{"name": "baseline-immigration_death-native-1", "measurement": {
+  "model": "immigration_death",
+  "reactions": 2,
+  "states": 1,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 20000,
+  "failed": 0,
+  "firings": 37989391,
+  "seconds": 2.386729116,
+  "rounds": [
+    2.405969174,
+    2.430843178,
+    2.425955966,
+    2.386729116,
+    2.396119166
+  ],
+  "replicates_per_second": 8379.669006392596,
+  "firings_per_second": 15916926.11672149,
+  "mean_end": 99.91605
+}
+}
+,
+{"name": "baseline-immigration_death-native-32", "measurement": {
+  "model": "immigration_death",
+  "reactions": 2,
+  "states": 1,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 20000,
+  "failed": 0,
+  "firings": 37989391,
+  "seconds": 0.139197706,
+  "rounds": [
+    0.198367337,
+    0.154986835,
+    0.149719538,
+    0.142219516,
+    0.139197706
+  ],
+  "replicates_per_second": 143680.52875813915,
+  "firings_per_second": 272916789.30398464,
+  "mean_end": 99.91605
+}
+}
+,
+{"name": "baseline-immigration_death-wasm-1", "measurement": {
+  "model": "immigration_death",
+  "reactions": 2,
+  "states": 1,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 20000,
+  "failed": 0,
+  "firings": 37989391,
+  "seconds": 4.087077311,
+  "rounds": [
+    4.096437907,
+    4.111550973,
+    4.111631976,
+    4.087077311,
+    4.107047193
+  ],
+  "replicates_per_second": 4893.472395584934,
+  "firings_per_second": 9295001.809179137,
+  "mean_end": 99.91605
+}
+}
+,
+{"name": "baseline-ring1000-native-1", "measurement": {
+  "model": "ring1000",
+  "reactions": 1000,
+  "states": 1000,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 100,
+  "failed": 0,
+  "firings": 2000444,
+  "seconds": 14.23274764,
+  "rounds": [
+    14.530607189,
+    14.403331538,
+    14.282599547,
+    14.23274764,
+    14.388780549
+  ],
+  "replicates_per_second": 7.026050241975625,
+  "firings_per_second": 140552.20050258687,
+  "mean_end": 19.96
+}
+}
+,
+{"name": "baseline-ring1000-native-32", "measurement": {
+  "model": "ring1000",
+  "reactions": 1000,
+  "states": 1000,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 100,
+  "failed": 0,
+  "firings": 2000444,
+  "seconds": 1.001840148,
+  "rounds": [
+    1.01268654,
+    1.001840148,
+    1.009559904,
+    1.02027006,
+    1.006774579
+  ],
+  "replicates_per_second": 99.81632319250994,
+  "firings_per_second": 1996769.6483251736,
+  "mean_end": 19.96
+}
+}
+,
+{"name": "baseline-ring1000-wasm-1", "measurement": {
+  "model": "ring1000",
+  "reactions": 1000,
+  "states": 1000,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 100,
+  "failed": 0,
+  "firings": 2000444,
+  "seconds": 20.288090655,
+  "rounds": [
+    20.472673281,
+    20.288090655,
+    20.714926298,
+    20.694385901,
+    20.517229618000002
+  ],
+  "replicates_per_second": 4.929000057250581,
+  "firings_per_second": 98601.88590526582,
+  "mean_end": 19.96
+}
+}
+,
+{"name": "baseline-ring100-native-1", "measurement": {
+  "model": "ring100",
+  "reactions": 100,
+  "states": 100,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 1000,
+  "failed": 0,
+  "firings": 9993481,
+  "seconds": 6.753665605,
+  "rounds": [
+    6.753665605,
+    6.7788461380000005,
+    6.758721997,
+    6.814499169,
+    6.814432574
+  ],
+  "replicates_per_second": 148.06773957829083,
+  "firings_per_second": 1479712.1421885975,
+  "mean_end": 20.022
+}
+}
+,
+{"name": "baseline-ring100-native-32", "measurement": {
+  "model": "ring100",
+  "reactions": 100,
+  "states": 100,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 1000,
+  "failed": 0,
+  "firings": 9993481,
+  "seconds": 0.423847887,
+  "rounds": [
+    0.525305355,
+    0.423847887,
+    0.427698187,
+    0.43458807,
+    0.432742886
+  ],
+  "replicates_per_second": 2359.3369948780705,
+  "firings_per_second": 23577989.430911098,
+  "mean_end": 20.022
+}
+}
+,
+{"name": "baseline-ring100-wasm-1", "measurement": {
+  "model": "ring100",
+  "reactions": 100,
+  "states": 100,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 1000,
+  "failed": 0,
+  "firings": 9993481,
+  "seconds": 10.508146445,
+  "rounds": [
+    10.618625531,
+    10.5622122,
+    10.653785446,
+    10.726532351,
+    10.508146445
+  ],
+  "replicates_per_second": 95.1642618642626,
+  "firings_per_second": 951022.2428195328,
+  "mean_end": 20.022
+}
+}
+,
+{"name": "baseline-ring10-native-1", "measurement": {
+  "model": "ring10",
+  "reactions": 10,
+  "states": 10,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 5000,
+  "failed": 0,
+  "firings": 19997208,
+  "seconds": 2.076238902,
+  "rounds": [
+    2.076238902,
+    2.1571070199999998,
+    2.101535183,
+    2.099274376,
+    2.133715485
+  ],
+  "replicates_per_second": 2408.2007109989117,
+  "firings_per_second": 9631458.104718626,
+  "mean_end": 20.063
+}
+}
+,
+{"name": "baseline-ring10-native-32", "measurement": {
+  "model": "ring10",
+  "reactions": 10,
+  "states": 10,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 5000,
+  "failed": 0,
+  "firings": 19997208,
+  "seconds": 0.142425173,
+  "rounds": [
+    0.210454817,
+    0.168896065,
+    0.142425173,
+    0.142894597,
+    0.143069015
+  ],
+  "replicates_per_second": 35106.15360109129,
+  "firings_per_second": 140405011.12819433,
+  "mean_end": 20.063
+}
+}
+,
+{"name": "baseline-ring10-wasm-1", "measurement": {
+  "model": "ring10",
+  "reactions": 10,
+  "states": 10,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 5000,
+  "failed": 0,
+  "firings": 19997208,
+  "seconds": 3.686957333,
+  "rounds": [
+    3.709221495,
+    3.686957333,
+    3.712123599,
+    3.7110906139999997,
+    3.699969945
+  ],
+  "replicates_per_second": 1356.1317770747307,
+  "firings_per_second": 5423769.844314605,
+  "mean_end": 20.063
+}
+}
+,
+{"name": "current-immigration_death-native-1", "measurement": {
+  "model": "immigration_death",
+  "reactions": 2,
+  "states": 1,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 20000,
+  "failed": 0,
+  "firings": 37989391,
+  "seconds": 1.937777713,
+  "rounds": [
+    1.937777713,
+    1.968177373,
+    1.9773065220000001,
+    1.968532761,
+    1.981472756
+  ],
+  "replicates_per_second": 10321.101262454245,
+  "firings_per_second": 19604617.570498396,
+  "mean_end": 99.91605
+}
+}
+,
+{"name": "current-immigration_death-native-32", "measurement": {
+  "model": "immigration_death",
+  "reactions": 2,
+  "states": 1,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 20000,
+  "failed": 0,
+  "firings": 37989391,
+  "seconds": 0.124787593,
+  "rounds": [
+    0.14196161,
+    0.142214817,
+    0.143773733,
+    0.139392863,
+    0.124787593
+  ],
+  "replicates_per_second": 160272.34374173722,
+  "firings_per_second": 304432436.6445629,
+  "mean_end": 99.91605
+}
+}
+,
+{"name": "current-immigration_death-wasm-1", "measurement": {
+  "model": "immigration_death",
+  "reactions": 2,
+  "states": 1,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 20000,
+  "failed": 0,
+  "firings": 37989391,
+  "seconds": 4.220586376,
+  "rounds": [
+    4.387921352,
+    4.390127306,
+    4.258310017,
+    4.220586376,
+    4.280785676
+  ],
+  "replicates_per_second": 4738.678045716177,
+  "firings_per_second": 9000974.655091386,
+  "mean_end": 99.91605
+}
+}
+,
+{"name": "current-ring1000-native-1", "measurement": {
+  "model": "ring1000",
+  "reactions": 1000,
+  "states": 1000,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 100,
+  "failed": 0,
+  "firings": 2000444,
+  "seconds": 0.461938447,
+  "rounds": [
+    0.469032274,
+    0.476974898,
+    0.461938447,
+    0.467331371,
+    0.466431116
+  ],
+  "replicates_per_second": 216.47905830189538,
+  "firings_per_second": 4330542.3330567675,
+  "mean_end": 19.96
+}
+}
+,
+{"name": "current-ring1000-native-32", "measurement": {
+  "model": "ring1000",
+  "reactions": 1000,
+  "states": 1000,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 100,
+  "failed": 0,
+  "firings": 2000444,
+  "seconds": 0.039365562,
+  "rounds": [
+    0.044683515,
+    0.04158466,
+    0.043027697,
+    0.039365562,
+    0.040440345
+  ],
+  "replicates_per_second": 2540.2914354429895,
+  "firings_per_second": 50817107.60283316,
+  "mean_end": 19.96
+}
+}
+,
+{"name": "current-ring1000-wasm-1", "measurement": {
+  "model": "ring1000",
+  "reactions": 1000,
+  "states": 1000,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 100,
+  "failed": 0,
+  "firings": 2000444,
+  "seconds": 0.773594074,
+  "rounds": [
+    0.782424501,
+    0.773594074,
+    0.782368355,
+    0.801716897,
+    0.782480537
+  ],
+  "replicates_per_second": 129.26676064480813,
+  "firings_per_second": 2585909.1573134256,
+  "mean_end": 19.96
+}
+}
+,
+{"name": "current-ring100-native-1", "measurement": {
+  "model": "ring100",
+  "reactions": 100,
+  "states": 100,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 1000,
+  "failed": 0,
+  "firings": 9993481,
+  "seconds": 1.360026231,
+  "rounds": [
+    1.366029454,
+    1.372970514,
+    1.3853236230000001,
+    1.363287101,
+    1.360026231
+  ],
+  "replicates_per_second": 735.2799359352945,
+  "firings_per_second": 7348006.069450582,
+  "mean_end": 20.022
+}
+}
+,
+{"name": "current-ring100-native-32", "measurement": {
+  "model": "ring100",
+  "reactions": 100,
+  "states": 100,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 1000,
+  "failed": 0,
+  "firings": 9993481,
+  "seconds": 0.078243645,
+  "rounds": [
+    0.129695465,
+    0.091656521,
+    0.090077788,
+    0.08593138,
+    0.078243645
+  ],
+  "replicates_per_second": 12780.590679281366,
+  "firings_per_second": 127722590.12217541,
+  "mean_end": 20.022
+}
+}
+,
+{"name": "current-ring100-wasm-1", "measurement": {
+  "model": "ring100",
+  "reactions": 100,
+  "states": 100,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 1000,
+  "failed": 0,
+  "firings": 9993481,
+  "seconds": 2.6158771400000003,
+  "rounds": [
+    2.693567583,
+    2.713433379,
+    2.699139275,
+    2.70709771,
+    2.6158771400000003
+  ],
+  "replicates_per_second": 382.2809507024477,
+  "firings_per_second": 3820317.417506848,
+  "mean_end": 20.022
+}
+}
+,
+{"name": "current-ring10-native-1", "measurement": {
+  "model": "ring10",
+  "reactions": 10,
+  "states": 10,
+  "engine": "native-jit",
+  "threads": 1,
+  "replicates": 5000,
+  "failed": 0,
+  "firings": 19997208,
+  "seconds": 1.707177484,
+  "rounds": [
+    1.731556898,
+    1.707177484,
+    1.75300824,
+    1.738287792,
+    1.767441957
+  ],
+  "replicates_per_second": 2928.8108863085263,
+  "firings_per_second": 11713608.09723519,
+  "mean_end": 20.063
+}
+}
+,
+{"name": "current-ring10-native-32", "measurement": {
+  "model": "ring10",
+  "reactions": 10,
+  "states": 10,
+  "engine": "native-jit",
+  "threads": 32,
+  "replicates": 5000,
+  "failed": 0,
+  "firings": 19997208,
+  "seconds": 0.120692883,
+  "rounds": [
+    0.156007688,
+    0.131791261,
+    0.129508152,
+    0.120692883,
+    0.12117429
+  ],
+  "replicates_per_second": 41427.46345697948,
+  "firings_per_second": 165686720.73232356,
+  "mean_end": 20.063
+}
+}
+,
+{"name": "current-ring10-wasm-1", "measurement": {
+  "model": "ring10",
+  "reactions": 10,
+  "states": 10,
+  "engine": "wasm",
+  "threads": 1,
+  "replicates": 5000,
+  "failed": 0,
+  "firings": 19997208,
+  "seconds": 3.835892163,
+  "rounds": [
+    3.835892163,
+    3.8581538699999998,
+    3.890138945,
+    3.885645935,
+    3.888668408
+  ],
+  "replicates_per_second": 1303.4777276141065,
+  "firings_per_second": 5213183.048493327,
+  "mean_end": 20.063
+}
+}
+]

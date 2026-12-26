@@ -10,7 +10,7 @@ This page covers how a compiled model (`model.wasm` and `model.json`) is simulat
 sbmlsim-core simulate crates/host/tests/decay-model crates/host/tests/decay-model/request.json [-o out.csv]
 ```
 
-`--method gillespie` runs a [stochastic simulation](stochastic.md) of the request, `--seed N` with the seed `N` and `--maximum-num-firings N` with a limit of its firings; each replaces its field of the request.
+`--method gillespie` runs a [stochastic simulation](stochastic.md) of the request, `--seed N` with the seed `N`, `--maximum-num-firings N` with a limit of its firings and `--negative-propensity reverse` with the reactions of a negative net rate firing in reverse; each replaces its field of the request.
 
 The host stops a WASM execution after 30 seconds; `--timeout-ms N` changes the deadline, `--timeout-ms 0` disables it. Compilation and native C code are not interrupted.
 
@@ -154,6 +154,7 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `suppress_algebraic` | `false` | IDA leaves algebraic states out of its error test; refused without algebraic rules |
 | `method` | `"deterministic"` | `"deterministic"`, or `"gillespie"` for a [stochastic simulation](stochastic.md), which ignores the settings above |
 | `maximum_num_firings` | not set | most firings of a stochastic simulation; not set is no limit |
+| `negative_propensity` | `"error"` | what a negative kinetic law does in a stochastic simulation: `"error"` fails the run, `"reverse"` fires the reaction in its reverse direction ([Net rates](stochastic.md#net-rates)) |
 
 The order bound of the method a run does not use is ignored. Rerunning a request at a lower order estimates the solver error neither run reports.
 
@@ -208,28 +209,52 @@ For an `autonomous` description whose rates are all zero at the initialized stat
 
 ## Draws of distrib
 
-A distrib distribution in an initial assignment (the `<csymbol>` `http://www.sbml.org/sbml/symbols/distrib/<name>`) is a draw: the engine draws it once, at initialization, from the seed of the request.
+A distribution of the package distrib in math (the `<csymbol>` `http://www.sbml.org/sbml/symbols/distrib/<name>`) is a draw from the seed of the request. A draw is compiled in two places, where the time of its evaluation is defined:
+
+| where | when it is drawn |
+|---|---|
+| an initial assignment | once, at the initialization |
+| an event assignment | at every evaluation of the assignments of the event: at the time of its trigger for an event with `useValuesFromTriggerTime="true"`, else at the time of its execution. Every execution of the event has draws of its own. Since 0.107.0 |
+
+A draw in other math (an assignment rule, a rate rule, an algebraic rule, a kinetic law, a trigger, a delay, a priority), also through a function definition, is refused and the element is named. Such math is evaluated whenever the solver needs its value, so the number of the draws and their times would be the ones of the steps of the solver and not of the model: a rate or a propensity which is drawn again at every evaluation has no exact meaning. A model which needs noise at given times draws it in an event and reads the assigned parameter in its rules and kinetic laws.
 
 | distribution | arguments |
 |---|---|
 | `uniform(a, b)` | the bounds |
-| `normal(mean, sd)`, `normal(mean, sd, lower, upper)` | truncated to `[lower, upper]` with four |
-| `lognormal(mu, sigma)`, `lognormal(mu, sigma, lower, upper)` | `mu` and `sigma` of the logarithm, truncated to `[lower, upper]` with four |
-| `exponential(rate)`, `exponential(rate, lower, upper)` | truncated to `[lower, upper]` with three |
+| `normal(mean, sd)`, `normal(mean, sd, lower, upper)` | |
+| `lognormal(mu, sigma)`, `lognormal(mu, sigma, lower, upper)` | `mu` and `sigma` of the logarithm |
+| `exponential(rate)`, `exponential(rate, lower, upper)` | |
+| `gamma(shape, scale)`, `gamma(shape, scale, lower, upper)` | since 0.107.0, as the distributions below |
+| `chisquare(degrees)`, `chisquare(degrees, lower, upper)` | the gamma distribution of the shape `degrees / 2` and the scale 2 |
+| `cauchy(scale)`, `cauchy(location, scale)`, `cauchy(location, scale, lower, upper)` | the location is 0 with one argument |
+| `laplace(scale)`, `laplace(location, scale)`, `laplace(location, scale, lower, upper)` | the location is 0 with one argument |
+| `rayleigh(scale)`, `rayleigh(scale, lower, upper)` | |
+| `bernoulli(probability)` | 1 with the probability, else 0 |
+| `binomial(trials, probability)`, `binomial(trials, probability, lower, upper)` | a count |
+| `poisson(rate)`, `poisson(rate, lower, upper)` | a count |
+
+These are the distributions of distrib. The form with `lower` and `upper` is the distribution truncated to `[lower, upper]`; of the counts of `binomial` and `poisson` both bounds are within. An infinite bound is no bound.
+
+Every draw is the quantile of its distribution at one uniform number of (0, 1) (the inverse distribution function), a truncated one at the number mapped into the mass between its bounds. The quantiles of `gamma`, `chisquare`, `binomial` and `poisson` have no closed form: they are functions of the math library of the engine (the regularized incomplete gamma and beta functions and their inverses), which the wasm target and the JIT call. The C target does not have them and refuses a model with such a draw by name; the JIT, the default native code, runs it. In Python `Runtime.load_sbml` loads such a model with the JIT, and `compile_sbml`, which writes the C of a model, refuses it.
 
 | condition | result |
 |---|---|
-| other distribution, or a draw outside an initial assignment (also via a function definition) | refused, naming the element |
-| bounds in wrong order, interval without mass, argument outside its domain | initialization fails, naming the draw |
+| a name which is no distribution of distrib | refused, naming it |
+| bounds in wrong order, interval without mass, argument outside its domain (a scale which is not positive, a probability outside of `[0, 1]`, trials which are no count) | the initialization fails, naming the draw; at an event the simulation fails, naming the event and its draws |
 | model with draws and no seed (also its initial values without a request) | refused, naming the draws |
 | model with an id of a hidden draw parameter, or PEtab problem estimating one | refused |
 | draw as sensitivity target or fit parameter | refused |
-| CUDA target | run the initialization kernel once per batch before Rodas3 |
+| forward sensitivities of a model which draws in an event assignment | refused |
+| CUDA target | run the initialization kernel once per batch before Rodas3 (a model with events is refused there) |
 | QFunction | draws are unsupported |
 
-An infinite bound is no bound. A draw in an untaken `piecewise` branch fails nothing.
+A draw of an initial assignment in an untaken `piecewise` branch fails nothing.
 
-Each draw site becomes two hidden parameters: `distrib__u__<target>__<n>`, its uniform number, and `distrib__x__<target>__<n>`, its value. The draw id `<target>__<n>` is listed in `draws` of `model.json`. A draw depends only on the seed and its id, so adding a draw leaves the others unchanged, bitwise identical on every host. A `preinit` value of `distrib__u__<id>` (or a varying target of a prepared request) pins the draw. The core never picks a seed; its host does.
+Each draw site of an initial assignment becomes two hidden parameters: `distrib__u__<target>__<n>`, its uniform number, and `distrib__x__<target>__<n>`, its value. The draw id `<target>__<n>` is listed in `draws` of `model.json`. A `preinit` value of `distrib__u__<id>` (or a varying target of a prepared request) pins the draw.
+
+Each draw site of an event assignment becomes one hidden parameter, `distrib__u__<event>__<variable>__<n>`, its uniform number, which the engine sets before it evaluates the assignments; `<event>` is the id of the event, `event<k>` for the event `k` of the document (from 0) without one. The ids are listed in `draws` of the event in `model.json`. The parameter is not settable.
+
+A draw depends only on the seed and its id: every draw has a stream of its own (xoshiro256++ seeded from the seed and the id). A draw of an initial assignment is the first number of its stream, the execution `k` of an event takes the number `k` of the streams of its draws. So adding a draw leaves the others unchanged, the draws do not depend on the threads or on the order of evaluation, and they are bitwise identical on every host. The points of a prepared request draw from the [child seeds](stochastic.md#seeds-and-replicates) of its seed, a stepper continues its streams over its advances. The core never picks a seed; its host does.
 
 For CUDA, allocate one column per entry of `CudaSource.parameter_ids`. Fill the leading columns with the requested point parameters. Pass the doubles from `CudaSource.draw_inputs(seed, n)` to `CudaSource.initializer` as `(n, t0, y, p, u)`. This kernel evaluates the initial assignments for each point and writes the initial states and remaining parameter columns. Reuse these buffers across integration intervals. The host build exports the same initializer for testing.
 
@@ -304,7 +329,7 @@ The command line prints it (`integration failed at t = 0 (flag -4): ...`); JavaS
 | `selections` | selectable ids, `{"id", "index"}`; `[S]` is a concentration |
 | `jacobian` | `{"analytic": pattern}` or `{"colored_difference": {"pattern", "colors", "reason"}}`; patterns are CSC (`n`, `col_ptr`, `row_idx`) |
 | `jacobian_p` | pattern of the parameter Jacobian (`rows`, `col_ptr`, `row_idx`, a column per parameter); omitted without `model_jac_p` |
-| `events` | per event: `id` (may be empty), `has_delay`, `has_priority`, `persistent`, `initial_value`, `use_values_from_trigger_time`, `n_assignments` |
+| `events` | per event: `id` (may be empty), `has_delay`, `has_priority`, `persistent`, `initial_value`, `use_values_from_trigger_time`, `n_assignments`, and `draws`, the ids of the [draws](#draws-of-distrib) of its assignments (absent without one) |
 | `n_roots` | number of root functions, triggers first |
 | `n_discontinuity_roots` | number of roots of math discontinuities and delayed history crossings, the last of `n_roots` |
 | `time_roots` | ascending indices of discontinuity roots affine in time alone, run as stop times ([Semantics](semantics.md#the-events-and-the-discontinuities)); omitted when empty and for delay models |

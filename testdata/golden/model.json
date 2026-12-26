@@ -157,6 +157,9 @@
     "reactions": [
       {
         "id": "J",
+        "reads": [
+          "S"
+        ],
         "changes": [
           {
             "state": "S",
@@ -179,6 +182,14 @@
     ],
     "refused": [
       "the rate rule of x"
+    ],
+    "timed_events": [
+      0
+    ],
+    "time_roots": [
+      {
+        "root": 0
+      }
     ]
   }
 }

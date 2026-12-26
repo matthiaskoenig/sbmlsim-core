@@ -98,7 +98,7 @@ pub mod numpy;
 pub mod posterior;
 pub mod python;
 pub mod size;
-pub mod special;
+pub use sbmlsim_mathlib::special;
 pub mod testing;
 pub mod uncertainty;
 pub mod variability;

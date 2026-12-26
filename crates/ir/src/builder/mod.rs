@@ -92,14 +92,32 @@ struct Builder<'m> {
     /// The ids `rateOf` reads, each once, in the order of their first read.
     rate_of: Vec<String>,
     prehistory: bool,
-    /// The initial assignment whose math is being built, in which a draw is compiled: its
-    /// target and the number of its draws so far; `None` for every other math.
-    drawing: Option<(String, usize)>,
+    /// The math being built in which a draw is compiled, an initial assignment or an event
+    /// assignment; `None` for every other math.
+    drawing: Option<Drawing>,
     /// The draws of the initial assignments, in the order of their sites: the id and, once its
     /// arguments are built, the distribution and the arguments.
     draws: Vec<DrawSite>,
     /// The index in `p` of the first parameter of the draws, behind those of the model.
     first_draw: usize,
+    /// The ids of the draws of the event assignments, in the order of their sites: the draw
+    /// `k` is the parameter `first_event_draw + k`.
+    event_draws: Vec<String>,
+    /// The index in `p` of the first parameter of the draws of the event assignments, behind
+    /// the ones of the initial assignments.
+    first_event_draw: usize,
+}
+
+/// The math in which a draw is compiled.
+struct Drawing {
+    /// The id of the draws of the math without their number: the target of an initial
+    /// assignment, `<event>__<variable>` of an event assignment.
+    id: String,
+    /// The number of the draws of the math so far.
+    n: usize,
+    /// Whether the math is an event assignment, whose draws are drawn anew at every
+    /// evaluation; a draw of an initial assignment is drawn once.
+    event: bool,
 }
 
 fn invalid(message: String) -> CompileError {
@@ -233,11 +251,13 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
     entries.extend(rules);
     let initial = ordered(entries, id_of, "initial assignments and assignment rules")?;
 
-    let events = events_with_trigger(m)
+    b.first_event_draw = parameters.len();
+    let events: Vec<Event> = events_with_trigger(m)
         .map(|(k, e, trigger, math)| b.event(k, e, trigger, math))
         .collect::<Result<_, _>>()?;
+    b.event_draw_parameters(&mut parameters)?;
     let mut selections = b.selections()?;
-    let stochastic = b.stochastic(&rules_of)?;
+    let stochastic = b.stochastic(&rules_of, &events)?;
     if b.delay_seen && b.rate_of_seen && !prehistory {
         return build_with_history(m, true);
     }

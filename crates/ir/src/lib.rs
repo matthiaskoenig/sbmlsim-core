@@ -83,7 +83,7 @@ pub mod units;
 
 use std::collections::BTreeMap;
 
-pub use expr::{AVOGADRO, Expr, Op, Symbol};
+pub use expr::{AVOGADRO, Expr, Op, Special, Symbol};
 pub use sbmlsim_abi::DrivenSpecies;
 
 use sbmlsim_sbml::Document;
@@ -207,6 +207,10 @@ pub struct Event {
     pub priority: Option<Expr>,
     /// The assignments, in document order.
     pub assignments: Vec<EventAssignment>,
+    /// The ids of the draws of distrib of the assignments, in the order of their sites (see
+    /// [`draws`]): the draw `<id>` is the parameter `distrib__u__<id>`, which the engine sets
+    /// to a new uniform number of (0, 1) whenever it evaluates the values of the assignments.
+    pub draws: Vec<String>,
 }
 
 impl Event {
@@ -391,6 +395,74 @@ pub struct Model {
 }
 
 impl Model {
+    /// A function of the draws of distrib without a closed form which the model calls
+    /// ([`Special`]), in an initial assignment or an event assignment; `None` for a model
+    /// without one.
+    #[must_use]
+    pub fn special_function(&self) -> Option<Special> {
+        fn find(e: &Expr) -> Option<Special> {
+            match e {
+                Expr::Number(_) | Expr::Bool(_) | Expr::Symbol(_) => None,
+                Expr::Apply { op, args } => match op {
+                    Op::Special(special) => Some(*special),
+                    _ => args.iter().find_map(find),
+                },
+                Expr::Piecewise { pieces, otherwise } => pieces
+                    .iter()
+                    .find_map(|(value, condition)| find(value).or_else(|| find(condition)))
+                    .or_else(|| otherwise.as_deref().and_then(find)),
+            }
+        }
+        self.initial
+            .iter()
+            .map(|a| &a.expr)
+            .chain(
+                self.events
+                    .iter()
+                    .flat_map(|event| event.assignments.iter().map(|a| &a.value)),
+            )
+            .find_map(find)
+    }
+
+    /// The indices in `p` of the uniform numbers of the draws of distrib of the event
+    /// assignments ([`Event::draws`]), which the engine sets during a simulation.
+    #[must_use]
+    pub fn event_draw_parameters(&self) -> Vec<u32> {
+        self.events
+            .iter()
+            .flat_map(|event| &event.draws)
+            .filter_map(|id| {
+                let hidden = format!("{}{id}", sbmlsim_abi::draws::DRAW_U_PREFIX);
+                self.parameters.iter().position(|e| e.id == hidden)
+            })
+            .map(|i| i as u32)
+            .collect()
+    }
+
+    /// The kinetic laws of the reactions of a stochastic simulation, in the order of
+    /// [`sbmlsim_abi::Stochastic::reactions`]: the selections of their ids. `None` for a model
+    /// such a simulation does not run (no reactions, a refused feature, a driven species), whose
+    /// code has no `model_propensity`.
+    pub fn propensity_laws(&self) -> Option<Vec<&Expr>> {
+        let stochastic = self.stochastic.as_ref()?;
+        if stochastic.reactions.is_empty()
+            || !stochastic.refused.is_empty()
+            || !self.driven.is_empty()
+        {
+            return None;
+        }
+        stochastic
+            .reactions
+            .iter()
+            .map(|r| {
+                self.selections
+                    .iter()
+                    .find(|s| s.id == r.id)
+                    .map(|s| &s.expr)
+            })
+            .collect()
+    }
+
     /// The symbol of an entity id.
     pub fn symbol(&self, id: &str) -> Option<Symbol> {
         let find = |v: &[Entity]| v.iter().position(|e| e.id == id).map(index);

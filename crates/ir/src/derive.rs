@@ -884,6 +884,15 @@ fn apply(
         // the density of the standard normal distribution, and its inverse for the quantile
         Op::NormalCdf => chain(&|u, du| times(normal_density(u), du))?,
         Op::NormalPpf => chain(&|_, du| div(du, normal_density(e)))?,
+        // a function of the draws of distrib is differentiated in none of its arguments
+        Op::Special(_) => {
+            for a in args {
+                if d(a)?.is_some() {
+                    return Err(op.into());
+                }
+            }
+            None
+        }
         Op::Factorial => match d(&args[0])? {
             None => None,
             Some(_) => return Err(Op::Factorial.into()),

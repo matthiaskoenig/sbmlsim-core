@@ -364,6 +364,12 @@ function withModelStubs(exports, desc) {
     if (desc.jacobian_p != null) throw new Error("model.wasm lacks the model_jac_p of its description");
     exports = { ...exports, model_jac_p() { throw new Error("model.wasm has no parameter Jacobian"); } };
   }
+  // the kinetic law of one reaction, without which the engine evaluates the kinetic laws of a
+  // stochastic simulation as selections
+  if (typeof exports.model_propensity !== "function") {
+    if (desc.stochastic?.propensity) throw new Error("model.wasm lacks the model_propensity of its description");
+    exports = { ...exports, model_propensity() { throw new Error("model.wasm has no kinetic law of a reaction"); } };
+  }
   const names = ["model_lu_fingerprint", "model_lu_refactor", "model_lu_solve"];
   const present = names.filter((name) => typeof exports[name] === "function").length;
   if (present === names.length) return exports;

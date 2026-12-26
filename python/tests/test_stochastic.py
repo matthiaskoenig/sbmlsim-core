@@ -1,4 +1,8 @@
-"""Tests of the stochastic simulation of Gillespie, the setting `method` of a request."""
+"""Tests of the stochastic simulation of Gillespie, the setting `method` of a request.
+
+Its events and the setting `negative_propensity` are tested with the reversible exchange of
+`testdata/models/reversible_dose.xml`.
+"""
 
 from pathlib import Path
 from typing import Any
@@ -129,3 +133,92 @@ def test_requests_the_method_does_not_run_are_refused(model):
     sensitivities = request() | {"sensitivities": ["k1"]}
     with pytest.raises(sbmlsim_core.UnsupportedError, match="sensitivities"):
         instance.simulate(sensitivities)
+
+
+def test_an_event_executes_and_a_negative_net_rate_fires_in_reverse_on_request():
+    # X <-> Y with the net rate 0.2 X - 0.4 Y from 50 particles of X, and 50 more of Y at
+    # the time 5
+    sbml = (ROOT / "testdata/models/reversible_dose.xml").read_text(encoding="utf-8")
+    model = sbmlsim_core.Runtime().load_compiled(sbmlsim_core.compile_sbml(sbml))
+    instance = model.instance()
+
+    def exchange(**settings: Any) -> dict[str, Any]:
+        return request(seed=3, **settings) | {"selections": ["time", "X", "Y"]}
+
+    # the net rate becomes negative, which fails the run by default
+    for settings in ({}, {"negative_propensity": "error"}):
+        with pytest.raises(
+            sbmlsim_core.IntegrationError, match="negative_propensity"
+        ) as info:
+            instance.simulate(exchange(**settings))
+        assert info.value.flag == -1006
+    with pytest.raises(ValueError, match="negative_propensity"):
+        instance.simulate(exchange(negative_propensity="split"))
+    reverse = exchange(negative_propensity="reverse")
+    out = instance.simulate(reverse)
+    assert out.values.shape == (11, 3)
+    time, x, y = out.values.T
+    # the particles are kept, and the event of the time 5 adds its 50
+    assert np.array_equal(x + y, np.where(time >= 5.0, 100.0, 50.0))
+    # the replicates of a batch are the points of the instance
+    prepared = model.prepare(reverse)
+    with model.batch_executor(threads=2) as executor:
+        replicates = executor.simulate_prepared(prepared, [[]] * 4)
+    for point, replicate in enumerate(replicates):
+        assert isinstance(replicate, sbmlsim_core.SimulationOutput)
+        if point == 0:
+            assert np.array_equal(replicate.values, out.values)
+        single = instance.simulate_prepared(prepared, [], point=point)
+        assert np.array_equal(replicate.values, single.values)
+        assert np.array_equal(
+            replicate.values[:, 1] + replicate.values[:, 2],
+            np.where(time >= 5.0, 100.0, 50.0),
+        )
+
+
+def test_the_draws_of_distrib_of_the_event_assignments_are_drawn_at_the_events():
+    # the immigration and death of X with two events which draw: a Poisson number of
+    # particles, a normal plus a gamma number and a truncated binomial number. The numbers
+    # are the ones of `sbmlsim-core simulate` with the seed 3.
+    sbml = (ROOT / "testdata/models/event_draws.xml").read_text(encoding="utf-8")
+    # the quantiles of the Poisson, gamma and binomial distributions are functions of the
+    # math library which the JIT calls; the C of a compiled model does not have them
+    with pytest.raises(sbmlsim_core.UnsupportedError, match="math_poisson_ppf"):
+        sbmlsim_core.compile_sbml(sbml)
+    model = sbmlsim_core.Runtime().load_sbml(sbml)
+    assert [event["draws"] for event in model.description["events"]] == [
+        ["burst__X__0", "burst__noise__0", "burst__noise__1"],
+        ["late__wait__0"],
+    ]
+    instance = model.instance()
+
+    def drawing(seed: int | None = 3, **settings: Any) -> dict[str, Any]:
+        return request(seed=seed, **settings) | {
+            "end": 8.0,
+            "output": {"uniform": {"steps": 8}},
+            "selections": ["time", "X", "noise", "wait"],
+        }
+
+    out = instance.simulate(drawing())
+    assert out.values[:, 1].tolist() == [0, 3, 7, 14, 23, 62, 64, 72, 67]
+    assert out.values[:, 2].tolist() == [0.0] * 5 + [0.4984289068690174] * 4
+    assert out.values[:, 3].tolist() == [0, 0, 0, 2, 2, 2, 2, 2, 2]
+    # the deterministic simulation draws the same numbers at its events
+    deterministic = instance.simulate(drawing(method="deterministic"))
+    assert deterministic.values[8, 2] == 0.4984289068690174
+    assert deterministic.values[8, 3] == 2.0
+    # the points of a prepared batch draw from the child seeds of the seed
+    prepared = model.prepare(drawing())
+    with model.batch_executor(threads=2) as executor:
+        replicates = executor.simulate_prepared(prepared, [[] for _ in range(4)])
+    noise = []
+    for replicate in replicates:
+        assert isinstance(replicate, sbmlsim_core.SimulationOutput)
+        noise.append(float(replicate.values[8, 2]))
+    assert noise[0] == 0.4984289068690174
+    assert len(set(noise)) == 4, noise
+    # without a seed the model is refused
+    with pytest.raises(
+        sbmlsim_core.RequestError, match=r"burst__X__0.*event assignments.*seed"
+    ):
+        instance.simulate(drawing(seed=None))

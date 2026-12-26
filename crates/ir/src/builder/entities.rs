@@ -93,6 +93,8 @@ impl<'m> Builder<'m> {
             drawing: None,
             draws: Vec::new(),
             first_draw: 0,
+            event_draws: Vec::new(),
+            first_event_draw: 0,
             delay_seen: false,
             rate_of_seen: false,
             rate_of: Vec::new(),

@@ -133,6 +133,10 @@ pub struct Plan {
     pub delay: Branches,
     /// `model_event_values`: the values of the assignments of every event.
     pub event_values: Branches,
+    /// `model_propensity`: the kinetic law of every reaction of a stochastic simulation
+    /// ([`Model::propensity_laws`]), each with the assignment rules it reads as its lets, so a
+    /// call evaluates no rule of another law. No branch for a model without the function.
+    pub propensity: Branches,
     /// `model_selections`: every selection.
     pub selections: Program,
     /// `model_assign`: the value of every assignment rule in its order, which the code stores
@@ -229,6 +233,27 @@ fn make_plan(
     let rhs = hoisted(rules, &model.rates, cse, &mut constants);
     let roots = hoisted(rules, &roots, cse, &mut constants);
     let selections = hoisted(rules, &selections, cse, &mut constants);
+    // after the other functions, whose constants keep their slots
+    let propensity = model
+        .propensity_laws()
+        .map_or_else(Branches::default, |laws| {
+            let mut commons = 0;
+            let mut symbols = HashMap::new();
+            let branches = laws
+                .into_iter()
+                .map(|law| {
+                    let law = fold(law);
+                    let mut roots = live(rules, [&law]);
+                    roots.push(Root::Output(law));
+                    let roots = constants.hoist_roots(roots, &mut symbols);
+                    Some(common_subexpressions(roots, cse, &mut commons, true))
+                })
+                .collect();
+            Branches {
+                prefix: Program::default(),
+                branches,
+            }
+        });
     let mut assign_commons = 0;
     let assign = program(&[], &values, cse, &mut assign_commons);
     // the constants follow the statements of `model_init` and `model_assign` in their functions,
@@ -262,6 +287,7 @@ fn make_plan(
         priority,
         delay,
         event_values,
+        propensity,
         selections,
         assign,
         constants,
@@ -300,6 +326,26 @@ pub fn program(lets: &[Assignment], outputs: &[Expr], cse: bool, commons: &mut u
     let mut roots = live(lets, &outputs);
     roots.extend(outputs.into_iter().map(Root::Output));
     common_subexpressions(roots, cse, commons, false)
+}
+
+/// The assignment rules `e` reads, directly or through later rules, in their order: the lets of
+/// a function which evaluates `e` alone.
+pub fn rules_read<'a>(rules: &'a [Assignment], e: &Expr) -> Vec<&'a Assignment> {
+    let mut read: HashSet<Symbol> = HashSet::new();
+    e.visit_symbols(&mut |s| {
+        read.insert(s);
+    });
+    let mut kept = Vec::new();
+    for a in rules.iter().rev() {
+        if read.contains(&a.target) {
+            a.expr.visit_symbols(&mut |s| {
+                read.insert(s);
+            });
+            kept.push(a);
+        }
+    }
+    kept.reverse();
+    kept
 }
 
 /// The programs of a function of an event index ([`Branches`]): the lets any branch reads, then
@@ -401,7 +447,8 @@ pub struct Constants {
     /// The constant of each tree, keyed by its prefix traversal.
     index: HashMap<Vec<TreeToken>, u32>,
     scratch: Vec<TreeToken>,
-    /// Whether each parameter is assigned by no assignment rule.
+    /// Whether each parameter is assigned by no assignment rule and is no uniform number of a
+    /// draw of an event assignment, which the engine sets during a simulation.
     free: Vec<bool>,
     // For native C only, rule targets materialized into the exact same constant.
     stored: Option<HashMap<u32, Symbol>>,
@@ -415,6 +462,10 @@ impl Constants {
             if let Symbol::Param(i) = a.target {
                 free[i as usize] = false;
             }
+        }
+        // a uniform number of a draw of an event assignment changes at every evaluation
+        for i in model.event_draw_parameters() {
+            free[i as usize] = false;
         }
         Constants {
             free,

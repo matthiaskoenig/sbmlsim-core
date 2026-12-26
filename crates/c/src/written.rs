@@ -84,6 +84,23 @@ pub(crate) fn plan(
         priority: event_parts(&|e| e.priority.as_ref().map(|v| outputs([v]))),
         delay: event_parts(&|e| e.delay.as_ref().map(|v| outputs([v]))),
         event_values: event_parts(&|e| Some(outputs(e.assignments.iter().map(|a| &a.value)))),
+        propensity: model
+            .propensity_laws()
+            .map_or_else(Branches::default, |laws| Branches {
+                prefix: Program::default(),
+                branches: laws
+                    .into_iter()
+                    .map(|law| {
+                        Some(Program {
+                            statements: sbmlsim_ir::optimize::rules_read(rules, law)
+                                .into_iter()
+                                .map(|a| Statement::Let(a.target, a.expr.clone()))
+                                .chain([Statement::Output(law.clone())])
+                                .collect(),
+                        })
+                    })
+                    .collect(),
+            }),
         selections: with_rules(outputs(model.selections.iter().map(|s| &s.expr))),
         assign: outputs(rules.iter().map(|a| &a.expr)),
         constants: Program::default(),

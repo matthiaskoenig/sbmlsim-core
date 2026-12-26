@@ -411,7 +411,7 @@ fn draw_math(name: &str, args: &[&str]) -> String {
 
 #[test]
 fn a_draw_of_distrib_is_read() {
-    let forms: [(&str, &[&str], Distrib); 7] = [
+    let forms: [(&str, &[&str], Distrib); 24] = [
         ("uniform", &["0", "1"], Distrib::Uniform),
         ("normal", &["0", "1"], Distrib::Normal),
         ("normal", &["0", "1", "-2", "2"], Distrib::Normal),
@@ -419,6 +419,23 @@ fn a_draw_of_distrib_is_read() {
         ("lognormal", &["0", "1", "0.5", "3"], Distrib::LogNormal),
         ("exponential", &["2"], Distrib::Exponential),
         ("exponential", &["2", "0", "4"], Distrib::Exponential),
+        ("gamma", &["1", "2"], Distrib::Gamma),
+        ("gamma", &["1", "2", "3", "6"], Distrib::Gamma),
+        ("chisquare", &["2"], Distrib::ChiSquare),
+        ("chisquare", &["2", "2", "8"], Distrib::ChiSquare),
+        ("cauchy", &["2"], Distrib::Cauchy),
+        ("cauchy", &["1", "2"], Distrib::Cauchy),
+        ("cauchy", &["1", "2", "1.1", "10"], Distrib::Cauchy),
+        ("laplace", &["2"], Distrib::Laplace),
+        ("laplace", &["1", "2"], Distrib::Laplace),
+        ("laplace", &["1", "2", "2", "10"], Distrib::Laplace),
+        ("rayleigh", &["2"], Distrib::Rayleigh),
+        ("rayleigh", &["2", "3", "5"], Distrib::Rayleigh),
+        ("bernoulli", &["0.23"], Distrib::Bernoulli),
+        ("binomial", &["100", "0.2"], Distrib::Binomial),
+        ("binomial", &["100", "0.2", "15", "32"], Distrib::Binomial),
+        ("poisson", &["1.5"], Distrib::Poisson),
+        ("poisson", &["1.5", "2", "18"], Distrib::Poisson),
     ];
     for (name, args, distrib) in forms {
         let node = math(&draw_math(name, args));
@@ -442,6 +459,8 @@ fn a_draw_has_its_arity() {
         ("uniform", &["0", "1", "2"][..], "2"),
         ("normal", &["0", "1", "2"][..], "2 or 4"),
         ("exponential", &["0", "1"][..], "1 or 3"),
+        ("cauchy", &["0", "1", "2"][..], "1 or 2 or 4"),
+        ("bernoulli", &["0", "1"][..], "takes 1 arguments"),
     ] {
         let message = bad_math(&draw_math(name, args)).to_string();
         assert!(message.contains(name), "{message}");
@@ -451,9 +470,11 @@ fn a_draw_has_its_arity() {
 
 #[test]
 fn another_distribution_is_refused_by_name() {
-    let message = bad_math(&draw_math("gamma", &["1", "2"])).to_string();
-    assert!(message.contains("gamma"), "{message}");
-    assert!(message.contains("distrib"), "{message}");
+    let message = bad_math(&draw_math("weibull", &["1", "2"])).to_string();
+    assert!(
+        message.contains("weibull is no distribution of distrib"),
+        "{message}"
+    );
 }
 
 #[test]

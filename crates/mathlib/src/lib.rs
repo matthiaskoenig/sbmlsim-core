@@ -5,6 +5,7 @@
 pub mod arm;
 pub mod libm_c;
 mod normal;
+pub mod special;
 
 /// The math functions as plain Rust functions, for native use.
 pub mod f {
@@ -142,21 +143,100 @@ pub mod f {
     }
 }
 
+/// The functions of the draws of distrib which have no closed form, see [`special`]: every
+/// one is not a number outside of its domain.
+pub mod draws {
+    use crate::special;
+
+    /// The count of an argument of a draw: the integer `x` is, else `None` (negative, not an
+    /// integer, above the integers of a double or not a number).
+    fn count(x: f64) -> Option<u64> {
+        // (a comparison with not a number is false)
+        (x >= 0.0 && x <= 2f64.powi(53) && libm::floor(x) == x).then_some(x as u64)
+    }
+
+    /// `x`, zero of a negative one; not a number stays not a number.
+    fn at_least_zero(x: f64) -> f64 {
+        if x < 0.0 { 0.0 } else { x }
+    }
+
+    /// `P(a, x)`, the distribution function of the gamma distribution of the shape `a` and the
+    /// scale one at `x`; zero below zero.
+    pub fn math_gamma_p(a: f64, x: f64) -> f64 {
+        special::gamma_p(a, at_least_zero(x))
+    }
+    /// `Q(a, x) = 1 - P(a, x)`, the upper tail of [`math_gamma_p`] with its own digits.
+    pub fn math_gamma_q(a: f64, x: f64) -> f64 {
+        special::gamma_q(a, at_least_zero(x))
+    }
+    /// The `x` of `P(a, x) = p`: the quantile of the gamma distribution of the shape `a`.
+    pub fn math_gamma_p_inv(a: f64, p: f64) -> f64 {
+        special::gamma_p_inv(a, p)
+    }
+    /// The `x` of `Q(a, x) = q`: the quantile of the upper tail `q`.
+    pub fn math_gamma_q_inv(a: f64, q: f64) -> f64 {
+        special::gamma_q_inv(a, q)
+    }
+    /// The distribution function of the Poisson distribution of the mean `mu` at `k`.
+    pub fn math_poisson_cdf(mu: f64, k: f64) -> f64 {
+        special::poisson_cdf(k, mu)
+    }
+    /// The quantile of the Poisson distribution of the mean `mu` at `q`: the smallest count
+    /// whose distribution function reaches `q`, zero at `q` zero.
+    pub fn math_poisson_ppf(mu: f64, q: f64) -> f64 {
+        at_least_zero(special::poisson_ppf(q, mu))
+    }
+    /// The distribution function of the binomial distribution of `n` trials of the
+    /// probability `p` at `k`; not a number of an `n` which is no count.
+    pub fn math_binomial_cdf(n: f64, p: f64, k: f64) -> f64 {
+        let Some(n) = count(n) else {
+            return f64::NAN;
+        };
+        if k.is_nan() {
+            f64::NAN
+        } else if k < 0.0 {
+            0.0
+        } else if k >= n as f64 {
+            if (0.0..=1.0).contains(&p) {
+                1.0
+            } else {
+                f64::NAN
+            }
+        } else {
+            special::binom_cdf(libm::floor(k) as u64, n, p)
+        }
+    }
+    /// The quantile of the binomial distribution of `n` trials of the probability `p` at `q`:
+    /// the smallest count whose distribution function reaches `q`, zero at `q` zero.
+    pub fn math_binomial_ppf(n: f64, p: f64, q: f64) -> f64 {
+        match count(n) {
+            Some(n) => at_least_zero(special::binom_ppf(q, n, p)),
+            None => f64::NAN,
+        }
+    }
+}
+
 macro_rules! exports {
-    ($($name:ident($($arg:ident),+);)+) => {
+    ($module:ident: $($name:ident($($arg:ident),+);)+) => {
         $(
             #[unsafe(no_mangle)]
             pub extern "C" fn $name($($arg: f64),+) -> f64 {
-                f::$name($($arg),+)
+                $module::$name($($arg),+)
             }
         )+
     };
 }
 
 exports! {
-    math_exp(x); math_log(x); math_log10(x); math_pow(x, y); math_sqrt(x);
+    f: math_exp(x); math_log(x); math_log10(x); math_pow(x, y); math_sqrt(x);
     math_sin(x); math_cos(x); math_tan(x); math_asin(x); math_acos(x); math_atan(x);
     math_sinh(x); math_cosh(x); math_tanh(x); math_asinh(x); math_acosh(x); math_atanh(x);
     math_floor(x); math_ceil(x); math_factorial(x); math_fmod(x, y);
     math_normal_ppf(x); math_normal_cdf(x); math_log1p(x); math_expm1(x);
+}
+
+exports! {
+    draws: math_gamma_p(a, x); math_gamma_q(a, x); math_gamma_p_inv(a, p); math_gamma_q_inv(a, q);
+    math_poisson_cdf(mu, k); math_poisson_ppf(mu, q);
+    math_binomial_cdf(n, p, k); math_binomial_ppf(n, p, q);
 }

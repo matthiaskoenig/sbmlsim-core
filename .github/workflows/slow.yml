@@ -28,6 +28,7 @@ jobs:
     env:
       # the tests over the prepared cases fail without them instead of skipping
       SBMLSIM_CORE_REQUIRE_CASES: "1"
+      SBMLSIM_CORE_REQUIRE_DSMTS: "1"
       ML_MODEL_IMPORT: ${{ github.workspace }}/petab-sciml/test_cases/ml_model_import
     steps:
       - uses: actions/checkout@v7
@@ -65,6 +66,14 @@ jobs:
       - name: Download the PEtab benchmark collection
         if: steps.petab-benchmark.outputs.cache-hit != 'true'
         run: uv run scripts/petab_benchmark.py download
+      # the stochastic cases of the SBML Test Suite, which the ignored test of
+      # crates/cli/tests/dsmts.rs runs with 10000 replicates each
+      - name: Cache the cases of the DSMTS
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/sbmlsim/dsmts
+          key: dsmts-${{ hashFiles('scripts/dsmts.py') }}
+      - run: python3 scripts/dsmts.py download || python3 scripts/dsmts.py download
       - name: Cache the prepared cases
         uses: actions/cache@v6
         with:

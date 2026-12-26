@@ -93,6 +93,7 @@ mod imports {
         pub fn model_trigger(i: u32, t: f64, y: *const f64, p: *const f64) -> i32;
         pub fn model_priority(i: u32, t: f64, y: *const f64, p: *const f64) -> f64;
         pub fn model_delay(i: u32, t: f64, y: *const f64, p: *const f64) -> f64;
+        pub fn model_propensity(j: u32, t: f64, y: *const f64, p: *const f64) -> f64;
         pub fn model_event_values(i: u32, t: f64, y: *const f64, p: *const f64, out: *mut f64);
         pub fn model_event_apply(i: u32, t: f64, values: *const f64, y: *mut f64, p: *mut f64);
         pub fn model_selections(
@@ -200,6 +201,9 @@ impl ModelFns for ImportedModel {
     }
     fn delay(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
         unsafe { imports::model_delay(i, t, y.as_ptr(), p.as_ptr()) }
+    }
+    fn propensity(&self, j: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
+        unsafe { imports::model_propensity(j, t, y.as_ptr(), p.as_ptr()) }
     }
     fn event_values(&self, i: u32, t: f64, y: &[f64], p: &[f64], out: &mut [f64]) {
         unsafe { imports::model_event_values(i, t, y.as_ptr(), p.as_ptr(), out.as_mut_ptr()) }
