@@ -13,7 +13,8 @@ This page covers the stochastic simulation of a compiled model with the algorith
   "linear_solver": "auto",
   "jacobian": "auto",
   "method": "gillespie",
-  "maximum_num_firings": 10000000
+  "maximum_num_firings": 10000000,
+  "negative_propensity": "reverse"
 },
 "seed": 7
 ```
@@ -22,8 +23,9 @@ This page covers the stochastic simulation of a compiled model with the algorith
 |---|---|---|
 | `method` | `"deterministic"` | `"deterministic"` integrates the rates with CVODE or IDA; `"gillespie"` fires the reactions one at a time |
 | `maximum_num_firings` | not set | most firings of a stochastic simulation, which fails when it reaches it; not set is no limit. A deterministic simulation ignores it |
+| `negative_propensity` | `"error"` | what a negative kinetic law does: `"error"` fails the run, `"reverse"` fires the reaction in its reverse direction ([Net rates](#net-rates)). A deterministic simulation ignores it |
 
-The other settings are read as in every request and ignored by the method. A request without `method` is deterministic and gives the bits it gave before.
+The other settings are read as in every request and ignored by the method. A request without `method` is deterministic and gives the bits it gave before, and a request without `negative_propensity` is serialized as before.
 
 ## The method
 
@@ -41,7 +43,22 @@ The engine does not convert and does not round. A model written in moles and wit
 
 A concentration (`[S]`) is the amount over the size of the compartment, in a kinetic law and as a selection, as in a deterministic simulation. Boundary and constant species are not changed by a firing. Assignment rules follow the state, so a kinetic law may read them.
 
-A kinetic law must not be negative. The law of a reversible reaction is a net rate, which is negative when the reverse direction dominates: split the reaction into its two directions. A law must vanish when a reactant runs out, else a firing takes an amount below zero. Both fail the run when they happen (see [Failures](#failures)), not when the model is compiled.
+A kinetic law must not be negative. The law of a reversible reaction is a net rate, which is negative when the reverse direction dominates: split the reaction into its two directions, or see [Net rates](#net-rates). A law must vanish when a reactant runs out, else a firing takes an amount below zero. Both fail the run when they happen (see [Failures](#failures)), not when the model is compiled.
+
+## Net rates
+
+A model of rate equations often writes a reversible reaction as one reaction with the net rate `forward - backward` as its kinetic law. The stochastic process of such a reaction has two channels, one per direction, with the propensities `forward` and `backward`, and the model does not say which part of its law is which. By default a negative law therefore fails the run.
+
+`"negative_propensity": "reverse"` (since 0.107.0) runs such a model as it is written: a reaction whose kinetic law `v` is negative fires in its reverse direction with the propensity `|v|`, and one firing subtracts its stoichiometry. What this is and what it is not:
+
+| | |
+|---|---|
+| what is simulated | exactly, the process with one channel per reaction of the propensity `\|v\|` and the direction of the sign of `v` |
+| what is not simulated | the process of the two directions, in which the forward and the backward reaction both fire, at `forward + backward` firings per unit of time |
+| where the two agree | where one of the two directions vanishes, so that `\|v\|` is the propensity of the other one |
+| what differs otherwise | the firings which cancel are left out: the noise is smaller, and at an equilibrium (`v = 0`) nothing fires at all. |
+
+So a result of this setting is no sample of the chemical master equation of the reversible reaction; use it to run a model of net rates at all, and split the reactions for the statistics of their noise. The attribute `reversible` of a reaction does not enter: every reaction with a negative law fires in reverse, since many models write a net rate into a reaction they do not mark. A firing in reverse which takes an amount below zero fails the run as a forward one does.
 
 ## Seeds and replicates
 
@@ -67,7 +84,40 @@ A request prepared without varying targets takes empty rows: `n` empty rows are 
 
 [Changes](simulating.md#changes) of the request are applied at their times as in a deterministic simulation, with two rows at the time of a change (in an output of times, when the time is listed). The time to the next firing is drawn again after a change.
 
+An output of integrator steps has two rows at a time at which events execute: after a firing the state after the firing and the state after its events, at a stop which is no firing the state before and after the events. An output time at the time of an event holds the state after the event, and the state before it for an event whose trigger becomes true only right after the time (`time > 5` at 5); the last output time holds the state after both, as in a deterministic simulation.
+
 The count of the firings is `steps` of the statistics of the simulation. An output of integrator steps has a row per firing, so bound it with `maximum_num_firings` or use times: a run with more values than the result limit of the engine fails as a deterministic one does.
+
+## Events
+
+The events of a model execute as in a deterministic simulation, with the same rules for triggers, `initialValue`, persistence, delays, priorities, `useValuesFromTriggerTime` and the pending executions ([Semantics](semantics.md)), and with the order of simultaneous events of equal priority drawn from the seed as there. Since 0.107.0.
+
+Between two firings the state is constant, so a trigger can change its value only
+
+- at a firing,
+- at a [change](simulating.md#changes) of the request,
+- at the execution of an event, also a delayed one, whose time is a stop of the simulation,
+- and, for a trigger which reads the time, at the values it compares the time with.
+
+The triggers are evaluated at each of these, so an event executes at the exact time of the firing which makes its trigger true, with no tolerance and no search for a root.
+
+A trigger may read the time as one side of a comparison whose other side does not read it: `time >= 7`, `t0 < time`, `time > 2 * k`, `time >= X`, also within `and`, `or`, `not` and `piecewise` and next to conditions of the state. The simulation stops exactly at the value: `time >= 7` executes its event at `7` to the bit, and `time > 7` right after it, at the same time `7` and after an output row at `7`. The value may follow the state (`time >= X`); it is then read again after every firing. Every other trigger which reads the time (`2 * time > 7`, `sin(time) > 0`, a trigger which reads an assignment rule of the time) is refused: the time at which it changes would have to be located numerically.
+
+The time to the next firing is drawn again after every stop, and the propensities are evaluated again after an event executed. An event may assign a species, a parameter, a compartment, a stoichiometry or a conversion factor; the amounts are used as assigned, without rounding.
+
+## Draws of distrib
+
+The [draws of distrib](simulating.md#draws-of-distrib) of a model are drawn as in a deterministic simulation, from the same seed and with the same numbers (since 0.107.0 also in event assignments and from every distribution of distrib):
+
+| where | when | in the simulation |
+|---|---|---|
+| an initial assignment | once per replicate, at the initialization | a constant of the replicate: a rate constant or an initial amount which differs between the replicates |
+| an event assignment | at every evaluation of the assignments of the event (the time of the trigger with `useValuesFromTriggerTime="true"`, else the time of the execution) | the assigned value; every propensity is evaluated again after an event executed |
+| a kinetic law, a rule, a trigger, a delay, a priority | never | refused when the model is compiled, naming the element: a propensity which is drawn again at every evaluation is no propensity of the method |
+
+Every draw has a stream of its own, of the seed of the replicate and the id of the draw. The streams of the draws, the stream of the firings and the generator of the order of simultaneous events are separate, so the firings of a model do not shift when a draw is added, and a deterministic and a stochastic simulation of one seed draw the same numbers at their events. The points of a prepared request draw from their child seeds: the replicates are independent in their draws as in their firings, on any number of threads, with the same bits natively, in wasmtime, in Node and in a browser.
+
+An amount an event assigns from a draw is used as drawn: a count (`poisson`, `binomial`, `bernoulli`) keeps a species a number of particles; a draw of a continuous distribution assigned to a species makes its amount a real number, and a firing which would take it below zero fails the run ([Failures](#failures)).
 
 ## What is refused
 
@@ -75,7 +125,7 @@ A request of the method is refused with an error of the kind `unsupported` which
 
 | model | |
 |---|---|
-| events | refused in this version |
+| an event whose trigger reads the time other than by comparing it with a value which does not read it | refused, naming the event ([Events](#events)) |
 | rate rules, algebraic rules | refused |
 | delays, `rateOf` | refused |
 | a kinetic law which depends on the time, directly or through assignment rules | refused, naming the reaction |
@@ -90,7 +140,7 @@ A request of the method is refused with an error of the kind `unsupported` which
 | `steady_state`, `steady_state_after` | refused |
 | `root_guard`, `before_events` | refused |
 
-`stochastic` of `model.json` lists what the compiler found: the reactions with the states a firing changes, and `refused`, the features of the model the method refuses (empty for a model it runs). The steppers and the batched kernels do not run the method.
+`stochastic` of `model.json` lists what the compiler found: the reactions with the states a firing changes, the events and root functions of the triggers which compare the time, and `refused`, the features of the model the method refuses (empty for a model it runs). The steppers and the batched kernels do not run the method.
 
 ## Failures
 
@@ -98,11 +148,79 @@ A run which fails is an error of the kind `integration` with the flag `-1006` an
 
 | failure | message names |
 |---|---|
-| a propensity is negative or not finite | the reaction and the value |
+| a propensity is negative (without `"negative_propensity": "reverse"`) or not finite | the reaction and the value |
 | a firing takes an amount below zero | the reaction, the species and the amounts |
 | the run reaches `maximum_num_firings` | the count |
 
 A point of a batch which fails leaves the other points their results.
+
+## The stochastic cases of the SBML Test Suite
+
+The SBML Test Suite has 100 stochastic cases (`cases/stochastic` of its release 3.5.0): the 39 cases of the Discrete Stochastic Model Test Suite (DSMTS: birth and death, immigration and death, dimerisation and batch immigration, with the features of SBML which change nothing of the process) and 61 cases of the distributions of distrib, which have no reaction and draw in an event assignment. A case gives the mean and the standard deviation of its variables at 51 times.
+
+`sbmlsim-core dsmts` runs them. It simulates `n` replicates of a case as the points of one prepared request and tests, at every time, the mean `m` and the variance `s^2` of the replicates against the expected mean `mu` and standard deviation `sigma` with the two statistics of the suite:
+
+```text
+Z = sqrt(n) (m - mu) / sigma           within meanRange of the settings, (-3, 3)
+Y = sqrt(n / 2) (s^2 / sigma^2 - 1)    within sdRange of the settings, (-5, 5)
+```
+
+- An output `ln(X)-mean` is the statistic of the logarithm of the variable (the cases of the lognormal distribution).
+- A case which gives a mean without a standard deviation (the three cases of the Cauchy distribution) is tested with the standard deviation of the replicates as `sigma`. For the distribution without bounds, which has no mean, this is a weak test.
+- A point with the expected standard deviation 0 is to have the expected mean and no variance. The logarithm of a variable which is 0 in every replicate, where the results give 0 and 0 (the time 0 of the cases 56 and 64), is not compared.
+- A case with reactions runs with the method of Gillespie, a case without reactions deterministically, its replicates the draws of the points.
+
+A correct method fails single points by chance: of the 11369 points of a run about 0.3 % of the means are expected outside of three standard errors. A run therefore passes with at most 1 % of its points, rounded up, outside of the ranges; a case which does not pass runs once more with the next seed (`pass_rerun`), and every run is reported with its points outside. The seed is 1 for every case and is not chosen per case.
+
+```bash
+python3 scripts/dsmts.py download        # the cases, into ~/.cache/sbmlsim/dsmts/3.5.0
+sbmlsim-core dsmts ~/.cache/sbmlsim/dsmts/3.5.0 -n 10000 --json dsmts.json --markdown dsmts.md
+sbatch --chdir <work directory> --export=ALL,SBMLSIM_CORE=<binary>,DSMTS_CASES=<cases>,SBMLSIM_CORE_MODELS=<testdata/models> scripts/dsmts.sbatch
+```
+
+Results of sbmlsim-core 0.107.0 on 2026-12-26: Slurm job 1713595 on one node (`hpc-cms01-012`, AMD EPYC 7713), 32 threads, native engine with the model code of the JIT, seed 1. With 10000 replicates per case all 100 cases pass in their first run:
+
+| cases | number | result | points | Z outside | Y outside | max \|Z\| | max \|Y\| | seconds |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| 1-19, birth and death (dsmts-001) | 19 | 19 pass | 2244 | 0 | 1 | 1.75 | 7.01 | 4.1 |
+| 20-29, immigration and death (dsmts-002) | 10 | 10 pass | 1632 | 0 | 0 | 2.48 | 2.87 | 3.6 |
+| 30-36, dimerisation (dsmts-003) | 7 | 7 pass | 1122 | 2 | 2 | 3.10 | 5.19 | 0.1 |
+| 37-39, batch immigration and death (dsmts-004) | 3 | 3 pass | 306 | 0 | 0 | 2.72 | 4.86 | 0.3 |
+| 40-100, distributions of distrib | 61 | 61 pass | 6065 | 0 | 0 | 2.31 | 4.52 | 14.2 |
+
+The five points outside are in three cases, each within the 1 % of its case: the variance of `X` at the time 49 of the case 3 (`Y = -7.0`; the expected mean is 0.74 with the standard deviation 3.94 there, nearly every replicate is extinct, and the statistic is far from normal), the means of `P` and `P2` at the time 47 of the case 32 (`Z = 3.1`, one deviation: the two species are bound by a conservation) and their variances at the time 10 of the case 33 (`Y = 5.2`). To tell chance from an error, the same job ran the 39 cases of the DSMTS with 1000000 replicates, where a deviation of the method would grow tenfold in `Z` and `Y`: all 39 pass with no point outside (largest `|Z|` 2.98, largest `|Y|` 4.40 of 5304 points).
+
+The cases of the distributions are not run with 1000000 replicates: their expected values are numbers of three to five digits, which is the precision of 10000 replicates and not of a million.
+
+The tables of every case are [dsmts.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/stochastic/dsmts.md) and [dsmts-1e6.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/stochastic/dsmts-1e6.md), with the numbers in the JSON files next to them. Seven cases of the DSMTS and nine of the distributions run with 2000 replicates in the tests of every pull request, all 100 with 10000 replicates every night.
+
+## Performance
+
+`sbmlsim-core replicates` measures an ensemble: the replicates and the firings per second of the best of its rounds, without the compilation of the model.
+
+A firing costs the draw of two numbers, the search for the reaction and the kinetic laws it changes. The model code has a function for the kinetic law of one reaction, the description names the states each law reads, and the engine keeps the propensities in a binary tree of sums: after a firing it evaluates the laws which read a changed state, updates the sums above them and finds the next reaction by a descent from the root. The cost of a firing grows with the logarithm of the number of reactions instead of the number itself.
+
+The same job measured 0.107.0 before this change (every law evaluated and summed after every firing) and after it, as firings per second of the best of five rounds. `immigration_death` is the model of the [examples](#examples) to the time 100 (1900 firings per replicate); ring `N` (`--ring N`) is a ring of `N` species `S0 -> S1 -> ... -> S0`, in which a firing changes two propensities.
+
+| model | reactions | engine | before | after | factor | replicates/s after |
+|---|---:|---|---:|---:|---:|---:|
+| `immigration_death` | 2 | native, 1 thread | 15.92 M | 19.60 M | 1.23 | 10321 |
+| `immigration_death` | 2 | wasmtime, 1 thread | 9.30 M | 9.00 M | 0.97 | 4739 |
+| `immigration_death` | 2 | native, 32 threads | 272.92 M | 304.43 M | 1.12 | 160272 |
+| ring 10 | 10 | native, 1 thread | 9.63 M | 11.71 M | 1.22 | 2929 |
+| ring 10 | 10 | wasmtime, 1 thread | 5.42 M | 5.21 M | 0.96 | 1303 |
+| ring 10 | 10 | native, 32 threads | 140.41 M | 165.69 M | 1.18 | 41427 |
+| ring 100 | 100 | native, 1 thread | 1.48 M | 7.35 M | 4.97 | 735 |
+| ring 100 | 100 | wasmtime, 1 thread | 0.95 M | 3.82 M | 4.02 | 382 |
+| ring 100 | 100 | native, 32 threads | 23.58 M | 127.72 M | 5.42 | 12781 |
+| ring 1000 | 1000 | native, 1 thread | 0.14 M | 4.33 M | 30.81 | 216 |
+| ring 1000 | 1000 | wasmtime, 1 thread | 0.10 M | 2.59 M | 26.23 | 129 |
+| ring 1000 | 1000 | native, 32 threads | 2.00 M | 50.82 M | 25.45 | 2540 |
+
+- The replicates are independent, so an ensemble scales with the threads: 32 threads run 12 to 17 times the firings of one.
+- Under wasmtime a model of two to ten reactions is 3 to 4 % slower than before, and faster from about a hundred reactions on. Evaluating every law of such a small model after a firing into the same tree is slower still in both engines (measured), so there is one path for every model; the cause of the difference was not found.
+- In V8 (Node 24, a workstation) the ring of 1000 reactions runs 7.1 M firings per second after the change and 0.28 M before, and the model of two reactions 34.9 M and 33.7 M.
+- The measurements are [replicates.json](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/stochastic/replicates.json).
 
 ## Examples
 
@@ -110,10 +228,17 @@ The model `testdata/models/immigration_death.xml` has the species `X`, which arr
 
 ### Command line
 
-`--method`, `--seed` and `--maximum-num-firings` of `sbmlsim-core simulate` replace the fields of the request:
+`--method`, `--seed`, `--maximum-num-firings` and `--negative-propensity` of `sbmlsim-core simulate` replace the fields of the request:
 
 ```bash
 sbmlsim-core simulate testdata/models/immigration_death.xml request.json --method gillespie --seed 7
+sbmlsim-core simulate testdata/models/reversible_dose.xml request.json --method gillespie --negative-propensity reverse
+```
+
+`sbmlsim-core replicates` runs an ensemble of a model on the threads of the machine and prints its replicates and firings per second ([Performance](#performance)):
+
+```bash
+sbmlsim-core replicates testdata/models/immigration_death.xml --end 100 -n 20000
 ```
 
 ### Python

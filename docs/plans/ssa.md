@@ -157,7 +157,8 @@ The method refuses, with a diagnostic which names the feature:
 - kinetic laws which depend on time explicitly (flag per reaction, see above),
 - reactions with a coefficient driven by a rule or event,
 - events with a time dependent trigger other than the supported form above.
-  Triggers on the state, delays, priorities and persistence are supported,
+  Triggers on the state, delays, priorities and persistence are supported
+  (since the second version; the first one refused every event),
 - sensitivities, `local_errors`, steady state, the stepper and the batched
   kernels.
 
@@ -228,9 +229,187 @@ limits:
    `--maximum-num-firings` (done).
 7. Documentation `docs/stochastic.md`, navigation (done). The release notes are
    written with the release.
-8. Statistical mode of the test suite runner with the stochastic cases (DSMTS),
-   benchmark of replicate ensembles.
-9. Events.
+8. The stochastic cases of the SBML Test Suite (DSMTS) and the benchmark of
+   replicate ensembles (done, see [Second version](#second-version)).
+9. Events (done, see [Second version](#second-version)).
+
+## Second version
+
+The second version, on the branch `feat/ssa-events`, is part of the same release
+0.107.0. It adds the events, the reverse firing of a negative net rate, the
+evaluation of the kinetic laws a firing changes, the runner of the DSMTS and the
+benchmark of the replicates.
+
+### Events
+
+- The loop reuses `engine/src/events.rs` unchanged in its rules. `Events::freeze`
+  declares the state constant between the stops: a probe right after a time
+  evaluates the trigger at the next number after the time (`f64::next_up`) with
+  the state as it is, instead of moving the state along its rate for the window
+  `PROBE_RTOL`. Only the triggers which read the time are probed. So `time > 7`
+  executes at `7` after the output row of `7`, as in a deterministic simulation,
+  and no window makes an event early.
+- The stops of the loop are the firing, the next change, the next pending
+  execution (`Events::next_time`) and the next value a trigger compares the time
+  with. The triggers are evaluated after every firing, change and execution.
+- A trigger may read the time only as one side of a comparison whose other side
+  does not read it (`builder/stochastic.rs`, `compares_time`). The root function
+  of such a comparison is `time - c` or `c - time`; the engine evaluates
+  `model_roots` at the time 0, where it is `-c` or `c` to the bit, so the stop is
+  the value the compiled trigger compares with and the trigger is true exactly
+  there. The description lists these root functions (`stochastic.time_roots`,
+  with `negated` and `state`, whether `c` follows the state and is read again
+  after every firing) and the events (`stochastic.timed_events`). A root function
+  which is affine in the time with another factor than 1 was left out: its zero
+  is a quotient, which is not the threshold of the trigger to the bit, and an
+  event could be missed or doubled by one rounding. Such a trigger is refused.
+- The seed of the order of simultaneous events is the one of a deterministic
+  simulation of the request (`Pcg64` of the seed of the point); the firings keep
+  their salted stream. A test compares the order of a tie with the deterministic
+  run of the same seed.
+- An event which assigns a stoichiometry or a conversion factor is supported:
+  the changes of the states are computed again after every execution.
+- Output of the firings: after a firing the state after it and, when events
+  executed, the state after them; at a stop which is no firing the state before
+  and after the events. The end has one row.
+
+### Negative net rates
+
+`IntegratorSettings::negative_propensity` (`"error"` by default, not serialized;
+`"reverse"`). In reverse a reaction with a negative kinetic law fires with the
+propensity `|v|` and subtracts its stoichiometry. The setting applies to every
+reaction: the first design asked for the attribute `reversible`, but the models
+it is for (Liu2012 of BioModels) write net rates into reactions they mark as not
+reversible. The documentation says what the setting simulates (the process of
+the net channel, exactly) and what it does not (the process of the two
+directions). The check of a negative amount stays an error in both directions.
+
+### The cost of a firing
+
+A profile of the first version (perf, one thread, model code of the JIT) showed
+where a firing spent its time: for a model of two reactions in the call chain
+around `model_selections`, the check of the error of the model and the test of
+the output times, for a ring of 100 reactions in reading and summing every
+propensity and in the model code, which evaluated every kinetic law and every
+other selection after every firing.
+
+- `model_propensity(j, t, y, p)` is a function of the model code for the
+  kinetic law of one reaction, in WebAssembly, in the C target and in the JIT.
+  Its branch of a reaction holds the assignment rules the law reads and the
+  law, so a call evaluates nothing of another reaction. It is the third
+  function of an index next to `model_priority` and `model_delay`, whose code
+  generation it shares. The export is optional: `stochastic.propensity` of the
+  description says whether the model has it, the hosts link a stub without it
+  (as for `model_jac_p`), and the engine evaluates the kinetic laws as
+  selections then, all of them after every firing. A model without reactions,
+  with a refused feature or with a function above the limits of the
+  WebAssembly engines has none. Deterministic simulations do not call it.
+- `StochasticReaction::reads` lists the states a kinetic law reads, through the
+  assignment rules. The engine resolves, per reaction, the reactions which read
+  a state it changes, and evaluates only those after a firing. A change of the
+  request and an execution of an event evaluate all.
+- The propensities are the leaves of a binary tree of sums. A node is the
+  floating point sum of its two children, so it is a function of the leaves
+  below it alone: the sum of a state does not depend on the firings which led
+  to it, and there is no drift to correct. A firing updates the nodes above
+  the changed leaves, and the reaction which fires is found by a descent from
+  the root: O(d log R) for d changed propensities of R reactions, where the
+  first version summed and searched all R. The descent never enters a child
+  without a sum, so the rounding of the sums ends at a reaction which can
+  fire. The shape of the tree is the number of the reactions, the same on every
+  host. One path for every model was kept. With the native model code the tree
+  and the function of one law are faster than the first version from two
+  reactions on (measured: 15.9 to 19.6 million firings per second with two
+  reactions, 9.6 to 11.7 with ten). Under wasmtime a model of two to ten
+  reactions is slower than the first version, by 3 to 4 % in the last job and by
+  up to 11 % in an earlier one, and faster from about a hundred reactions on;
+  the cause was not found. In V8 the small
+  models are as fast as before. The other path, every law evaluated after a
+  firing into the same tree (the one of a model without the function), is
+  slower on these small models in both engines (on a workstation, under
+  wasmtime: 18 against 23 million firings per second with two reactions, 7.4
+  against 12.6 with ten), so a path of its own for a few reactions would not
+  win the difference back and none was added.
+- The results of a seed differ from the first version, which was not released:
+  the reaction of a uniform number is found in the tree and no more along the
+  linear sum. Both are exact.
+- The error of the model code (a trap of `model.wasm` under the native engine)
+  is checked after every full evaluation, every 256 firings, whenever a kinetic
+  law is no propensity, and at the end, and no more after every firing.
+- The next output time is compared once per firing, and the next stop which is
+  no firing is computed again only when it can have changed.
+
+A test holds the bits of a network with a rule and an event equal between the
+native engine, `engine.wasm`, the JIT, the C target and the description without
+the function, in which every law is evaluated after every firing.
+
+### DSMTS
+
+- `scripts/dsmts.py download` fetches the archive of the stochastic cases of the
+  release 3.5.0 of the SBML Test Suite, pinned by its sha256, into the cache
+  (`~/.cache/sbmlsim/dsmts/3.5.0`). The cases are read as distributed; nothing is
+  converted and nothing is committed.
+- `sbmlsim-core dsmts <cases>` is a command of its own instead of a mode of
+  `testsuite`: the cases have other files, other settings and another verdict.
+  It runs the replicates of a case as the points of one prepared request on the
+  threads of a batch and writes JSON and a Markdown table.
+- A run passes with at most 1 % of its points (rounded up) outside of the ranges
+  of the settings. A case which does not pass runs again with the next seed
+  (`--reruns`), and every run is reported: `pass`, `pass_rerun` or `fail`.
+- A model without reactions (the cases of the distributions) runs
+  deterministically, its replicates the draws of the points.
+- `scripts/dsmts.sbatch` runs the cases with 10000 and 1000000 replicates and
+  the benchmark `sbmlsim-core replicates` as one Slurm job.
+- `crates/cli/tests/dsmts.rs` runs seven cases of the DSMTS and nine cases of
+  the distributions with 2000 replicates on every pull request, and the 100
+  cases with 10000 replicates every night.
+
+### Draws of distrib
+
+The cases 40 to 100 of the suite were refused by the compiler, for two reasons:
+the builder of the model representation compiled a draw only in an initial
+assignment (every one of these cases draws in an event assignment), and the
+reader of the math knew four of the twelve distributions of distrib (15 of the
+cases draw from `gamma`, `chisquare`, `binomial` or `poisson`, 9 from `cauchy`,
+`laplace`, `rayleigh` or `bernoulli`). The stochastic simulation itself refused
+nothing of them: the cases have no reactions and run deterministically.
+
+- A draw of an event assignment is one hidden parameter, the uniform number
+  `distrib__u__<event>__<variable>__<n>`, and its value is the inverse
+  distribution function of that number where the assignment reads it, the same
+  expressions as for a draw of an initial assignment (`crates/ir/src/draws.rs`).
+  The engine sets the numbers of an event before it evaluates the values of its
+  assignments, the one place of both simulations (`Events::snapshot`), from a
+  stream per draw (`draw_stream` of the seed and the id, whose first number is
+  the one a draw of an initial assignment takes). The optimizer does not hoist
+  what reads such a number into the constants of the model.
+- Nothing is drawn in generated code and no generator lives in a model, so the
+  draws need no state in `model.wasm` and are the same bits in every engine.
+- A draw in a rule, a kinetic law, a trigger, a delay or a priority is refused:
+  the times such math is evaluated at are the ones of the solver. A draw of
+  distrib is a new value whenever its math is evaluated, and SBML says when
+  that is for an initial assignment (once) and for an event assignment (at the
+  trigger or at the execution) and for no other math, which holds at all times;
+  the cases of the suite draw in event assignments alone.
+- The eight added distributions are quantiles as the four before. `gamma`,
+  `chisquare`, `binomial` and `poisson` have none in closed form: the special
+  functions of `sbmlsim-stats` moved to `sbmlsim-mathlib` (`special`), which
+  exports eight functions of them to the models, and `Op::Special` calls them in
+  the wasm target and the JIT. The C target has the math of a model as C source
+  and refuses these draws by name rather than carrying a second implementation
+  of the incomplete gamma and beta functions.
+- Forward sensitivities refuse a model which draws at its events: the moved runs
+  of a jump evaluate the assignments again and would draw again.
+- The cases of the Cauchy distribution give a mean without a standard
+  deviation. The runner takes the standard deviation of the replicates there
+  (the statistic of Student), which is a weak test for the distribution without
+  bounds and is documented as such.
+- The logarithm of a variable which is 0 in every replicate (the time 0 of the
+  cases 56 and 64, whose results give 0 and 0 there) has no value and is not
+  compared; with another expected value the point is outside.
+- The expected values of the cases of the truncated distributions are numeric,
+  with three to five digits. They hold for 10000 replicates and not for 1000000,
+  so the run of 1000000 replicates stays the one of the 39 cases of the DSMTS.
 
 ## Acceptance
 
@@ -238,14 +417,14 @@ limits:
   distribution), birth-death and dimerisation means and variances within
   confidence bounds for a fixed seed.
 - The stochastic cases of the SBML Test Suite (`cases/stochastic`, DSMTS) are
-  prepared by `scripts/prepare_testsuite.py` and run by a statistical mode of
-  `sbmlsim-core testsuite`: 10000 replicates per case, mean and standard deviation
+  fetched by `scripts/dsmts.py` and run by `sbmlsim-core dsmts` ([DSMTS](#dsmts)):
+  10000 replicates per case, mean and standard deviation
   compared with the Z and Y tests of the suite within the ranges of the case
   settings. Single points fail by chance for a correct method, so a case passes
   when at most 1 % of its tested points (rounded up) are outside the range, with
   one fixed seed which is documented and is not tuned per case. Every case
-  passes or is refused with one of the diagnostics above. The baseline of the
-  cases is generated by the runner. The run is part of the slow workflow.
+  passes or is refused with one of the diagnostics above. The run is part of the
+  slow workflow.
 - The same request and seed give the same bits natively, under wasmtime and in
   Node. Batch results do not depend on the thread count.
 - The deterministic SBML Test Suite baseline and benchmarks are unchanged.
