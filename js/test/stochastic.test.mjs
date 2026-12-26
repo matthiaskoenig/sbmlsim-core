@@ -1,9 +1,13 @@
 // The stochastic simulation of Gillespie (`settings.method: "gillespie"`) in the loader and the
 // pool: a seeded run is reproducible, the points of a prepared request are independent
-// replicates, and the point 0 is the plain request.
+// replicates, the point 0 is the plain request, the events execute, and a negative net rate
+// fires in reverse on request (`settings.negative_propensity: "reverse"`).
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { EngineError, createRuntime } from "../loader.mjs";
 import { createPool } from "../pool.mjs";
 import { compileSbml, nodeWorker, readModel, request, runtimeBytes } from "./helpers.mjs";
@@ -97,4 +101,48 @@ test("the limit of the firings and a refused model fail a run of Gillespie", asy
   const refused = await runtime.instantiate(ruled.wasm, ruled.json);
   assert.ok(refused.simulate(request({ selections: ["time", "X"] })).nRows === 11);
   assert.throws(() => refused.simulate(gillespie()), (error) => error instanceof EngineError && error.kind === "unsupported" && /rate rule of k2/.test(error.message));
+});
+
+/** The reversible exchange of `X` and `Y` (50 particles) with a dose of 50 of `Y` at the time 5. */
+const REVERSIBLE_DOSE = fs.readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "testdata", "models", "reversible_dose.xml"),
+  "utf8",
+);
+
+test("an event executes and a negative net rate fires in reverse on request", async () => {
+  const dosed = readModel(compileSbml(REVERSIBLE_DOSE, "reversible-dose"));
+  const instance = await runtime.instantiate(dosed.wasm, dosed.json);
+  const fields = { selections: ["time", "X", "Y"], seed: 3 };
+  // the net rate of the exchange becomes negative, which fails the run by default
+  for (const settings of [{}, { negative_propensity: "error" }]) {
+    assert.throws(
+      () => instance.simulate(gillespie(fields, settings)),
+      (error) => error instanceof EngineError && error.kind === "integration" && error.flag === -1006 && /negative_propensity/.test(error.message),
+    );
+  }
+  assert.throws(() => instance.simulate(gillespie(fields, { negative_propensity: "split" })), (error) => error instanceof EngineError && error.kind === "request");
+  const reverse = gillespie(fields, { negative_propensity: "reverse" });
+  const result = instance.simulate(reverse);
+  assert.equal(result.nRows, 11);
+  for (let row = 0; row < result.nRows; row++) {
+    const [time, x, y] = result.values.subarray(3 * row, 3 * row + 3);
+    // the particles are kept, and the event of the time 5 adds its 50
+    assert.equal(x + y, time >= 5 ? 100 : 50);
+  }
+  // the replicates of the pool are the ones of the loader
+  const pool = await createPool({ ...runtime.modules, workers: 2, createWorker: nodeWorker });
+  try {
+    await pool.addModel("m", dosed.wasm, dosed.json);
+    const prepared = await pool.prepare("m", reverse);
+    const plan = instance.prepare(reverse);
+    for (const point of [0, 1, 5]) {
+      const replicate = await pool.simulatePrepared(prepared, [], { point });
+      assert.deepEqual(bits(replicate), bits(instance.simulatePrepared(plan, [], point)));
+    }
+    assert.deepEqual(bits(await pool.simulatePrepared(prepared, [], { point: 0 })), bits(result));
+    plan.close();
+    prepared.close();
+  } finally {
+    pool.close();
+  }
 });

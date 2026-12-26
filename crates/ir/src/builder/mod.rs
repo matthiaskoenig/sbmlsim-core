@@ -233,11 +233,11 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
     entries.extend(rules);
     let initial = ordered(entries, id_of, "initial assignments and assignment rules")?;
 
-    let events = events_with_trigger(m)
+    let events: Vec<Event> = events_with_trigger(m)
         .map(|(k, e, trigger, math)| b.event(k, e, trigger, math))
         .collect::<Result<_, _>>()?;
     let mut selections = b.selections()?;
-    let stochastic = b.stochastic(&rules_of)?;
+    let stochastic = b.stochastic(&rules_of, &events)?;
     if b.delay_seen && b.rate_of_seen && !prehistory {
         return build_with_history(m, true);
     }

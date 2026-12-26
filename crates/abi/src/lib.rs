@@ -482,6 +482,32 @@ pub struct Stochastic {
     /// diagnostic; empty for a model it runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<String>,
+    /// The events whose trigger reads the time (their indices, ascending); empty for a model
+    /// without. Such a trigger compares the time with values which do not read it
+    /// ([`Stochastic::time_roots`]); every other one is in `refused`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timed_events: Vec<u32>,
+    /// The root functions of the triggers which compare the time with a value. Between two
+    /// firings the state is constant, so the trigger of an event of `timed_events` changes
+    /// only at these values, which are stops of the simulation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_roots: Vec<StochasticTimeRoot>,
+}
+
+/// A root function of a trigger which is `time - c` or `c - time`, with a value `c` which does
+/// not read the time: the comparison of the trigger changes at the time `c`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StochasticTimeRoot {
+    /// The index of the root function among the [`ModelDescription::n_roots`] of
+    /// `model_roots`.
+    pub root: u32,
+    /// Whether the root function is `c - time`; it is `time - c` without.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub negated: bool,
+    /// Whether `c` reads a state, so that a firing may move it.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub state: bool,
 }
 
 /// A reaction of a stochastic simulation.
@@ -1077,6 +1103,7 @@ mod tests {
                 suppress_algebraic: true,
                 method: Method::Deterministic,
                 maximum_num_firings: None,
+                negative_propensity: NegativePropensity::Error,
             },
             seed: Some(42),
             sensitivities: vec!["k".to_string(), "V".to_string()],

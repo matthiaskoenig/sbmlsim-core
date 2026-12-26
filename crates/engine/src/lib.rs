@@ -1800,16 +1800,22 @@ fn run_stochastic(
     }
     let mut y = std::mem::take(&mut scratch.y);
     let mut p = std::mem::take(&mut scratch.p);
-    let outcome = ssa::simulate(
+    let setup = ssa::Setup {
         model,
+        desc,
         reactions,
-        &mut scratch.ssa,
         seed,
-        req.settings.maximum_num_firings,
-        req.start,
-        req.end,
+        limit: req.settings.maximum_num_firings,
+        start: req.start,
+        end: req.end,
         times,
-        &plan.changes,
+        changes: &plan.changes,
+        event_limits: metadata.event_limits,
+    };
+    let outcome = ssa::simulate(
+        &setup,
+        &mut scratch.ssa,
+        &mut scratch.events,
         &mut y,
         &mut p,
         &mut recorder,

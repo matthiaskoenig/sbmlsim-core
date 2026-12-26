@@ -1,4 +1,8 @@
-"""Tests of the stochastic simulation of Gillespie, the setting `method` of a request."""
+"""Tests of the stochastic simulation of Gillespie, the setting `method` of a request.
+
+Its events and the setting `negative_propensity` are tested with the reversible exchange of
+`testdata/models/reversible_dose.xml`.
+"""
 
 from pathlib import Path
 from typing import Any
@@ -129,3 +133,44 @@ def test_requests_the_method_does_not_run_are_refused(model):
     sensitivities = request() | {"sensitivities": ["k1"]}
     with pytest.raises(sbmlsim_core.UnsupportedError, match="sensitivities"):
         instance.simulate(sensitivities)
+
+
+def test_an_event_executes_and_a_negative_net_rate_fires_in_reverse_on_request():
+    # X <-> Y with the net rate 0.2 X - 0.4 Y from 50 particles of X, and 50 more of Y at
+    # the time 5
+    sbml = (ROOT / "testdata/models/reversible_dose.xml").read_text(encoding="utf-8")
+    model = sbmlsim_core.Runtime().load_compiled(sbmlsim_core.compile_sbml(sbml))
+    instance = model.instance()
+
+    def exchange(**settings: Any) -> dict[str, Any]:
+        return request(seed=3, **settings) | {"selections": ["time", "X", "Y"]}
+
+    # the net rate becomes negative, which fails the run by default
+    for settings in ({}, {"negative_propensity": "error"}):
+        with pytest.raises(
+            sbmlsim_core.IntegrationError, match="negative_propensity"
+        ) as info:
+            instance.simulate(exchange(**settings))
+        assert info.value.flag == -1006
+    with pytest.raises(ValueError, match="negative_propensity"):
+        instance.simulate(exchange(negative_propensity="split"))
+    reverse = exchange(negative_propensity="reverse")
+    out = instance.simulate(reverse)
+    assert out.values.shape == (11, 3)
+    time, x, y = out.values.T
+    # the particles are kept, and the event of the time 5 adds its 50
+    assert np.array_equal(x + y, np.where(time >= 5.0, 100.0, 50.0))
+    # the replicates of a batch are the points of the instance
+    prepared = model.prepare(reverse)
+    with model.batch_executor(threads=2) as executor:
+        replicates = executor.simulate_prepared(prepared, [[]] * 4)
+    for point, replicate in enumerate(replicates):
+        assert isinstance(replicate, sbmlsim_core.SimulationOutput)
+        if point == 0:
+            assert np.array_equal(replicate.values, out.values)
+        single = instance.simulate_prepared(prepared, [], point=point)
+        assert np.array_equal(replicate.values, single.values)
+        assert np.array_equal(
+            replicate.values[:, 1] + replicate.values[:, 2],
+            np.where(time >= 5.0, 100.0, 50.0),
+        )

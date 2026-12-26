@@ -223,6 +223,9 @@ pub(crate) struct Events<'a, const DAE: bool> {
     pub carry: Option<crate::jumps::Carry>,
     /// The window around a stop of [`crate::jumps::WINDOW_RTOL`].
     window: f64,
+    /// For a simulation whose state is constant between its stops (the stochastic one,
+    /// [`Events::freeze`]): per event, whether its trigger reads the time.
+    frozen: Option<&'a [bool]>,
 }
 
 /// The values of the triggers at a time: at the time itself, or right after it (a trigger which
@@ -327,6 +330,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             carried: false,
             carry: None,
             window: 0.0,
+            frozen: None,
         };
         events.set_window(start, end);
         events
@@ -380,6 +384,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             carried: true,
             carry: None,
             window: 0.0,
+            frozen: None,
         };
         events.set_window(start, end);
         events
@@ -392,6 +397,16 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
         self.probe = PROBE_RTOL * scale;
         self.end_probe = END_RTOL * scale;
         self.window = crate::jumps::WINDOW_RTOL * scale;
+    }
+
+    /// Declares the state constant between the stops of the simulation, as it is between the
+    /// firings of a stochastic one; `timed` says per event whether its trigger reads the time.
+    /// Right after a time is then the next number after it, with the state as it is: a
+    /// trigger which does not read the time has there the value it has at the time, and a
+    /// strict comparison of the time at its threshold is true there. Nothing is moved along a
+    /// rate, and no window of a probe makes an event early.
+    pub fn freeze(&mut self, timed: &'a [bool]) {
+        self.frozen = Some(timed);
     }
 
     /// The window around a stop at whose ends the rates on either side of it are evaluated
@@ -469,10 +484,16 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
                 }
                 self.probed_until[i] = f64::NEG_INFINITY;
             }
-            let delta = match probe {
-                Probe::Exact | Probe::Change => continue,
-                Probe::After => self.probe,
-                Probe::End => self.end_probe,
+            let delta = match (probe, self.frozen) {
+                (Probe::Exact | Probe::Change, _) => continue,
+                (_, Some(timed)) => {
+                    if !timed[i] {
+                        continue;
+                    }
+                    t.next_up() - t
+                }
+                (Probe::After, None) => self.probe,
+                (Probe::End, None) => self.end_probe,
             };
             self.current[i] = self.probe_trigger(i, t, delta, y, p, &mut moved)?;
             if self.current[i] {
@@ -494,6 +515,11 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
         moved: &mut Option<f64>,
     ) -> Result<bool, EngineError> {
         let model = self.model;
+        if self.frozen.is_some() {
+            let trigger = model.trigger(i as u32, t + delta, y, p);
+            model.check_error()?;
+            return Ok(trigger);
+        }
         if moved.is_none() {
             self.probe_rhs += 1;
             model.rhs(t, y, p, &mut self.ydot);
@@ -701,7 +727,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
                 });
             }
             self.armed.copy_from_slice(&self.current);
-            let horizon = if probe == Probe::End {
+            let horizon = if probe == Probe::End && self.frozen.is_none() {
                 self.end_probe
             } else {
                 0.0

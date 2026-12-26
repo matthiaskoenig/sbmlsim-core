@@ -1,8 +1,10 @@
 //! The reactions of the model as a stochastic simulation fires them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use sbmlsim_abi::{Stochastic, StochasticChange, StochasticReaction, StochasticTerm};
+use sbmlsim_abi::{
+    Stochastic, StochasticChange, StochasticReaction, StochasticTerm, StochasticTimeRoot,
+};
 
 use super::*;
 
@@ -21,14 +23,124 @@ fn reads_time(e: &Expr, timed: &HashSet<Symbol>) -> bool {
     }
 }
 
+/// The symbols `e` reads, into `out`.
+fn symbols(e: &Expr, out: &mut BTreeSet<Symbol>) {
+    match e {
+        Expr::Number(_) | Expr::Bool(_) => {}
+        Expr::Symbol(s) => {
+            out.insert(*s);
+        }
+        Expr::Apply { args, .. } => args.iter().for_each(|a| symbols(a, out)),
+        Expr::Piecewise { pieces, otherwise } => {
+            for (v, c) in pieces {
+                symbols(v, out);
+                symbols(c, out);
+            }
+            if let Some(o) = otherwise {
+                symbols(o, out);
+            }
+        }
+    }
+}
+
+/// The states the values of expressions follow: the ones they read, directly or through the
+/// assignment rules.
+struct StateReads {
+    /// The states the target of every assignment rule follows.
+    rules: HashMap<Symbol, BTreeSet<u32>>,
+}
+
+impl StateReads {
+    fn new(rules: &[(Symbol, Expr)]) -> Self {
+        let direct: Vec<(Symbol, BTreeSet<Symbol>)> = rules
+            .iter()
+            .map(|(target, e)| {
+                let mut read = BTreeSet::new();
+                symbols(e, &mut read);
+                (*target, read)
+            })
+            .collect();
+        let mut reads = StateReads {
+            rules: rules.iter().map(|(t, _)| (*t, BTreeSet::new())).collect(),
+        };
+        // to a fixed point: a rule may read the target of a rule behind it
+        loop {
+            let mut grown = false;
+            for (target, read) in &direct {
+                let states = reads.of_symbols(read);
+                let known = reads.rules.get_mut(target).expect("the target of a rule");
+                if states.len() > known.len() {
+                    *known = states;
+                    grown = true;
+                }
+            }
+            if !grown {
+                break;
+            }
+        }
+        reads
+    }
+
+    fn of_symbols(&self, read: &BTreeSet<Symbol>) -> BTreeSet<u32> {
+        let mut states = BTreeSet::new();
+        for symbol in read {
+            match (self.rules.get(symbol), symbol) {
+                (Some(followed), _) => states.extend(followed),
+                (None, Symbol::State(k)) => {
+                    states.insert(*k);
+                }
+                (None, _) => {}
+            }
+        }
+        states
+    }
+
+    /// The states `e` follows, ascending.
+    fn of(&self, e: &Expr) -> BTreeSet<u32> {
+        let mut read = BTreeSet::new();
+        symbols(e, &mut read);
+        self.of_symbols(&read)
+    }
+}
+
+/// Whether the trigger `e` reads the time only as a side of a comparison whose other side
+/// does not read it (`time >= c`, `c < time`, a chain `a < time <= b`): between two firings
+/// such a trigger changes only at the values the time is compared with.
+fn compares_time(e: &Expr, timed: &HashSet<Symbol>) -> bool {
+    match e {
+        Expr::Number(_) | Expr::Bool(_) => true,
+        Expr::Symbol(s) => *s != Symbol::Time && !timed.contains(s),
+        Expr::Apply {
+            op: Op::Eq | Op::Neq | Op::Gt | Op::Geq | Op::Lt | Op::Leq,
+            args,
+        } => {
+            let time = |a: &Expr| *a == Expr::Symbol(Symbol::Time);
+            args.iter().all(|a| time(a) || !reads_time(a, timed))
+                && args
+                    .windows(2)
+                    .all(|pair| !(time(&pair[0]) && time(&pair[1])))
+        }
+        Expr::Apply { op, args } => {
+            *op != Op::Delay && args.iter().all(|a| compares_time(a, timed))
+        }
+        Expr::Piecewise { pieces, otherwise } => {
+            pieces
+                .iter()
+                .all(|(v, c)| compares_time(v, timed) && compares_time(c, timed))
+                && otherwise.as_deref().is_none_or(|o| compares_time(o, timed))
+        }
+    }
+}
+
 impl Builder<'_> {
     /// The reactions of the model for a stochastic simulation, `None` for a model without
     /// reactions: the states a firing of each reaction changes, and the features of the model
     /// such a simulation refuses. `rules` are the assignment rules of the model, each its
-    /// target and its math.
+    /// target and its math, and `events` its events.
     pub(super) fn stochastic(
         &mut self,
         rules: &[(Symbol, Expr)],
+        events: &[Event],
     ) -> Result<Option<Stochastic>, CompileError> {
         let m = self.m;
         if m.reactions.is_empty() {
@@ -69,6 +181,46 @@ impl Builder<'_> {
                 || b.rate_rule.contains_key(id)
                 || b.algebraic.contains(id)
         };
+        let state_reads = StateReads::new(rules);
+        // the triggers which read the time: the root functions of their comparisons with it
+        let mut timed_events = Vec::new();
+        let mut time_roots = Vec::new();
+        let mut first_root = 0;
+        for (i, event) in events.iter().enumerate() {
+            let roots = event.root_functions();
+            if reads_time(&event.trigger, &timed) {
+                if compares_time(&event.trigger, &timed) {
+                    timed_events.push(index(i));
+                    for (k, root) in roots.iter().enumerate() {
+                        let Expr::Apply {
+                            op: Op::Minus,
+                            args,
+                        } = root
+                        else {
+                            continue;
+                        };
+                        let negated = match args.as_slice() {
+                            [Expr::Symbol(Symbol::Time), _] => false,
+                            [_, Expr::Symbol(Symbol::Time)] => true,
+                            _ => continue,
+                        };
+                        let value = &args[usize::from(!negated)];
+                        time_roots.push(StochasticTimeRoot {
+                            root: index(first_root + k),
+                            negated,
+                            state: !state_reads.of(value).is_empty(),
+                        });
+                    }
+                } else {
+                    refused.push(format!(
+                        "the trigger of the event {}, which depends on the time other than by a \
+                         comparison of the time with a value",
+                        event.id.clone().unwrap_or_else(|| format!("#{i}"))
+                    ));
+                }
+            }
+            first_root += roots.len();
+        }
         let mut reactions = Vec::with_capacity(m.reactions.len());
         for (j, r) in m.reactions.iter().enumerate() {
             let rate = self.reaction_rate(j)?;
@@ -144,6 +296,11 @@ impl Builder<'_> {
         }
         refused.sort();
         refused.dedup();
-        Ok(Some(Stochastic { reactions, refused }))
+        Ok(Some(Stochastic {
+            reactions,
+            refused,
+            timed_events,
+            time_roots,
+        }))
     }
 }

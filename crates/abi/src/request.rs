@@ -407,6 +407,34 @@ impl Method {
     }
 }
 
+/// What a stochastic simulation does with a kinetic law which is negative: the net rate of a
+/// reaction whose reverse direction dominates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NegativePropensity {
+    /// The simulation fails, naming the reaction: a model of a stochastic simulation has its
+    /// reversible reactions split into their two directions.
+    #[default]
+    Error,
+    /// The reaction fires in its reverse direction, with the absolute value of its kinetic
+    /// law as its propensity: one firing subtracts its stoichiometry. This is the exact
+    /// simulation of the process which has the net rate as its one channel. It is not the
+    /// process of the two directions of the reaction, whose firings it leaves out where they
+    /// cancel: it has less noise, and none at an equilibrium. The two agree only where one
+    /// of the directions vanishes. Every reaction fires so, also one the model does not mark
+    /// as reversible, since models of rate equations often write a net rate into such a
+    /// reaction.
+    Reverse,
+}
+
+impl NegativePropensity {
+    /// Whether it is the error, the default which is not serialized.
+    #[must_use]
+    pub fn is_error(&self) -> bool {
+        *self == Self::Error
+    }
+}
+
 /// The settings of the integrator, the defaults are the ones of roadrunner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -479,6 +507,10 @@ pub struct IntegratorSettings {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maximum_num_firings: Option<u64>,
+    /// What a stochastic simulation does with a negative kinetic law; it fails by default,
+    /// which is not serialized. A deterministic simulation ignores it.
+    #[serde(default, skip_serializing_if = "NegativePropensity::is_error")]
+    pub negative_propensity: NegativePropensity,
 }
 
 impl Default for IntegratorSettings {
@@ -503,6 +535,7 @@ impl Default for IntegratorSettings {
             suppress_algebraic: false,
             method: Method::Deterministic,
             maximum_num_firings: None,
+            negative_propensity: NegativePropensity::Error,
         }
     }
 }
