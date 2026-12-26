@@ -10,6 +10,8 @@ This page covers how a compiled model (`model.wasm` and `model.json`) is simulat
 sbmlsim-core simulate crates/host/tests/decay-model crates/host/tests/decay-model/request.json [-o out.csv]
 ```
 
+`--method gillespie` runs a [stochastic simulation](stochastic.md) of the request, `--seed N` with the seed `N` and `--maximum-num-firings N` with a limit of its firings; each replaces its field of the request.
+
 The host stops a WASM execution after 30 seconds; `--timeout-ms N` changes the deadline, `--timeout-ms 0` disables it. Compilation and native C code are not interrupted.
 
 The CSV has the column names in its first line, then one line per row. Numbers are the shortest decimal that reads back as the same double, without an exponent; non-finite values are `NaN`, `inf` and `-inf`. `node js/simulate.mjs` writes the same CSV byte for byte (see [JavaScript](javascript.md)).
@@ -127,7 +129,7 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `root_guard` | optional [root guard](#the-root-guard-across-requests) state to start with |
 | `selections` | column ids after `time`; a leading `"time"` is that column, a later one another copy. Empty: `time` and every selection of the model |
 | `settings` | [integrator settings](#integrator-settings); defaults are roadrunner's |
-| `seed` | integer in `[0, 2^64)`: seed of the [draws of distrib](#draws-of-distrib) and of the order of simultaneous events. Optional without draws (then as seed 1); required with draws |
+| `seed` | integer in `[0, 2^64)`: seed of the [draws of distrib](#draws-of-distrib), of the order of simultaneous events and of the firings of a [stochastic simulation](stochastic.md). Optional without draws (then as seed 1); required with draws |
 
 ### Integrator settings
 
@@ -150,6 +152,8 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `nonlinear_convergence_coefficient` | `0.0` | safety factor of the nonlinear convergence test; `0.0` unset (CVODE 0.1, IDA 0.33) |
 | `stability_limit_detection` | `false` | CVODE BDF stability limit detection, for dominant eigenvalues near the imaginary axis; refused with `"stiff": false` and for algebraic models |
 | `suppress_algebraic` | `false` | IDA leaves algebraic states out of its error test; refused without algebraic rules |
+| `method` | `"deterministic"` | `"deterministic"`, or `"gillespie"` for a [stochastic simulation](stochastic.md), which ignores the settings above |
+| `maximum_num_firings` | not set | most firings of a stochastic simulation; not set is no limit |
 
 The order bound of the method a run does not use is ignored. Rerunning a request at a lower order estimates the solver error neither run reports.
 
@@ -235,7 +239,7 @@ For CUDA, allocate one column per entry of `CudaSource.parameter_ids`. Fill the 
 - every simulation of a PEtab plan and condition of a fit problem (`seed` of their options; `draw_seed` of [Fit problems](fitproblem.md)); the iterations of a fit keep the draws;
 - point `i` of a prepared batch (`BatchExecutor.simulate_prepared`, `Workers::simulate_prepared`), the same in every run (`simulate_prepared_at` in Rust).
 
-One prepared simulation (`Instance.simulate_prepared`, `simulatePrepared`) and each plan of `simulate_plans` are point 0. A stepper takes its own seed (`seed` of `stepper()`).
+One prepared simulation (`Instance.simulate_prepared`, `simulatePrepared`) is point 0 unless it names another (`point=i` in Python, the argument `point` of the loader and the option `point` of the pool in JavaScript, since 0.107.0); each plan of `simulate_plans` is point 0. The firings of a [stochastic simulation](stochastic.md) come from the same seeds, so the points of a batch are its replicates. A stepper takes its own seed (`seed` of `stepper()`).
 
 ## Forward sensitivities
 
@@ -316,6 +320,7 @@ The command line prints it (`integration failed at t = 0 (flag -4): ...`); JavaS
 | `time_dependent` | `true` when the math reads time or a delay, or an event has a delay; omitted otherwise |
 | `autonomous` | `true` when rates and selections are proven independent of time and history; omitted otherwise |
 | `draws` | draw ids (`<target>__<n>`) in order; omitted when empty ([Draws of distrib](#draws-of-distrib)) |
+| `stochastic` | the reactions as a [stochastic simulation](stochastic.md) fires them, omitted without reactions: `reactions`, each with `id`, `reversible` (omitted when `false`) and `changes` (per state its `terms`, each `factor * stoichiometry * conversion` with the parameters by id, omitted when 1), and `refused`, the features of the model the method refuses (omitted when empty) |
 
 An entity of `states` and `parameters` is `{"id", "kind", "initial", "settable"}`:
 

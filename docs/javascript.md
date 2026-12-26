@@ -367,6 +367,7 @@ try {
 
 - `plan.nValues` is the vector length. A plan belongs to its instance, cannot be transferred and refuses use after `close()`. An instance holds at most 32 live plans.
 - A wrong vector length or non-finite values leave the instance usable; a trap poisons it.
+- `instance.simulatePrepared(plan, values, point)` runs the point `point` of a batch (default 0) with its [child seed](simulating.md#draws-of-distrib): the replicates of a [stochastic simulation](stochastic.md), the draws of distrib of a population.
 - An engine without the prepared exports raises an `UnsupportedError` in `prepare()`.
 
 The pool offers the same asynchronously:
@@ -379,6 +380,8 @@ try {
   plan.close();
 }
 ```
+
+The option `point` (default 0) is the point of the loader: `pool.simulatePrepared(plan, [0.5], { point: 3 })`.
 
 Closing a plan rejects its queued jobs; removing its model or closing the pool invalidates it. Vectors go through the limits, cancellation and deadlines of [the pool](#the-worker-pool).
 

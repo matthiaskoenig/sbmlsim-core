@@ -220,10 +220,14 @@ limits:
 4. Host: `Instance::simulate_prepared_at`, tests `host/tests/stochastic.rs`
    (distribution, bits native and WebAssembly, points, changes, failures,
    refusals) (done).
-5. JavaScript: point of the loader (done), points of the pool, settings checks,
-   inline bundle, tests.
-6. Python and command line: the setting, type stubs, `simulate --method`.
-7. Documentation `docs/stochastic.md`, navigation, release notes.
+5. JavaScript: point of the loader, the option `point` of the pool, inline
+   bundle, tests `js/test/stochastic.test.mjs` (done). The requests are checked
+   by the engine, so the hosts needed no settings checks of their own.
+6. Python and command line: `point` of `Instance.simulate_prepared`, type stubs,
+   tests `python/tests/test_stochastic.py`; `simulate --method`, `--seed` and
+   `--maximum-num-firings` (done).
+7. Documentation `docs/stochastic.md`, navigation (done). The release notes are
+   written with the release.
 8. Statistical mode of the test suite runner with the stochastic cases (DSMTS),
    benchmark of replicate ensembles.
 9. Events.

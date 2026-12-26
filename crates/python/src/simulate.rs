@@ -47,12 +47,17 @@ impl Instance {
     }
 
     /// Runs a prepared request with numeric inputs copied before releasing the GIL.
-    #[pyo3(signature = (prepared, values=None))]
+    ///
+    /// `point` is the point of a batch: its draws of distrib, its order of simultaneous
+    /// events and the firings of a stochastic simulation come from the child seed `point` of
+    /// the seed of the request, the seed itself for the point 0.
+    #[pyo3(signature = (prepared, values=None, *, point=0))]
     fn simulate_prepared(
         &self,
         py: Python<'_>,
         prepared: &PreparedSimulation,
         values: Option<Vec<f64>>,
+        point: u64,
     ) -> PyResult<SimulationOutput> {
         let values = values.unwrap_or_default();
         let result = py
@@ -60,7 +65,7 @@ impl Instance {
                 self.instance
                     .lock()
                     .map_err(poisoned)?
-                    .simulate_prepared(&prepared.prepared, &values)
+                    .simulate_prepared_at(&prepared.prepared, &values, point)
             })
             .map_err(simulation_error)?;
         output(py, result).map_err(InternalError::new_err)

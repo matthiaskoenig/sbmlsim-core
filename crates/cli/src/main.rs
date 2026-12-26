@@ -14,11 +14,11 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use sbmlsim_abi::SimulationRequest;
-use sbmlsim_cli::NativeBackendArg;
 use sbmlsim_cli::bench::{self, BenchArgs};
 use sbmlsim_cli::csv::to_csv;
 use sbmlsim_cli::scaling::{self, ScalingArgs};
 use sbmlsim_cli::testsuite::{self, TestsuiteArgs};
+use sbmlsim_cli::{MethodArg, NativeBackendArg};
 use sbmlsim_compiler::{CompileOptions, KernelOptions};
 use sbmlsim_host::{ModuleCache, NativeBackend, NativeRuntime};
 
@@ -103,6 +103,16 @@ enum Command {
         /// The code of the functions of an SBML model (a compile directory is the C target).
         #[arg(long, value_enum, default_value_t = NativeBackendArg::Jit)]
         native_backend: NativeBackendArg,
+        /// The method of the simulation, instead of `settings.method` of the request.
+        #[arg(long, value_enum)]
+        method: Option<MethodArg>,
+        /// The seed of the simulation, instead of `seed` of the request.
+        #[arg(long)]
+        seed: Option<u64>,
+        /// The largest number of firings of a stochastic simulation, instead of
+        /// `settings.maximum_num_firings` of the request.
+        #[arg(long)]
+        maximum_num_firings: Option<u64>,
     },
     /// Fits the parameters of a compiled model to data with a request of the contract `fit/1`.
     Fit {
@@ -259,17 +269,27 @@ fn main() -> ExitCode {
             output,
             timeout_ms,
             native_backend,
-        } => {
+            method,
+            seed,
+            maximum_num_firings,
+        } => (|| {
             let backend = native_backend.backend();
+            let mut req: SimulationRequest = read_json(&request)?;
+            if let Some(method) = method {
+                req.settings.method = method.method();
+            }
+            if let Some(seed) = seed {
+                req.seed = Some(seed);
+            }
+            if let Some(firings) = maximum_num_firings {
+                req.settings.maximum_num_firings = Some(firings);
+            }
             #[cfg(feature = "browser")]
             if browser {
-                simulate_browser(&model_dir, &request, output.as_deref(), timeout_ms)
-            } else {
-                simulate(&model_dir, &request, output.as_deref(), timeout_ms, backend)
+                return simulate_browser(&model_dir, &req, output.as_deref(), timeout_ms);
             }
-            #[cfg(not(feature = "browser"))]
-            simulate(&model_dir, &request, output.as_deref(), timeout_ms, backend)
-        }
+            simulate(&model_dir, &req, output.as_deref(), timeout_ms, backend)
+        })()
         .map(|()| true),
         Command::Fit {
             model_dir,
@@ -469,12 +489,11 @@ fn load_native(path: &Path, backend: NativeBackend) -> anyhow::Result<sbmlsim_ho
 /// The command `simulate`.
 fn simulate(
     model_dir: &Path,
-    request: &Path,
+    req: &SimulationRequest,
     output: Option<&Path>,
     timeout_ms: u64,
     backend: NativeBackend,
 ) -> anyhow::Result<()> {
-    let req: SimulationRequest = read_json(request)?;
     let mut instance = load_native(model_dir, backend)?.instantiate_native()?;
     // A native model cannot be interrupted inside a C solver callback.
     // The CLI process owns the deadline and exits even if that callback stalls.
@@ -489,7 +508,7 @@ fn simulate(
             }
         });
     }
-    let result = instance.simulate(&req)?;
+    let result = instance.simulate(req)?;
     drop(done);
     write_result(&result, output)
 }
@@ -497,7 +516,7 @@ fn simulate(
 #[cfg(feature = "browser")]
 fn simulate_browser(
     dir: &Path,
-    request: &Path,
+    req: &SimulationRequest,
     output: Option<&Path>,
     timeout_ms: u64,
 ) -> anyhow::Result<()> {
@@ -508,7 +527,7 @@ fn simulate_browser(
         &fs::read(dir.join("model.wasm"))?,
         &read_json(&dir.join("model.json"))?,
     )?;
-    write_result(&instance.simulate(&read_json(request)?)?, output)
+    write_result(&instance.simulate(req)?, output)
 }
 
 fn write_result(

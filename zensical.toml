@@ -24,6 +24,7 @@ nav = [
   ] },
   { "Simulation" = [
     { "Simulating" = "simulating.md" },
+    { "Stochastic simulation" = "stochastic.md" },
     { "Scans" = "scan.md" },
   ] },
   { "Parameter optimization" = [

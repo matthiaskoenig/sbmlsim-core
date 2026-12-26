@@ -392,7 +392,7 @@ export async function createPool({
           if (job.prepared) {
             const state = job.prepared;
             const definition = slot.plans.has(state.id) ? {} : { request: state.request, varying: state.varying };
-            slot.worker.postMessage({ type: job.type, id: job.id, key: job.key, planId: state.id, values: job.values, ...definition }, job.values ? [job.values.buffer] : []);
+            slot.worker.postMessage({ type: job.type, id: job.id, key: job.key, planId: state.id, values: job.values, point: job.point, ...definition }, job.values ? [job.values.buffer] : []);
             slot.plans.add(state.id);
           } else slot.worker.postMessage({ type: "simulate", id: job.id, key: job.key, request: job.request });
         } catch (error) {
@@ -502,13 +502,23 @@ export async function createPool({
       } catch (error) { state.close(); throw error; }
     },
 
-    simulatePrepared(plan, values = [], options = {}) {
+    /**
+     * Runs the prepared request `plan` with the values of its varying targets in a worker;
+     * resolves as `simulate`. `point` (default 0) is the point of a batch, as the argument of
+     * `instance.simulatePrepared` of the loader: its draws of distrib, its order of
+     * simultaneous events and the firings of a stochastic simulation come from the child seed
+     * `point` of the seed of the request (the seed itself for the point 0), so the points are
+     * independent replicates whose results do not depend on the worker which runs them. The
+     * other options are the ones of `simulate`.
+     */
+    simulatePrepared(plan, values = [], { point = 0, ...options } = {}) {
       const state = poolPlanStates.get(plan);
       if (!state || state.owner !== api || state.closed) return Promise.reject(new Error("foreign or closed prepared request"));
+      if (!Number.isSafeInteger(point) || point < 0) return Promise.reject(new Error(`the point ${point} of a prepared request is no index`));
       if ((!Array.isArray(values) && !(values instanceof Float64Array)) || values.length !== state.nValues || values.findIndex((value) => !Number.isFinite(value)) >= 0) {
         return Promise.reject(new Error(`prepared request requires ${state.nValues} finite values`));
       }
-      return api.simulate(state.key, { [preparedJob]: { type: "simulatePrepared", prepared: state, values: Float64Array.from(values) } }, options);
+      return api.simulate(state.key, { [preparedJob]: { type: "simulatePrepared", prepared: state, values: Float64Array.from(values), point } }, options);
     },
 
     /**
