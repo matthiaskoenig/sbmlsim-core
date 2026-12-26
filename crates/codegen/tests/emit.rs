@@ -635,6 +635,7 @@ fn a_statement_above_the_limits_is_an_error() {
         }],
         unit_definitions: Default::default(),
         draws: Vec::new(),
+        stochastic: None,
         units: Default::default(),
     };
     for result in [emit(&m), emit_optimized(&m, abi::JacobianChoice::Auto)] {
@@ -691,6 +692,7 @@ fn locals_are_reused_after_their_last_use() {
         }],
         unit_definitions: Default::default(),
         draws: Vec::new(),
+        stochastic: None,
         units: Default::default(),
     };
     let (wasm, _) = emit(&m).unwrap();

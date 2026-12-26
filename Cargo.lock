@@ -6668,6 +6668,7 @@ dependencies = [
  "sbmlsim-csolvers",
  "sbmlsim-engine",
  "sbmlsim-host",
+ "sbmlsim-mathlib",
  "sbmlsim-sbml",
  "serde",
  "serde_json",

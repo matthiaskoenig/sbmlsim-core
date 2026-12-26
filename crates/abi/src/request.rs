@@ -384,6 +384,29 @@ pub enum JacobianChoice {
     DifferenceQuotient,
 }
 
+/// The method of a simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    /// The deterministic integration of the rates of the model with CVODE or IDA.
+    #[default]
+    Deterministic,
+    /// The stochastic simulation algorithm of Gillespie (direct method): the reactions fire
+    /// one at a time at random times, the value of a kinetic law is the propensity of its
+    /// reaction and the amounts of the species are numbers of particles. The seed of the
+    /// request seeds the stream of the firings; the settings of the integrator other than
+    /// `maximum_num_firings` are ignored.
+    Gillespie,
+}
+
+impl Method {
+    /// Whether the method is the deterministic one, the default which is not serialized.
+    #[must_use]
+    pub fn is_deterministic(&self) -> bool {
+        *self == Self::Deterministic
+    }
+}
+
 /// The settings of the integrator, the defaults are the ones of roadrunner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -447,6 +470,15 @@ pub struct IntegratorSettings {
     /// algebraic states does not go to zero with the step.
     #[serde(default)]
     pub suppress_algebraic: bool,
+    /// The method of the simulation; the deterministic one by default, which is not
+    /// serialized.
+    #[serde(default, skip_serializing_if = "Method::is_deterministic")]
+    pub method: Method,
+    /// The largest number of firings of reactions of a stochastic simulation, which fails
+    /// when it reaches it; not set by default (no limit). A deterministic simulation ignores
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum_num_firings: Option<u64>,
 }
 
 impl Default for IntegratorSettings {
@@ -469,6 +501,8 @@ impl Default for IntegratorSettings {
             nonlinear_convergence_coefficient: 0.0,
             stability_limit_detection: false,
             suppress_algebraic: false,
+            method: Method::Deterministic,
+            maximum_num_firings: None,
         }
     }
 }

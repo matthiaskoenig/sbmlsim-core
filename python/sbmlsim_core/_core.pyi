@@ -411,9 +411,18 @@ class Instance:
         """Simulates a request of `simulation/1` and gives its table."""
 
     def simulate_prepared(
-        self, prepared: PreparedSimulation, values: Sequence[float] = ...
+        self,
+        prepared: PreparedSimulation,
+        values: Sequence[float] = ...,
+        *,
+        point: int = 0,
     ) -> SimulationOutput:
-        """Runs a prepared request with the ordered input values."""
+        """Runs a prepared request with the ordered input values.
+
+        `point` is the point of a batch (since 0.107.0): its draws of distrib, its order
+        of simultaneous events and the firings of a stochastic simulation come from the
+        child seed `point` of the seed of the request, the seed itself for the point 0.
+        """
 
     def stats(self) -> dict[str, int | float]:
         """The statistics of the integrator of the last simulation.
@@ -1085,7 +1094,8 @@ class BatchExecutor:
         """Runs numeric rows in order, retaining workers and prepared plans.
 
         The row `i` draws the draws of distrib of the child seed `i` of the seed of the
-        request, the seed itself for the row 0, so every row draws its own.
+        request, the seed itself for the row 0, so every row draws its own. The rows of a
+        request of the method of Gillespie are its replicates in the same way.
         """
 
     def simulate_plans(

@@ -139,7 +139,7 @@ with model.batch_executor(threads=4) as executor:
 
 - Each row supplies initial values for the varying ids; settings, changes, selections and steady states stay fixed. NumPy rows are accepted.
 - A malformed row raises `ValueError` before simulation; a wrong count, a non-finite value or a failed simulation is a `PointError` in its position.
-- `instance.simulate_prepared(prepared, values)` runs one point; `prepared.n_values` is the row length. An empty `varying` repeats a fixed request with empty rows.
+- `instance.simulate_prepared(prepared, values)` runs one point, `point=i` as the row `i` of a batch with its [child seed](simulating.md#draws-of-distrib); `prepared.n_values` is the row length. An empty `varying` repeats a fixed request with empty rows.
 - A prepared request belongs to its loaded model and is shared by its instances and executors.
 - A varying id overrides an existing `preinit` entry in place: varying `S` with an entry for `[S]` replaces that concentration's value.
 - Drop unused plans; instances release them at the next prepared operation.

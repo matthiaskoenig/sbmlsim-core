@@ -230,6 +230,7 @@ mod test_models {
             time_dependent: false,
             autonomous: false,
             draws: Vec::new(),
+            stochastic: None,
         }
     }
 
@@ -823,6 +824,7 @@ mod test_models {
                 time_dependent: false,
                 autonomous: false,
                 draws: Vec::new(),
+                stochastic: None,
             }
         }
     }

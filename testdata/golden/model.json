@@ -152,5 +152,33 @@
     "x": ""
   },
   "time_unit": "second",
-  "time_dependent": true
+  "time_dependent": true,
+  "stochastic": {
+    "reactions": [
+      {
+        "id": "J",
+        "changes": [
+          {
+            "state": "S",
+            "terms": [
+              {
+                "factor": -1.0
+              }
+            ]
+          },
+          {
+            "state": "P",
+            "terms": [
+              {
+                "factor": 1.0
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "refused": [
+      "the rate rule of x"
+    ]
+  }
 }

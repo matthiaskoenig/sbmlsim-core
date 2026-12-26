@@ -99,6 +99,10 @@ required-features = ["native", "wasm-runtime"]
 name = "draws"
 required-features = ["native", "wasm-runtime"]
 
+[[test]]
+name = "stochastic"
+required-features = ["native", "wasm-runtime"]
+
 [[example]]
 name = "ode_performance"
 required-features = ["native", "wasm-runtime"]

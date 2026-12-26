@@ -96,6 +96,7 @@ def use(sbml: str, request: dict[str, Any], fit: dict[str, Any]) -> None:
     n_values: int = prepared.n_values
     instance.simulate_prepared(prepared, [0.5])
     instance.simulate_prepared(model.prepare(request))
+    instance.simulate_prepared(prepared, [0.5], point=3)
 
     answer: dict[str, Any] = model.fit(fit)
     model.fit(fit, threads=2)

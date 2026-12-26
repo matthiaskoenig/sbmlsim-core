@@ -111,6 +111,65 @@ fn errors_are_reported() {
     assert_eq!(output.status.code(), Some(2));
 }
 
+/// Runs `simulate` on the immigration and death of `X` (`testdata/models`) with the request of
+/// the decay model for `X` and the arguments `args`.
+fn simulate_immigration_death(args: &[&str]) -> Output {
+    let sbml =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/models/immigration_death.xml");
+    let request = Path::new(env!("CARGO_TARGET_TMPDIR")).join("immigration-death.json");
+    let text = std::fs::read_to_string(model_dir().join("request.json")).unwrap();
+    std::fs::write(&request, text.replace("\"y\"", "\"X\"")).unwrap();
+    let mut all = vec!["simulate".as_ref(), sbml.as_os_str(), request.as_os_str()];
+    all.extend(args.iter().map(std::ffi::OsStr::new));
+    run(&all)
+}
+
+/// The values of `X` of a CSV of the columns `time` and `X`.
+fn particles(output: &Output) -> Vec<f64> {
+    assert!(output.status.success(), "{output:?}");
+    let csv = std::str::from_utf8(&output.stdout).unwrap();
+    let mut lines = csv.lines();
+    assert_eq!(lines.next().unwrap(), "time,X");
+    lines
+        .map(|line| line.split_once(',').unwrap().1.parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn simulate_runs_the_method_of_gillespie() {
+    let deterministic = particles(&simulate_immigration_death(&[]));
+    assert_eq!(deterministic.len(), 11);
+    assert!((deterministic[10] - 100.0 * (1.0 - (-1.0f64).exp())).abs() < 1e-6);
+    let named = simulate_immigration_death(&["--method", "deterministic"]);
+    assert_eq!(particles(&named), deterministic);
+    // the particles of a seed, the ones of the seed of the request without `--seed`
+    let seeded = particles(&simulate_immigration_death(&[
+        "--method",
+        "gillespie",
+        "--seed",
+        "7",
+    ]));
+    assert_eq!(seeded.len(), 11);
+    assert_eq!(seeded[0], 0.0);
+    assert!(seeded.iter().all(|x| x.fract() == 0.0 && *x >= 0.0));
+    assert!(seeded[10] > 20.0 && seeded[10] < 110.0, "{seeded:?}");
+    let again = simulate_immigration_death(&["--method", "gillespie", "--seed", "7"]);
+    assert_eq!(particles(&again), seeded);
+    let other = simulate_immigration_death(&["--method", "gillespie", "--seed", "8"]);
+    assert_ne!(particles(&other), seeded);
+    let unseeded = particles(&simulate_immigration_death(&["--method", "gillespie"]));
+    let zero = simulate_immigration_death(&["--method", "gillespie", "--seed", "0"]);
+    assert_eq!(particles(&zero), unseeded);
+    // the limit of the firings
+    let limited =
+        simulate_immigration_death(&["--method", "gillespie", "--maximum-num-firings", "5"]);
+    assert_eq!(limited.status.code(), Some(1));
+    let stderr = String::from_utf8(limited.stderr).unwrap();
+    assert!(stderr.contains("maximum_num_firings"), "{stderr}");
+    let unknown = simulate_immigration_death(&["--method", "tau-leap"]);
+    assert_eq!(unknown.status.code(), Some(2));
+}
+
 #[test]
 fn compile_writes_a_model_which_simulates() {
     let sbml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/tests/decay.xml");

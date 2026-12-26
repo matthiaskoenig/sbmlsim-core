@@ -93,6 +93,13 @@ impl Initializer {
             )));
         }
         check_settings(&settings, desc.states.len(), desc.n_algebraic > 0)?;
+        if !settings.method.is_deterministic() {
+            return Err(EngineError::Unsupported(
+                "a stepper advances a model deterministically: the method gillespie is one of \
+                 a simulation"
+                    .into(),
+            ));
+        }
         let config = configure(&desc, &mut settings, 0)?;
         let metadata = changes::Metadata::new(&desc);
         Ok((

@@ -29,6 +29,12 @@ The integrators CVODES and IDA of SUNDIALS ([Simulating](simulating.md)), the sp
 - <a id="sandu1997"></a>Sandu A, Verwer JG, Blom JG, Spee EJ, Carmichael GR, Potra FA. Benchmarking stiff ode solvers for atmospheric chemistry problems II: Rosenbrock solvers. *Atmospheric Environment* 31(20), 3459-3472 (1997). [doi:10.1016/s1352-2310(97)83212-8](https://doi.org/10.1016/s1352-2310(97)83212-8)
 - <a id="hairer1996"></a>Hairer E, Wanner G. *Solving Ordinary Differential Equations II*. Springer Series in Computational Mathematics. Springer, Berlin, Heidelberg (1996). [doi:10.1007/978-3-642-05221-7](https://doi.org/10.1007/978-3-642-05221-7)
 
+## Stochastic simulation
+
+The stochastic simulation algorithm of the engine ([Stochastic simulation](stochastic.md)).
+
+- <a id="gillespie1977"></a>Gillespie DT. Exact stochastic simulation of coupled chemical reactions. *The Journal of Physical Chemistry* 81(25), 2340-2361 (1977). [doi:10.1021/j100540a008](https://doi.org/10.1021/j100540a008)
+
 ## Optimization
 
 The optimizers of a fit ([Fitting](fitting.md#the-optimizer), [PEtab](petab.md#the-fit)): the trust region reflective of scipy and its subproblems, the differential evolution, and the optimizers of basin.

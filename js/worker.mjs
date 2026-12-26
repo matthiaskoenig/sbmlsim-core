@@ -99,7 +99,7 @@ async function handle(message) {
           post({ type: "prepared", id: message.id, nValues: plan.nValues });
           return;
         }
-        const { columns, nRows, values, rootGuard, sensitivities } = plan ? instance.simulatePrepared(plan, message.values) : instance.simulate(message.request);
+        const { columns, nRows, values, rootGuard, sensitivities } = plan ? instance.simulatePrepared(plan, message.values, message.point ?? 0) : instance.simulate(message.request);
         const transfer = [values.buffer];
         if (sensitivities) transfer.push(sensitivities.values.buffer);
         post({ type: "result", id: message.id, columns, nRows, values, rootGuard, sensitivities }, transfer);

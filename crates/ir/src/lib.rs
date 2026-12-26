@@ -385,6 +385,9 @@ pub struct Model {
     /// The ids of the draws of distrib of the initial assignments ([`draws`](mod@draws)), in
     /// the order of their parameters; empty without.
     pub draws: Vec<String>,
+    /// The reactions of the model as a stochastic simulation fires them, `None` without
+    /// reactions.
+    pub stochastic: Option<sbmlsim_abi::Stochastic>,
 }
 
 impl Model {
