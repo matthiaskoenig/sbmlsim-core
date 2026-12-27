@@ -19,6 +19,6 @@ sbmlsim-units = { path = "../units" }
 # the powers of the units of libsbml, the same bits natively and in wasm
 libm = "0.2"
 # the hash which names a unit with a factor as sbmlsim names it
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror.workspace = true
 serde.workspace = true

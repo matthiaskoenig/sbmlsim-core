@@ -15,7 +15,7 @@ The sparse direct linear solver of the integrators is the crate `sbmlsim-sparse-
 
 ## The renderer
 
-`plot.wasm` (the crate `sbmlsim-plot-wasm`) contains charton 0.9.2 (Apache-2.0) and permissive crates used under their Apache-2.0 or MIT option. `sbmlsim-host`, `sbmlsim-cli`, the JavaScript package and the wheel carry it.
+`plot.wasm` (the crate `sbmlsim-plot-wasm`) contains charton 0.10.1 (Apache-2.0) and permissive crates used under their Apache-2.0 or MIT option. `sbmlsim-host`, `sbmlsim-cli`, the JavaScript package and the wheel carry it.
 
 The python package also links the renderer natively with PNG output (resvg 0.51 and its crates, among them tiny-skia under BSD-3-Clause, arrayref under BSD-2-Clause, slotmap, foldhash and zlib-rs under Zlib, yoke, zerofrom and the Unicode data of harfrust under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1). The README lists every third-party crate of the wheel and of the npm package with its license.
 

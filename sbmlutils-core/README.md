@@ -6,7 +6,7 @@ See [package and metadata authoring](../crates/sbmlutils/DOCUMENT.md), [reaction
 
 ## Local build
 
-Build from the `sbmlutils-core/` directory in the sbmlsim-core repository. This workspace has its own release version and lockfile. It uses four sibling crates from the same commit and needs neither the simulator nor its solver submodules. Use Rust 1.100.1, Python 3.12 or newer and Node.js 24 or newer. The Python source distribution includes the required Rust sources.
+Build from the `sbmlutils-core/` directory in the sbmlsim-core repository. This workspace has its own release version and lockfile. It uses four sibling crates from the same commit and needs neither the simulator nor its solver submodules. Use Rust 1.101.0, Python 3.12 or newer and Node.js 24 or newer. The Python source distribution includes the required Rust sources.
 
 ```bash
 cargo fetch --locked

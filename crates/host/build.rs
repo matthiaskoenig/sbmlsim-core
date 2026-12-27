@@ -270,10 +270,12 @@ fn compiler_fingerprint() {
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     }
-    println!(
-        "cargo:rustc-env=SBMLSIM_COMPILER_FINGERPRINT={:x}",
-        hash.finalize()
-    );
+    let fingerprint: String = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    println!("cargo:rustc-env=SBMLSIM_COMPILER_FINGERPRINT={fingerprint}");
 }
 
 /// Reads an unsigned LEB128 at `*at`.

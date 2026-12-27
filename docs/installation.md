@@ -13,15 +13,15 @@ The native Rust, command-line and Python hosts cache compiled Wasmtime modules i
 
 ## Toolchain
 
-User-level installs only. `rust-toolchain.toml` pins Rust 1.100.1 with the targets `wasm32-wasip1` and `wasm32-unknown-unknown`; rustup installs it on first use.
+User-level installs only. `rust-toolchain.toml` pins Rust 1.101.0 with the targets `wasm32-wasip1` and `wasm32-unknown-unknown`; rustup installs it on first use.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source $HOME/.cargo/env
 rustup target add wasm32-wasip1 wasm32-unknown-unknown
-cargo install wasmtime-cli --version 51.0.1 --locked
-# wasi-sdk 34 (the version of CI and of the build scripts): unpack
-# https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz to ~/opt/wasi-sdk
+cargo install wasmtime-cli --version 52.0.1 --locked
+# wasi-sdk 35 (the version of CI and of the build scripts): unpack
+# https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz to ~/opt/wasi-sdk
 export WASI_SDK_PATH=$HOME/opt/wasi-sdk
 ```
 
@@ -77,8 +77,8 @@ The JavaScript tests build the command line (or use `SBMLSIM_CORE_CLI`) and comp
 These pages are built with [Zensical](https://zensical.org/) from `docs/` and `zensical.toml` into `site/`:
 
 ```bash
-uvx --from zensical==0.1.0 zensical build --clean
-uvx --from zensical==0.1.0 zensical serve      # a preview on http://localhost:8000
+uvx --from zensical==0.1.8 zensical build --clean
+uvx --from zensical==0.1.8 zensical serve      # a preview on http://localhost:8000
 ```
 
 The `docs` workflow builds them on every push and pull request to `develop` and publishes them from `develop` to [GitHub Pages](https://matthiaskoenig.github.io/sbmlsim-core/).

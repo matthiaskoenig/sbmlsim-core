@@ -181,7 +181,7 @@ jobs:
       - run: python3 scripts/petab_testsuite.py download || python3 scripts/petab_testsuite.py download
       # the problems of the PEtab benchmark collection, downloaded and converted to PEtab v2 by
       # sbmlsim, which the test of crates/petab runs against its baseline (it skips without them)
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Cache the PEtab benchmark collection
@@ -315,7 +315,7 @@ jobs:
           # the cache of the release build of the command line, which testsuite-parity restores
           shared-key: release-cli
           save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - uses: actions/setup-node@v7
@@ -375,7 +375,7 @@ jobs:
         with:
           shared-key: release-cli
           save-if: false
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Cache the prepared cases
@@ -417,7 +417,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Cache the prepared cases
@@ -473,7 +473,7 @@ jobs:
           sparse-checkout: scripts/prune_caches.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
       - name: Delete the entries of the cache which no run restores again

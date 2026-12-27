@@ -16,10 +16,10 @@ runs:
       shell: bash
       run: |
         {
-          echo "WASI_SDK_VERSION=34.0"
-          echo "WASI_SDK_SHA256=b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4"
-          echo "WASMTIME_VERSION=51.0.1"
-          echo "WASMTIME_SHA256=8c811009ab8a6eb455848db88de26b4f907fda6369327eb8f836e2c1c05f48f8"
+          echo "WASI_SDK_VERSION=35.0"
+          echo "WASI_SDK_SHA256=92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72"
+          echo "WASMTIME_VERSION=52.0.1"
+          echo "WASMTIME_SHA256=d9ba28a44c5eef07c6ca9290264433087895a601aef48ba7ea37d92922fdca9b"
         } >> "$GITHUB_ENV"
     - name: Restore wasi-sdk
       id: wasi-sdk

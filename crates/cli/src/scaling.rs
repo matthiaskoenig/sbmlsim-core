@@ -211,7 +211,7 @@ fn per_value(points: &[Point]) -> Option<f64> {
     let [.., a, b] = points else { return None };
     let values = |p: &Point| (p.n_rows * p.columns) as f64;
     let (dv, dt) = (values(b) - values(a), b.median_s - a.median_s);
-    (dv > 0.0).then(|| dt / dv)
+    (dv > 0.0).then_some(dt / dv)
 }
 
 /// The counts of a sweep: `min`, doubled, up to and including `max`.

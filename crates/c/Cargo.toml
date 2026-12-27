@@ -12,11 +12,11 @@ description = "The native targets of sbmlsim-core: model code for the engine com
 [dependencies]
 # the JIT target: the functions of a model compiled in the process (`src/jit/`); the version of
 # the Cranelift of wasmtime in sbmlsim-host, so a binary with both has one code generator
-cranelift-codegen = "0.138"
-cranelift-frontend = "0.138"
-cranelift-jit = "0.138"
-cranelift-module = "0.138"
-cranelift-native = "0.138"
+cranelift-codegen = "0.139"
+cranelift-frontend = "0.139"
+cranelift-jit = "0.139"
+cranelift-module = "0.139"
+cranelift-native = "0.139"
 # the loader of the compiled library (dlopen, dlsym)
 libloading = "0.9"
 sbmlsim-abi = { path = "../abi" }
@@ -35,7 +35,7 @@ num-integer = "0.1"
 num-rational = "0.4"
 num-traits = "0.2"
 # the key of the cache of the compiled libraries
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror.workspace = true
 tempfile = "3.27"
 

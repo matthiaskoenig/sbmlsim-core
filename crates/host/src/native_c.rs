@@ -18,6 +18,7 @@
 //! (`crates/c/tests/jit.rs`), so the backend changes the time to load a model and the time of a
 //! call, never a result.
 
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
@@ -483,6 +484,11 @@ impl NativeRuntime {
     }
 }
 
+/// The lowercase hexadecimal digits of a digest.
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The library of `source` (built or from the cache) and its provenance.
 fn build(
     options: &BuildOptions,
@@ -490,14 +496,26 @@ fn build(
 ) -> anyhow::Result<(Arc<Library>, NativeCProvenance)> {
     let library = Library::build_with(&source.code, options)?;
     let path = library.path().to_path_buf();
-    let mut file = std::fs::File::open(&path)
+    let file = std::fs::File::open(&path)
         .with_context(|| format!("opening native model library {}", path.display()))?;
+    // sha2 0.11 hashes no `std::io::Write`: the library is hashed one buffer of the reader at
+    // a time instead of read whole
+    let mut reader = std::io::BufReader::new(file);
     let mut digest = Sha256::new();
-    std::io::copy(&mut file, &mut digest)
-        .with_context(|| format!("hashing native model library {}", path.display()))?;
+    loop {
+        let chunk = reader
+            .fill_buf()
+            .with_context(|| format!("hashing native model library {}", path.display()))?;
+        if chunk.is_empty() {
+            break;
+        }
+        digest.update(chunk);
+        let read = chunk.len();
+        reader.consume(read);
+    }
     let provenance = NativeCProvenance {
-        source_sha256: format!("{:x}", Sha256::digest(source.code.as_bytes())),
-        library_sha256: format!("{:x}", digest.finalize()),
+        source_sha256: hex(&Sha256::digest(source.code.as_bytes())),
+        library_sha256: hex(&digest.finalize()),
         library_path: path,
         compiler: format!("{}: {}", options.compiler, options.compiler_version()?),
         compiler_flags: &sbmlsim_c::FLAGS,

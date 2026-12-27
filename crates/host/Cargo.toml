@@ -45,16 +45,16 @@ sbmlsim-ir = { path = "../ir", optional = true }
 sbmlsim-sbml = { path = "../sbml", optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 # the call hook counts the calls of the engine into the host (its WASI imports), wasmparser
 # checks the sections of a model
-wasmtime = { optional = true, version = "51.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
+wasmtime = { optional = true, version = "52.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
 
 [build-dependencies]
 # the name of the custom section of `engine.wasm` and the version of its output
 sbmlsim-abi = { path = "../abi" }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [dev-dependencies]
 # `Decay` and `Robertson` of `golden.rs` and `wat_model.rs`; a dev-dependency, so the feature
