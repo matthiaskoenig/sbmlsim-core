@@ -82,6 +82,10 @@ pub struct ReplicatesArgs {
     /// What a negative kinetic law does, `settings.negative_propensity` of the request.
     #[arg(long, value_enum, default_value_t = NegativePropensityArg::Error)]
     pub negative_propensity: NegativePropensityArg,
+    /// The system size, `settings.system_size` of the request: the particles of one unit of
+    /// the amounts of the model; the amounts are the particles without.
+    #[arg(long)]
+    pub system_size: Option<f64>,
     /// The engine.
     #[arg(long, value_enum, default_value_t = EngineArg::Native)]
     pub engine: EngineArg,
@@ -311,13 +315,14 @@ fn measure_native(args: &ReplicatesArgs, sbml: &str) -> anyhow::Result<Measureme
     let threads = thread_count(args.threads.map(|t| t as i64))?;
     let workers = Workers::new(model.clone(), threads)?;
     let desc = model.description();
-    let req = request(
+    let mut req = request(
         args.end,
         args.steps,
         &selections(args, desc),
         args.seed,
         args.negative_propensity.setting(),
     );
+    req.settings.system_size = args.system_size;
     // the instances of the threads, which the measurement does not make
     ensemble(&workers, &req, threads, drop)?;
     let mut rounds = Vec::with_capacity(args.rounds);
@@ -346,13 +351,14 @@ fn measure_wasm(args: &ReplicatesArgs, sbml: &str) -> anyhow::Result<Measurement
     let runtime = sbmlsim_host::Runtime::embedded()?.with_execution_timeout(None);
     let mut instance = runtime.instantiate(&compiled.wasm, &compiled.description)?;
     let desc = &compiled.description;
-    let req = request(
+    let mut req = request(
         args.end,
         args.steps,
         &selections(args, desc),
         args.seed,
         args.negative_propensity.setting(),
     );
+    req.settings.system_size = args.system_size;
     let prepared = instance.prepare(&req, &[])?;
     instance.simulate_prepared_at(&prepared, &[], 0)?;
     let mut rounds = Vec::with_capacity(args.rounds);

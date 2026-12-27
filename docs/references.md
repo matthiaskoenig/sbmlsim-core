@@ -34,6 +34,7 @@ The integrators CVODES and IDA of SUNDIALS ([Simulating](simulating.md)), the sp
 The stochastic simulation algorithm of the engine ([Stochastic simulation](stochastic.md)).
 
 - <a id="gillespie1977"></a>Gillespie DT. Exact stochastic simulation of coupled chemical reactions. *The Journal of Physical Chemistry* 81(25), 2340-2361 (1977). [doi:10.1021/j100540a008](https://doi.org/10.1021/j100540a008)
+- <a id="vankampen2007"></a>van Kampen NG. *Stochastic Processes in Physics and Chemistry*, 3rd edition. North-Holland Personal Library. Elsevier, Amsterdam (2007). Chapter X, the expansion of the master equation in the system size.
 
 ## Optimization
 

@@ -855,6 +855,7 @@ fn difference_of(desc: &ModelDescription) -> Difference {
 /// is the pure relative error), but a relative tolerance of 0 needs every absolute tolerance
 /// above 0, else the error weights vanish where the state does and no step could be accepted.
 fn check_settings(settings: &IntegratorSettings, n: usize, dae: bool) -> Result<(), EngineError> {
+    ssa::check_system_size(settings.system_size)?;
     if settings.linear_solver == LinearSolver::Gmres && !settings.stiff {
         return Err(request(
             "settings.linear_solver \"gmres\" needs the Newton iteration of CVODE BDF, which \

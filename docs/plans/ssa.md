@@ -411,6 +411,47 @@ nothing of them: the cases have no reactions and run deterministically.
   with three to five digits. They hold for 10000 replicates and not for 1000000,
   so the run of 1000000 replicates stays the one of the 39 cases of the DSMTS.
 
+## Third version: the system size
+
+Released as 0.108.0. The three BioModels cases of the EFECT publication are
+models of rate equations with amounts on the scale of concentrations (0.005 of a
+species), which fail as models of particles at the first firing which takes a
+whole particle.
+
+- The setting `settings.system_size` (`omega`, positive and finite, not
+  serialized without) makes an amount `x` of the model `omega * x` particles:
+  the propensity of a reaction is `omega` times its kinetic law at the values of
+  the model, a firing changes the particles by the stoichiometry. This is the
+  scaling of a rate equation with the system size (van Kampen). Requests,
+  events, changes and results stay in the units of the model.
+- Only the states which the reactions change are counted. The state of a
+  species is its amount whatever `hasOnlySubstanceUnits` says, so one number
+  covers amounts and concentrations: a concentration is the amount over the size
+  of its compartment, which is not scaled. Parameters are not scaled.
+- The engine counts the particles (`ssa::Scratch::particles`) and writes the
+  state as their number over `omega`. The sum of steps `stoichiometry / omega`
+  would drift off the lattice of the amounts, and a drift below zero at the last
+  particle would fail a run by rounding alone; a count of whole numbers adds
+  without an error, and the state is a function of the count. An amount which a
+  change or an event set is counted again, an amount the firings left alone
+  keeps its count.
+- `omega * x` is taken as the whole number next to it within four units of the
+  last place, the rounding of the product. Nothing else is rounded: a part of a
+  particle stays one, and the firing which takes a particle from it fails the
+  run, naming the cause. No clamping.
+- The tree of sums holds the kinetic laws, not the propensities: the factor
+  `omega` multiplies their sum where the time of the next firing is drawn. The
+  reaction which fires is drawn as before, the system size 1 gives the bits of a
+  request without it, and a system size gives the same bits on every host
+  (multiplications and divisions of doubles only).
+- Exactness: the simulation is exact for the scaled process. It is the process
+  of the particles for laws of mass action of the order 0 and 1; a higher order
+  has the power in place of the falling factorial, a difference of the order
+  `1 / omega`, which the documentation states.
+- A deterministic request ignores the setting as it ignores
+  `maximum_num_firings` and `negative_propensity`; a value which is not positive
+  and finite is refused by every request.
+
 ## Acceptance
 
 - Analytic tests in the engine: immigration-death (Poisson stationary

@@ -120,6 +120,10 @@ enum Command {
         /// `reverse` fires the reaction in its reverse direction.
         #[arg(long, value_enum)]
         negative_propensity: Option<NegativePropensityArg>,
+        /// The system size of a stochastic simulation, instead of `settings.system_size` of
+        /// the request: the particles of one unit of the amounts of the model.
+        #[arg(long)]
+        system_size: Option<f64>,
     },
     /// Fits the parameters of a compiled model to data with a request of the contract `fit/1`.
     Fit {
@@ -286,6 +290,7 @@ fn main() -> ExitCode {
             seed,
             maximum_num_firings,
             negative_propensity,
+            system_size,
         } => (|| {
             let backend = native_backend.backend();
             let mut req: SimulationRequest = read_json(&request)?;
@@ -300,6 +305,9 @@ fn main() -> ExitCode {
             }
             if let Some(negative) = negative_propensity {
                 req.settings.negative_propensity = negative.setting();
+            }
+            if let Some(omega) = system_size {
+                req.settings.system_size = Some(omega);
             }
             #[cfg(feature = "browser")]
             if browser {

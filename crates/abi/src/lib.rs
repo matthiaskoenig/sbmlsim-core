@@ -1130,6 +1130,7 @@ mod tests {
                 method: Method::Deterministic,
                 maximum_num_firings: None,
                 negative_propensity: NegativePropensity::Error,
+                system_size: None,
             },
             seed: Some(42),
             sensitivities: vec!["k".to_string(), "V".to_string()],

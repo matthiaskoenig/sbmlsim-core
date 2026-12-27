@@ -1,16 +1,17 @@
 // The stochastic simulation of Gillespie (`settings.method: "gillespie"`) in the loader and the
 // pool: a seeded run is reproducible, the points of a prepared request are independent
 // replicates, the point 0 is the plain request, the events execute, and a negative net rate
-// fires in reverse on request (`settings.negative_propensity: "reverse"`).
+// fires in reverse on request (`settings.negative_propensity: "reverse"`), and a system size
+// counts the particles of a model of concentrations (`settings.system_size`).
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EngineError, createRuntime } from "../loader.mjs";
+import { EngineError, createRuntime, toCsv } from "../loader.mjs";
 import { createPool } from "../pool.mjs";
-import { compileSbml, nodeWorker, readModel, request, runtimeBytes } from "./helpers.mjs";
+import { compileSbml, nodeWorker, readModel, request, runCli, runtimeBytes, tempDir } from "./helpers.mjs";
 
 const MATH = 'xmlns="http://www.w3.org/1998/Math/MathML"';
 
@@ -182,4 +183,63 @@ test("the draws of distrib of the event assignments are the ones of the native e
     () => instance.simulate(unseeded),
     (error) => error instanceof EngineError && error.kind === "request" && /burst__X__0.*event assignments.*seed/.test(error.message),
   );
+});
+
+test("a system size counts the particles of the amounts of the model", async () => {
+  const dir = compileSbml(sbml(), "immigration-death-system-size");
+  const sized = readModel(dir);
+  const instance = await runtime.instantiate(sized.wasm, sized.json);
+  // no system size is the system size 1
+  assert.deepEqual(bits(instance.simulate(gillespie({}, { system_size: 1 }))), bits(instance.simulate(gillespie())));
+  // with the system size 4 an amount is a number of quarters, and the firings come four times as fast
+  const steps = gillespie({ output: "integrator_steps" }, { system_size: 4 });
+  const fired = instance.simulate(steps);
+  const x = Array.from({ length: fired.nRows }, (_, i) => fired.values[2 * i + 1]);
+  assert.ok(x.every((value) => Number.isInteger(4 * value) && value >= 0));
+  assert.ok(x.slice(1, -1).every((value, i) => Math.abs(value - x[i]) === 0.25));
+  assert.ok(fired.nRows > 400 && fired.nRows < 700, `${fired.nRows} rows`);
+  assert.ok(x.at(-1) > 40 && x.at(-1) < 90, `X(10) = ${x.at(-1)} is far from its mean 63`);
+  // the bits of the native engine and of wasmtime: a system size of steps which no double holds
+  const tenths = gillespie({ output: "integrator_steps" }, { system_size: 10 });
+  const result = instance.simulate(tenths);
+  const files = tempDir("sbmlsim-core-system-size-");
+  const requestFile = path.join(files, "request.json");
+  const sbmlFile = path.join(files, "model.xml");
+  fs.writeFileSync(requestFile, JSON.stringify(tenths));
+  fs.writeFileSync(sbmlFile, sbml());
+  assert.equal(toCsv(result), runCli(["simulate", sbmlFile, requestFile]).toString());
+  assert.equal(toCsv(result), runCli(["simulate", "--browser", dir, requestFile]).toString());
+  // the flag of the command line is the setting
+  const plain = path.join(files, "plain.json");
+  fs.writeFileSync(plain, JSON.stringify(gillespie({ output: "integrator_steps" })));
+  assert.equal(toCsv(result), runCli(["simulate", sbmlFile, plain, "--system-size", "10"]).toString());
+  // the replicates of the pool are the ones of the loader
+  const times = gillespie({}, { system_size: 10 });
+  const pool = await createPool({ ...runtime.modules, workers: 2, createWorker: nodeWorker });
+  try {
+    await pool.addModel("m", sized.wasm, sized.json);
+    const prepared = await pool.prepare("m", times);
+    const plan = instance.prepare(times);
+    for (const point of [0, 1, 5]) {
+      const replicate = await pool.simulatePrepared(prepared, [], { point });
+      assert.deepEqual(bits(replicate), bits(instance.simulatePrepared(plan, [], point)));
+      assert.ok(Array.from({ length: replicate.nRows }, (_, i) => replicate.values[2 * i + 1]).some((value) => !Number.isInteger(value)));
+    }
+    assert.deepEqual(bits(await pool.simulate("m", times)), bits(instance.simulate(times)));
+    plan.close();
+    prepared.close();
+    await assert.rejects(pool.simulate("m", gillespie({}, { system_size: 0 })), (error) => error.kind === "request" && /settings\.system_size/.test(error.message));
+  } finally {
+    pool.close();
+  }
+  // a system size which is not positive and finite is refused, by every method
+  for (const system_size of [0, -1, -1e-300, "large"]) {
+    for (const method of ["gillespie", "deterministic"]) {
+      assert.throws(() => instance.simulate(gillespie({}, { method, system_size })), (error) => error instanceof EngineError && error.kind === "request");
+    }
+  }
+  assert.throws(() => instance.simulate(gillespie({}, { system_size: -1 })), /settings\.system_size -1/);
+  // a deterministic simulation ignores it
+  const deterministic = gillespie({}, { method: "deterministic" });
+  assert.deepEqual(bits(instance.simulate(gillespie({}, { method: "deterministic", system_size: 10 }))), bits(instance.simulate(deterministic)));
 });

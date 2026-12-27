@@ -395,7 +395,7 @@ pub enum Method {
     /// one at a time at random times, the value of a kinetic law is the propensity of its
     /// reaction and the amounts of the species are numbers of particles. The seed of the
     /// request seeds the stream of the firings; the settings of the integrator other than
-    /// `maximum_num_firings` are ignored.
+    /// `maximum_num_firings`, `negative_propensity` and `system_size` are ignored.
     Gillespie,
 }
 
@@ -511,6 +511,15 @@ pub struct IntegratorSettings {
     /// which is not serialized. A deterministic simulation ignores it.
     #[serde(default, skip_serializing_if = "NegativePropensity::is_error")]
     pub negative_propensity: NegativePropensity,
+    /// The system size `omega` of a stochastic simulation, positive and finite: the number
+    /// of particles one unit of the amounts of the model stands for. An amount `x` is
+    /// `omega * x` particles, the propensity of a reaction is `omega` times its kinetic law
+    /// at the values of the model, and a firing changes an amount by its stoichiometry over
+    /// `omega`. Every value of the request and of the result stays in the units of the
+    /// model. Not set by default, which is the system size 1 (the amounts are the numbers of
+    /// particles) and is not serialized. A deterministic simulation ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_size: Option<f64>,
 }
 
 impl Default for IntegratorSettings {
@@ -536,6 +545,7 @@ impl Default for IntegratorSettings {
             method: Method::Deterministic,
             maximum_num_firings: None,
             negative_propensity: NegativePropensity::Error,
+            system_size: None,
         }
     }
 }

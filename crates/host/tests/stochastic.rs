@@ -1,6 +1,6 @@
 //! The stochastic simulation of Gillespie: the distribution of its results, its events, the
-//! reverse firing of a negative net rate, the same bits in the native engine and in
-//! `engine.wasm`, and the models and requests it refuses.
+//! reverse firing of a negative net rate, the system size, the same bits in the native engine
+//! and in `engine.wasm`, and the models and requests it refuses.
 
 use std::sync::OnceLock;
 
@@ -829,4 +829,343 @@ fn the_kinetic_laws_of_a_firing_are_the_ones_of_a_full_evaluation() {
             .unwrap();
         assert_eq!(bits(&one), bits(&other), "the point {point}");
     }
+}
+
+/// The mean and the variance of `X` at the end of `n` replicates of `request`, and whether
+/// every value of `X` is a whole number of particles of the system size `omega`.
+fn moments_at_the_end(
+    model: &CompiledModel,
+    request: &SimulationRequest,
+    n: u64,
+    omega: f64,
+) -> (f64, f64) {
+    let mut instance = native(model);
+    let prepared = instance.prepare(request, &[]).unwrap();
+    let (mut sum, mut squares) = (0.0, 0.0);
+    for point in 0..n {
+        let result = instance
+            .simulate_prepared_at(&prepared, &[], point)
+            .unwrap();
+        let x = result.values[result.values.len() - 1];
+        let particles = (x * omega).round();
+        assert_eq!(x, particles / omega, "{x} of the system size {omega}");
+        sum += x;
+        squares += x * x;
+    }
+    let n = n as f64;
+    let mean = sum / n;
+    (mean, (squares - n * mean * mean) / (n - 1.0))
+}
+
+#[test]
+fn the_system_size_keeps_the_mean_and_divides_the_variance() {
+    // with the system size omega the particles omega X follow the Poisson distribution of
+    // the mean omega m, m = k1 / k2 (1 - exp(-k2 t)): X has the mean m and the variance
+    // m / omega
+    let model = immigration_death();
+    let expected = 100.0 * (1.0 - (-1.0f64).exp());
+    let n = 3000;
+    for omega in [0.25, 1.0, 4.0, 10.0] {
+        let mut request = request(Output::Uniform { steps: 1 }, Some(17));
+        request.settings.system_size = Some(omega);
+        let (mean, variance) = moments_at_the_end(&model, &request, n, omega);
+        let n = n as f64;
+        // five standard errors of the mean and of the variance
+        assert!(
+            (mean - expected).abs() < 5.0 * (expected / omega / n).sqrt(),
+            "mean {mean} of {expected} with the system size {omega}"
+        );
+        assert!(
+            (variance - expected / omega).abs() < 5.0 * expected / omega * (2.0 / n).sqrt(),
+            "variance {variance} of {} with the system size {omega}",
+            expected / omega
+        );
+    }
+}
+
+#[test]
+fn the_firings_come_with_the_system_size() {
+    // the propensities are the kinetic laws times the system size: about 10 omega arrivals
+    // per unit of time, each a step of 1 / omega
+    let model = immigration_death();
+    let mut request = request(Output::IntegratorSteps, Some(2));
+    request.settings.system_size = Some(8.0);
+    let mut instance = native(&model);
+    let result = instance.simulate(&request).unwrap();
+    let rows = rows(&result);
+    for pair in rows[..rows.len() - 1].windows(2) {
+        assert_eq!((pair[1][1] - pair[0][1]).abs(), 0.125);
+    }
+    let firings = instance.stats().steps;
+    assert_eq!(firings as usize, rows.len() - 2);
+    // 800 arrivals and the deaths of the 63.2 * 8 particles which are there on average
+    assert!((900..1300).contains(&firings), "{firings}");
+}
+
+#[test]
+fn no_system_size_is_the_system_size_one_and_is_not_serialized() {
+    let model = immigration_death();
+    let mut request = request(Output::IntegratorSteps, Some(3));
+    let json = serde_json::to_string(&request).unwrap();
+    assert!(!json.contains("system_size"), "{json}");
+    let without = native(&model).simulate(&request).unwrap();
+    request.settings.system_size = Some(1.0);
+    assert!(
+        serde_json::to_string(&request)
+            .unwrap()
+            .contains(r#""system_size":1.0"#)
+    );
+    let one = native(&model).simulate(&request).unwrap();
+    assert_eq!(bits(&without), bits(&one));
+    // an amount which is no whole number stays as it is with the system size 1
+    let model = compiled(&sbml(7.000000000000001, DEATH, ""));
+    request.output = Output::Uniform { steps: 1 };
+    request.end = 0.0;
+    let result = native(&model).simulate(&request).unwrap();
+    assert_eq!(result.values[1], 7.000000000000001);
+}
+
+#[test]
+fn a_system_size_gives_the_same_bits_natively_and_in_the_wasm_engine() {
+    // a network with a law of the second order, an assignment rule and an event, whose
+    // amounts are tenths of a particle of the model: steps which no double holds exactly
+    let model = compiled(&network());
+    let mut request = request(Output::IntegratorSteps, Some(11));
+    request.selections = ["time", "A", "B", "C"].map(String::from).to_vec();
+    request.end = 20.0;
+    request.settings.system_size = Some(10.0);
+    let result = native(&model).simulate(&request).unwrap();
+    assert!(
+        result.values.len() / 4 > 1000,
+        "{}",
+        result.values.len() / 4
+    );
+    // every amount is a whole number of particles over the system size, to the bit
+    for row in rows(&result) {
+        for &x in &row[1..] {
+            assert_eq!(x, (x * 10.0).round() / 10.0);
+        }
+    }
+    // the event executed: it takes 6 of the model, 60 particles
+    assert!(
+        rows(&result)
+            .windows(2)
+            .any(|pair| pair[1][3] == (pair[0][3] * 10.0 - 60.0) / 10.0),
+        "no event executed"
+    );
+    let loaded = runtime().load(&model.wasm, &model.description).unwrap();
+    let wasm = loaded.instantiate().unwrap().simulate(&request).unwrap();
+    assert_eq!(bits(&result), bits(&wasm));
+    // without the function of one kinetic law, and with the model code of the JIT and of C
+    let mut plain = model.description.clone();
+    plain.stochastic.as_mut().unwrap().propensity = false;
+    let full = runtime()
+        .instantiate_native(&model.wasm, &plain)
+        .unwrap()
+        .simulate(&request)
+        .unwrap();
+    assert_eq!(bits(&result), bits(&full));
+    for backend in [NativeBackend::Jit, NativeBackend::C] {
+        let model = NativeRuntime::new(None, ModuleCache::Disabled)
+            .unwrap()
+            .with_backend(backend)
+            .load_sbml(&network(), &[])
+            .unwrap();
+        let native = model
+            .instantiate_native()
+            .unwrap()
+            .simulate(&request)
+            .unwrap();
+        assert_eq!(bits(&result), bits(&native), "{backend:?}");
+    }
+    // the replicates of both engines
+    request.output = Output::Uniform { steps: 4 };
+    let mut native = native(&model);
+    let prepared = native.prepare(&request, &[]).unwrap();
+    let mut wasm = loaded.instantiate().unwrap();
+    let wasm_prepared = wasm.prepare(&request, &[]).unwrap();
+    for point in 0..20 {
+        let a = native.simulate_prepared_at(&prepared, &[], point).unwrap();
+        let b = wasm
+            .simulate_prepared_at(&wasm_prepared, &[], point)
+            .unwrap();
+        assert_eq!(bits(&a), bits(&b), "the point {point}");
+    }
+}
+
+#[test]
+fn the_amounts_of_a_system_size_stay_whole_numbers_of_particles() {
+    // 0.07 of the system size 100 is 7 particles, though 0.07 * 100 is 7.000000000000001:
+    // the particles die one by one and the last one leaves exactly none
+    let death_only = compiled(&sbml(0.07, DEATH, ""));
+    let mut request = request(Output::IntegratorSteps, Some(1));
+    request.end = 1000.0;
+    request.settings.system_size = Some(100.0);
+    let result = native(&death_only).simulate(&request).unwrap();
+    let amounts: Vec<f64> = rows(&result).iter().map(|row| row[1]).collect();
+    assert_eq!(
+        amounts,
+        [0.07, 0.06, 0.05, 0.04, 0.03, 0.02, 0.01, 0.0, 0.0]
+    );
+    // over many firings the amounts do not drift off the lattice: each is to the bit the
+    // number of its particles over the system size, and the same number has the same bits
+    let model = immigration_death();
+    request.end = 200.0;
+    request.settings.system_size = Some(1000.0);
+    request.changes = vec![sbmlsim_abi::Change {
+        time: 100.0,
+        values: vec![("k1".into(), 0.0), ("k2".into(), 1.0)],
+        increments: vec![],
+        forms: vec![],
+    }];
+    let mut instance = native(&model);
+    let result = instance.simulate(&request).unwrap();
+    assert!(instance.stats().steps > 1_000_000);
+    for row in rows(&result) {
+        assert_eq!(row[1], (row[1] * 1000.0).round() / 1000.0);
+    }
+    // after the change the particles only die, down to exactly none
+    assert_eq!(result.values[result.values.len() - 1], 0.0);
+}
+
+#[test]
+fn the_values_of_a_request_with_a_system_size_are_the_ones_of_the_model() {
+    // a change sets an amount of the model, not a number of particles, and an event reads
+    // and assigns amounts of the model
+    let extra = event(
+        "<apply><geq/><ci>X</ci><cn>0.5</cn></apply>",
+        "",
+        "X",
+        "<cn>0.2</cn>",
+    );
+    let model = compiled(&sbml(0.0, IMMIGRATION, &extra));
+    let mut request = request(Output::IntegratorSteps, Some(4));
+    request.end = 1.0;
+    request.settings.system_size = Some(10.0);
+    request.changes = vec![sbmlsim_abi::Change {
+        time: 0.5,
+        values: vec![("X".into(), 0.3)],
+        increments: vec![],
+        forms: vec![],
+    }];
+    let result = native(&model).simulate(&request).unwrap();
+    let rows = rows(&result);
+    // the amounts are tenths, never above the 0.5 of the trigger
+    for row in &rows {
+        let tenths = (row[1] * 10.0).round();
+        assert!(
+            row[1] == tenths / 10.0 && (0.0..=5.0).contains(&tenths),
+            "{row:?}"
+        );
+    }
+    // the event: from 0.5 to 0.2 at the time of the firing which reached 0.5
+    assert!(
+        rows.windows(2)
+            .any(|pair| pair[0][0] == pair[1][0] && pair[0][1] == 0.5 && pair[1][1] == 0.2)
+    );
+    // the change: the row after it holds the 0.3 of the request
+    let after = rows
+        .windows(2)
+        .find(|pair| pair[0][0] == 0.5 && pair[1][0] == 0.5)
+        .unwrap()[1];
+    assert_eq!(after[1], 0.3);
+    // the same bits in the wasm engine
+    let loaded = runtime().load(&model.wasm, &model.description).unwrap();
+    let wasm = loaded.instantiate().unwrap().simulate(&request).unwrap();
+    assert_eq!(bits(&result), bits(&wasm));
+}
+
+#[test]
+fn a_net_rate_fires_in_reverse_with_a_system_size() {
+    // 5 of the model are 20 particles of the system size 4, which stay 20
+    let model = reversible(5.0, true);
+    let mut request = request(Output::IntegratorSteps, Some(1));
+    request.selections.push("Y".into());
+    request.settings.system_size = Some(4.0);
+    request.settings.negative_propensity = NegativePropensity::Reverse;
+    let result = native(&model).simulate(&request).unwrap();
+    let rows_of = rows(&result);
+    assert!(rows_of.len() > 20, "{}", rows_of.len());
+    assert!(rows_of.iter().all(|row| row[1] + row[2] == 5.0));
+    assert!(rows_of.iter().all(|row| row[2] == 0.0 || row[2] == 0.25));
+    assert!(rows_of.windows(2).any(|pair| pair[1][2] < pair[0][2]));
+    let loaded = runtime().load(&model.wasm, &model.description).unwrap();
+    let wasm = loaded.instantiate().unwrap().simulate(&request).unwrap();
+    assert_eq!(bits(&result), bits(&wasm));
+}
+
+#[test]
+fn a_negative_amount_of_a_system_size_fails_in_the_units_of_the_model() {
+    // a death of a constant rate: the third firing takes the 2 particles of 0.2 below zero
+    let death = DEATH.replace(
+        "<apply><times/><ci>k2</ci><ci>X</ci></apply>",
+        "<ci>k1</ci>",
+    );
+    let mut request = request(Output::Uniform { steps: 1 }, Some(1));
+    request.settings.system_size = Some(10.0);
+    let error = native(&compiled(&sbml(0.2, &death, "")))
+        .simulate(&request)
+        .unwrap_err();
+    assert!(
+        matches!(error, EngineError::Integration { flag, .. } if flag == sbmlsim_engine::STOCHASTIC_FLAG),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains(
+            "the reaction death takes the amount of X from 0 to -0.1 (0 to -1 particles of the \
+             system size 10): its kinetic law does not vanish with its reactant"
+        ),
+        "{error}"
+    );
+    // a part of a particle: the law of the death vanishes with its reactant, and still the
+    // firing takes more than there is
+    let error = native(&compiled(&sbml(0.25, DEATH, "")))
+        .simulate(&SimulationRequest {
+            end: 1000.0,
+            ..request.clone()
+        })
+        .unwrap_err();
+    assert!(
+        error.to_string().contains(
+            "the reaction death takes the amount of X from 0.05 to -0.05 (0.5 to -0.5 particles \
+             of the system size 10): the amount is no whole number of particles"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_system_size_which_is_not_positive_and_finite_is_refused() {
+    let model = immigration_death();
+    for method in [Method::Gillespie, Method::Deterministic] {
+        for omega in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let mut request = request(Output::Uniform { steps: 1 }, Some(1));
+            request.settings.method = method;
+            request.settings.system_size = Some(omega);
+            let error = native(&model).simulate(&request).unwrap_err();
+            assert!(matches!(error, EngineError::Request(_)), "{error:?}");
+            assert!(
+                error.to_string().contains("settings.system_size"),
+                "{error}"
+            );
+        }
+    }
+    // a deterministic simulation ignores a system size as it ignores the other settings of
+    // the method
+    let mut request = request(Output::Uniform { steps: 5 }, None);
+    request.settings.method = Method::Deterministic;
+    let without = native(&model).simulate(&request).unwrap();
+    request.settings.system_size = Some(100.0);
+    let with = native(&model).simulate(&request).unwrap();
+    assert_eq!(bits(&without), bits(&with));
+    // an amount which is no finite number of particles fails the run
+    request.settings.method = Method::Gillespie;
+    request.settings.system_size = Some(1e300);
+    let error = native(&compiled(&sbml(1e10, DEATH, "")))
+        .simulate(&request)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("no finite number of particles"),
+        "{error}"
+    );
 }
