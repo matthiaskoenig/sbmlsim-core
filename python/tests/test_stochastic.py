@@ -1,7 +1,8 @@
 """Tests of the stochastic simulation of Gillespie, the setting `method` of a request.
 
 Its events and the setting `negative_propensity` are tested with the reversible exchange of
-`testdata/models/reversible_dose.xml`.
+`testdata/models/reversible_dose.xml`, the setting `system_size` with the immigration and
+death of `X`.
 """
 
 from pathlib import Path
@@ -222,3 +223,66 @@ def test_the_draws_of_distrib_of_the_event_assignments_are_drawn_at_the_events()
         sbmlsim_core.RequestError, match=r"burst__X__0.*event assignments.*seed"
     ):
         instance.simulate(drawing(seed=None))
+
+
+def test_a_system_size_keeps_the_mean_and_divides_the_variance(model):
+    # with the system size omega the particles omega X follow the Poisson distribution of
+    # the mean omega m, m = 100 (1 - exp(-1)) at the time 10: X has the mean m and the
+    # variance m / omega
+    expected = 100.0 * (1.0 - np.exp(-1.0))
+    n = 2000
+    with model.batch_executor(threads=2) as executor:
+        for omega in (0.5, 4.0, 10.0):
+            prepared = model.prepare(request(seed=13, system_size=omega))
+            replicates = executor.simulate_prepared(prepared, [[]] * n)
+            ends = np.array([replicate.values[-1, 1] for replicate in replicates])
+            # whole numbers of particles
+            assert np.array_equal(ends, np.round(ends * omega) / omega)
+            # five standard errors of the mean and of the variance
+            assert abs(ends.mean() - expected) < 5.0 * np.sqrt(expected / omega / n)
+            variance = expected / omega
+            assert abs(ends.var(ddof=1) - variance) < 5.0 * variance * np.sqrt(2.0 / n)
+
+
+def test_no_system_size_is_the_system_size_one(model):
+    instance = model.instance()
+    plain = instance.simulate(request())
+    assert np.array_equal(
+        instance.simulate(request(system_size=1.0)).values, plain.values
+    )
+    # the amounts of the system size 4 are quarters, and the firings come four times as fast
+    steps = request(system_size=4.0) | {"output": "integrator_steps"}
+    x = instance.simulate(steps).values[:, 1]
+    assert np.array_equal(np.abs(np.diff(x[:-1])), np.full(len(x) - 2, 0.25))
+    assert 400 < len(x) < 700
+    # a deterministic simulation ignores a system size
+    deterministic = instance.simulate(request(method="deterministic"))
+    ignored = instance.simulate(request(method="deterministic", system_size=4.0))
+    assert np.array_equal(ignored.values, deterministic.values)
+
+
+def test_a_system_size_which_is_not_positive_and_finite_is_refused(model):
+    instance = model.instance()
+    for method in ("gillespie", "deterministic"):
+        for omega in (0.0, -1.0, -1e-300, float("inf"), float("nan")):
+            with pytest.raises(
+                sbmlsim_core.RequestError, match=r"settings\.system_size"
+            ):
+                instance.simulate(request(method=method, system_size=omega))
+        with pytest.raises(ValueError, match="system_size"):
+            instance.simulate(request(method=method, system_size="large"))
+
+
+def test_a_negative_amount_of_a_system_size_fails_in_the_units_of_the_model(model):
+    # half a particle of X: the death of the last part of it takes more than there is
+    instance = model.instance()
+    start = request(system_size=10.0) | {
+        "preinit": [["X", 0.25], ["k1", 0.0]],
+        "end": 1000.0,
+    }
+    with pytest.raises(
+        sbmlsim_core.IntegrationError,
+        match=r"from 0\.05 to -0\.05 \(0\.5 to -0\.5 particles of the system size 10\)",
+    ) as info:
+        instance.simulate(start)
+    assert info.value.flag == -1006

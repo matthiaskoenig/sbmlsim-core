@@ -35,6 +35,14 @@
 //! logarithm of a firing time is the one of `sbmlsim-mathlib`, and the propensities are the
 //! values of the compiled model: a simulation gives the same bits on every host.
 //!
+//! With a system size `omega` ([`IntegratorSettings::system_size`](sbmlsim_abi::IntegratorSettings))
+//! an amount `x` of the model stands for `omega * x` particles: the firings are counted in
+//! particles ([`Scratch::particles`]), the state of the model is their number over `omega`,
+//! and the firings come `omega` times as fast, since the propensity of a reaction is `omega`
+//! times its kinetic law. The tree holds the kinetic laws themselves, so the reaction which
+//! fires is drawn as without a system size, and the system size 1 gives the bits of a
+//! simulation without one.
+//!
 //! A model with rules of rates or algebraic rules, delays, kinetic laws which read the time
 //! or a trigger which reads the time other than by comparing it is refused, as are
 //! sensitivities, local errors and steady states.
@@ -105,6 +113,8 @@ pub(crate) struct Reactions {
     state_ids: Vec<String>,
     /// What a negative kinetic law does.
     negative: NegativePropensity,
+    /// The system size: the particles of one unit of the amounts of the model, 1 without.
+    omega: f64,
     /// Whether the model has events.
     events: bool,
     /// Per event, whether its trigger reads the time.
@@ -129,8 +139,13 @@ pub(crate) struct Scratch {
     tree: Vec<f64>,
     /// Whether the kinetic law of every reaction is negative, so that it fires in reverse.
     reversed: Vec<bool>,
-    /// The change of the state of every entry.
+    /// The change of the state of every entry, in particles.
     coefficients: Vec<f64>,
+    /// The number of particles of every state, which the firings change: the state of the
+    /// model is `particles / omega`. Counting the particles keeps the amounts on their
+    /// lattice: a whole number of particles stays one whatever the system size, where the sum
+    /// of the steps `stoichiometry / omega` would drift off it and below zero.
+    particles: Vec<f64>,
     /// The root functions of the model at the time 0.
     roots: Vec<f64>,
     /// The values the triggers compare the time with.
@@ -144,6 +159,17 @@ fn refused(desc: &ModelDescription, what: &str) -> EngineError {
         "the method gillespie does not simulate model {} with {what}",
         desc.id
     ))
+}
+
+/// Refuses a system size which is not positive and finite.
+pub(crate) fn check_system_size(system_size: Option<f64>) -> Result<(), EngineError> {
+    match system_size {
+        Some(omega) if !(omega > 0.0 && omega.is_finite()) => Err(EngineError::Request(format!(
+            "settings.system_size {omega}: the system size of a stochastic simulation is \
+             positive and finite"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// The reactions of the model for a request of the method of Gillespie, `None` for a
@@ -247,6 +273,7 @@ pub(crate) fn prepare(
         mask: vec![0; n_selections],
         state_ids: desc.states.iter().map(|e| e.id.clone()).collect(),
         negative: req.settings.negative_propensity,
+        omega: req.settings.system_size.unwrap_or(1.0),
         events: !desc.events.is_empty(),
         timed,
         time_roots,
@@ -309,7 +336,7 @@ pub(crate) fn prepare(
 }
 
 impl Reactions {
-    /// The change of the state of every entry for the parameters `p`.
+    /// The change of the state of every entry for the parameters `p`, in particles.
     fn coefficients(&self, p: &[f64], out: &mut Vec<f64>) {
         out.clear();
         out.extend(self.terms.iter().map(|terms| {
@@ -322,6 +349,23 @@ impl Reactions {
                 })
                 .sum::<f64>()
         }));
+    }
+}
+
+/// The number of particles of the amount `x` of the system size `omega`: `omega * x`, as the
+/// whole number next to it when the two differ by the rounding of the product alone (0.07 of
+/// the system size 100 is 7 particles, not 7.000000000000001). The system size 1 converts
+/// nothing and rounds nothing.
+fn particles_of(x: f64, omega: f64) -> f64 {
+    if omega == 1.0 {
+        return x;
+    }
+    let n = x * omega;
+    let whole = n.round();
+    if (n - whole).abs() <= 4.0 * f64::EPSILON * n.abs() {
+        whole
+    } else {
+        n
     }
 }
 
@@ -478,14 +522,55 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The time of the next firing after `t`, infinite when no reaction can fire.
-    fn next(&mut self, t: f64) -> f64 {
-        let a0 = self.total();
-        if a0 > 0.0 {
-            t - sbmlsim_mathlib::arm::log(open_unit(&mut self.stream)) / a0
+    /// The time of the next firing after `t`, infinite when no reaction can fire. The sum of
+    /// the propensities is the one of the kinetic laws times the system size.
+    #[inline]
+    fn next(&mut self, t: f64) -> Result<f64, EngineError> {
+        let a0 = self.total() * self.reactions.omega;
+        if a0 > 0.0 && a0 < f64::INFINITY {
+            Ok(t - sbmlsim_mathlib::arm::log(open_unit(&mut self.stream)) / a0)
+        } else if a0 > 0.0 {
+            Err(self.unbounded(t))
         } else {
-            f64::INFINITY
+            Ok(f64::INFINITY)
         }
+    }
+
+    /// The error of a sum of the propensities which is not finite: the time would not move.
+    #[cold]
+    fn unbounded(&self, t: f64) -> EngineError {
+        failed(
+            t,
+            format!(
+                "the sum of the propensities is not finite: the kinetic laws sum to {} and the \
+                 system size is {}",
+                self.total(),
+                self.reactions.omega
+            ),
+        )
+    }
+
+    /// The numbers of particles of the amounts `y` which are not the amounts of the
+    /// particles: at the start, and where a change of the request or an event set an amount.
+    /// An amount the firings left alone keeps its particles, to the bit.
+    fn count(&mut self, t: f64, y: &[f64]) -> Result<(), EngineError> {
+        let omega = self.reactions.omega;
+        for (i, (n, &x)) in self.scratch.particles.iter_mut().zip(y).enumerate() {
+            if (*n / omega).to_bits() != x.to_bits() {
+                *n = particles_of(x, omega);
+                if x.is_finite() && !n.is_finite() {
+                    return Err(failed(
+                        t,
+                        format!(
+                            "the amount {x} of {} is no finite number of particles of the \
+                             system size {omega}",
+                            self.reactions.state_ids[i]
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Fires one reaction at the time `t`, drawn with the propensities of the tree, and gives
@@ -516,6 +601,7 @@ impl Run<'_> {
         }
         let j = i - leaves;
         let reversed = self.scratch.reversed[j];
+        let omega = self.reactions.omega;
         for entry in self.reactions.reactions[j].entries.clone() {
             let state = self.reactions.states[entry];
             let change = if reversed {
@@ -523,27 +609,61 @@ impl Run<'_> {
             } else {
                 self.scratch.coefficients[entry]
             };
-            let before = y[state];
+            // in particles: whole numbers of them add without an error
+            let before = self.scratch.particles[state];
             let mut after = before + change;
             if after < 0.0 {
-                // the rounding of an amount which is no whole number is no negative amount
+                // the rounding of a number of particles which is no whole number is no
+                // negative amount
                 if after < -4.0 * f64::EPSILON * (before.abs() + change.abs()) {
-                    let direction = if reversed { " in reverse" } else { "" };
-                    return Err(failed(
-                        t,
-                        format!(
-                            "the reaction {}{direction} takes the amount of {} from {before} to \
-                             {after}: its kinetic law does not vanish with its reactant",
-                            self.reactions.ids[j], self.reactions.state_ids[state]
-                        ),
-                    ));
+                    return Err(self.negative(j, state, reversed, before, after, t));
                 }
                 after = 0.0;
             }
-            y[state] = after;
+            self.scratch.particles[state] = after;
+            y[state] = after / omega;
         }
         self.firings += 1;
         Ok(j)
+    }
+
+    /// The error of a firing of the reaction `j` which takes the particles of `state` from
+    /// `before` to `after` below zero, with the amounts in the units of the model.
+    #[cold]
+    fn negative(
+        &self,
+        j: usize,
+        state: usize,
+        reversed: bool,
+        before: f64,
+        after: f64,
+        t: f64,
+    ) -> EngineError {
+        let omega = self.reactions.omega;
+        let direction = if reversed { " in reverse" } else { "" };
+        let particles = if omega == 1.0 {
+            String::new()
+        } else {
+            format!(" ({before} to {after} particles of the system size {omega})")
+        };
+        // a law which vanishes with its reactant still fires on a part of a particle
+        let why = if before > 0.0 && before != before.round() {
+            "the amount is no whole number of particles, and the firing takes more of them \
+             than there are"
+        } else {
+            "its kinetic law does not vanish with its reactant"
+        };
+        failed(
+            t,
+            format!(
+                "the reaction {}{direction} takes the amount of {} from {} to {}{particles}: \
+                 {why}",
+                self.reactions.ids[j],
+                self.reactions.state_ids[state],
+                before / omega,
+                after / omega
+            ),
+        )
     }
 
     /// The values the triggers compare the time with, for the state `y` and the parameters
@@ -635,6 +755,9 @@ pub(crate) fn simulate(
     scratch.reversed.resize(n, false);
     scratch.roots.clear();
     scratch.roots.resize(reactions.n_roots, 0.0);
+    // no amount is the one of these particles, so the first count takes them all
+    scratch.particles.clear();
+    scratch.particles.resize(y.len(), f64::NAN);
     let mut before = std::mem::take(&mut scratch.before);
     let mut run = Run {
         model: setup.model,
@@ -732,6 +855,7 @@ fn segments(
     let mut stop = f64::INFINITY;
     loop {
         if changed {
+            run.count(t, y)?;
             reactions.coefficients(p, &mut run.scratch.coefficients);
             run.propensities(t, y, p)?;
             if !reactions.time_roots.is_empty() {
@@ -758,7 +882,7 @@ fn segments(
         }
         changed = false;
         fired = None;
-        let fire = run.next(t);
+        let fire = run.next(t)?;
         rows.until(fire.min(stop), false, y, p)?;
         if rows.done() {
             return Ok(());
@@ -885,4 +1009,32 @@ fn stopped(
         }
     }
     Ok(executed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::particles_of;
+
+    #[test]
+    fn the_particles_of_an_amount_are_whole_within_the_rounding_of_the_product() {
+        // the product alone is no whole number
+        assert_ne!(0.07 * 100.0, 7.0);
+        assert_eq!(particles_of(0.07, 100.0), 7.0);
+        assert_eq!(particles_of(1e-8, 1e10), 100.0);
+        assert_eq!(particles_of(0.0, 5.0), 0.0);
+        // a part of a particle stays one
+        assert_eq!(particles_of(0.005, 100.0), 0.5);
+        assert_eq!(particles_of(0.4, 3.0), 0.4 * 3.0);
+        assert_eq!(particles_of(1e-8, 1e6), 0.01);
+        // the system size 1 rounds nothing
+        assert_eq!(particles_of(7.000000000000001, 1.0), 7.000000000000001);
+        assert_ne!(particles_of(7.000000000000001, 2.0), 14.000000000000002);
+        // the amount of a number of particles is counted as that number
+        for omega in [0.3, 3.0, 7.0, 10.0, 100.0, 1e3, 6.022e14, 1e10] {
+            for n in (0..2000u64).chain([123_456_789, 1 << 40]) {
+                let n = n as f64;
+                assert_eq!(particles_of(n / omega, omega), n, "{n} of {omega}");
+            }
+        }
+    }
 }

@@ -10,7 +10,7 @@ This page covers how a compiled model (`model.wasm` and `model.json`) is simulat
 sbmlsim-core simulate crates/host/tests/decay-model crates/host/tests/decay-model/request.json [-o out.csv]
 ```
 
-`--method gillespie` runs a [stochastic simulation](stochastic.md) of the request, `--seed N` with the seed `N`, `--maximum-num-firings N` with a limit of its firings and `--negative-propensity reverse` with the reactions of a negative net rate firing in reverse; each replaces its field of the request.
+`--method gillespie` runs a [stochastic simulation](stochastic.md) of the request, `--seed N` with the seed `N`, `--maximum-num-firings N` with a limit of its firings `--negative-propensity reverse` with the reactions of a negative net rate firing in reverse and `--system-size N` with `N` particles per unit of the amounts of the model; each replaces its field of the request.
 
 The host stops a WASM execution after 30 seconds; `--timeout-ms N` changes the deadline, `--timeout-ms 0` disables it. Compilation and native C code are not interrupted.
 
@@ -155,6 +155,7 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `method` | `"deterministic"` | `"deterministic"`, or `"gillespie"` for a [stochastic simulation](stochastic.md), which ignores the settings above |
 | `maximum_num_firings` | not set | most firings of a stochastic simulation; not set is no limit |
 | `negative_propensity` | `"error"` | what a negative kinetic law does in a stochastic simulation: `"error"` fails the run, `"reverse"` fires the reaction in its reverse direction ([Net rates](stochastic.md#net-rates)) |
+| `system_size` | not set | the particles of one unit of the amounts of the model in a stochastic simulation, positive and finite; not set is 1 ([System size](stochastic.md#system-size)) |
 
 The order bound of the method a run does not use is ignored. Rerunning a request at a lower order estimates the solver error neither run reports.
 

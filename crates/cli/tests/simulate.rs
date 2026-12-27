@@ -527,3 +527,107 @@ fn simulate_fires_a_negative_net_rate_in_reverse_on_request() {
     }
     assert!(rows[4][2] > 0.0 && rows[10][1] > 50.0, "{rows:?}");
 }
+
+#[test]
+fn simulate_counts_the_particles_of_a_system_size() {
+    // without a system size the amounts are the particles
+    let gillespie = |args: &[&str]| {
+        let mut all = vec!["--method", "gillespie", "--seed", "3"];
+        all.extend(args);
+        simulate_immigration_death(&all)
+    };
+    let plain = gillespie(&[]);
+    assert!(plain.status.success(), "{plain:?}");
+    let one = gillespie(&["--system-size", "1"]);
+    assert_eq!(plain.stdout, one.stdout);
+    // with the system size 4 an amount is a number of quarters, near the same mean
+    let output = gillespie(&["--system-size", "4"]);
+    assert!(output.status.success(), "{output:?}");
+    let csv = String::from_utf8(output.stdout.clone()).unwrap();
+    let mut lines = csv.lines();
+    assert_eq!(lines.next().unwrap(), "time,X");
+    let rows: Vec<Vec<f64>> = lines
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 11);
+    assert!(rows.iter().all(|row| (row[1] * 4.0).fract() == 0.0));
+    assert!(rows.iter().any(|row| row[1].fract() != 0.0), "{rows:?}");
+    // the mean 63.2 with the standard deviation 4 of 253 particles
+    assert!((rows[10][1] - 63.2).abs() < 24.0, "{rows:?}");
+    // the same bits in the wasm engine
+    #[cfg(feature = "browser")]
+    {
+        let sbml = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/models/immigration_death.xml");
+        let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let dir = tmp.join("immigration-death-system-size");
+        let compiled = run(&[
+            "compile".as_ref(),
+            sbml.as_os_str(),
+            "--browser".as_ref(),
+            "-o".as_ref(),
+            dir.as_os_str(),
+        ]);
+        assert!(compiled.status.success(), "{compiled:?}");
+        let request = tmp.join("immigration-death.json");
+        let mut args = vec!["simulate".as_ref(), "--browser".as_ref(), dir.as_os_str()];
+        args.push(request.as_os_str());
+        args.extend(
+            ["--method", "gillespie", "--seed", "3", "--system-size", "4"]
+                .map(std::ffi::OsStr::new),
+        );
+        let browser = run(&args);
+        assert!(browser.status.success(), "{browser:?}");
+        assert_eq!(output.stdout, browser.stdout);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    // a system size which is not positive is refused
+    for omega in ["0", "-2", "inf", "NaN"] {
+        let output = gillespie(&[&format!("--system-size={omega}")]);
+        assert_eq!(output.status.code(), Some(1), "{omega}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("settings.system_size"), "{stderr}");
+    }
+}
+
+#[test]
+fn replicates_run_with_a_system_size() {
+    let sbml =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/models/immigration_death.xml");
+    let measure = |engine: &str, omega: &str| -> serde_json::Value {
+        let args = [
+            "replicates",
+            sbml.to_str().unwrap(),
+            "-n",
+            "200",
+            "--rounds",
+            "1",
+            "--threads",
+            "2",
+            "--engine",
+            engine,
+            "--system-size",
+            omega,
+        ];
+        let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+        let output = run(&args);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let one = measure("native", "1");
+    let four = measure("native", "4");
+    assert_eq!(four["failed"], 0);
+    // the mean of the amounts stays, 63.2 with the standard error 0.28, and the firings come
+    // four times as fast
+    let mean = four["mean_end"].as_f64().unwrap();
+    assert!((mean - 63.2).abs() < 1.5, "{four}");
+    let ratio = four["firings"].as_f64().unwrap() / one["firings"].as_f64().unwrap();
+    assert!((ratio - 4.0).abs() < 0.2, "{ratio}");
+    // the replicates of the wasm engine are the same ones
+    #[cfg(feature = "browser")]
+    {
+        let wasm = measure("wasm", "4");
+        assert_eq!(wasm["firings"], four["firings"]);
+        assert_eq!(wasm["mean_end"], four["mean_end"]);
+    }
+}

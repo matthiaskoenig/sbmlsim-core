@@ -1,6 +1,6 @@
 # Stochastic simulation
 
-This page covers the stochastic simulation of a compiled model with the algorithm of Gillespie (direct method): the setting which selects it, what the model means in it, seeds and replicates, the output, and what it refuses. The request is the one of [Simulating](simulating.md) with `"method": "gillespie"` in its settings (since 0.107.0); every host runs it.
+This page covers the stochastic simulation of a compiled model with the algorithm of Gillespie (direct method): the setting which selects it, what the model means in it, the system size of a model of concentrations, seeds and replicates, the output, and what it refuses. The request is the one of [Simulating](simulating.md) with `"method": "gillespie"` in its settings (since 0.107.0); every host runs it.
 
 ```json
 "settings": {
@@ -14,7 +14,8 @@ This page covers the stochastic simulation of a compiled model with the algorith
   "jacobian": "auto",
   "method": "gillespie",
   "maximum_num_firings": 10000000,
-  "negative_propensity": "reverse"
+  "negative_propensity": "reverse",
+  "system_size": 1000
 },
 "seed": 7
 ```
@@ -24,8 +25,9 @@ This page covers the stochastic simulation of a compiled model with the algorith
 | `method` | `"deterministic"` | `"deterministic"` integrates the rates with CVODE or IDA; `"gillespie"` fires the reactions one at a time |
 | `maximum_num_firings` | not set | most firings of a stochastic simulation, which fails when it reaches it; not set is no limit. A deterministic simulation ignores it |
 | `negative_propensity` | `"error"` | what a negative kinetic law does: `"error"` fails the run, `"reverse"` fires the reaction in its reverse direction ([Net rates](#net-rates)). A deterministic simulation ignores it |
+| `system_size` | not set | the particles of one unit of the amounts of the model, a positive and finite number ([System size](#system-size)); not set is 1, the amounts are the particles. A deterministic simulation ignores it |
 
-The other settings are read as in every request and ignored by the method. A request without `method` is deterministic and gives the bits it gave before, and a request without `negative_propensity` is serialized as before.
+The other settings are read as in every request and ignored by the method. A request without `method` is deterministic and gives the bits it gave before, and a request without `negative_propensity` or `system_size` is serialized as before.
 
 ## The method
 
@@ -39,11 +41,11 @@ The reactions fire one at a time, at random times. In a state with the propensit
 | value of a kinetic law | the propensity of its reaction: the expected number of firings per unit of time in the current state |
 | stoichiometry | the particles one firing adds or removes |
 
-The engine does not convert and does not round. A model written in moles and with macroscopic rate constants is simulated as written, with one firing changing an amount by its stoichiometry; write the model in particle numbers, with the rate constants of the propensities. An initial amount which is no whole number stays as it is, and so does a stoichiometry.
+Without a system size the engine does not convert and does not round. A model written in moles and with macroscopic rate constants is simulated as written, with one firing changing an amount by its stoichiometry: write the model in particle numbers, with the rate constants of the propensities, or give the [system size](#system-size) which says how many particles a unit of its amounts is. An initial amount which is no whole number stays as it is, and so does a stoichiometry.
 
 A concentration (`[S]`) is the amount over the size of the compartment, in a kinetic law and as a selection, as in a deterministic simulation. Boundary and constant species are not changed by a firing. Assignment rules follow the state, so a kinetic law may read them.
 
-A kinetic law must not be negative. The law of a reversible reaction is a net rate, which is negative when the reverse direction dominates: split the reaction into its two directions, or see [Net rates](#net-rates). A law must vanish when a reactant runs out, else a firing takes an amount below zero. Both fail the run when they happen (see [Failures](#failures)), not when the model is compiled.
+A kinetic law must not be negative. The law of a reversible reaction is a net rate, which is negative when the reverse direction dominates: split the reaction into its two directions, or see [Net rates](#net-rates). A law must vanish when a reactant runs out, else a firing takes an amount below zero, and so does a firing which takes a whole particle from a part of one (an amount of 0.4). Both fail the run when they happen (see [Failures](#failures)), not when the model is compiled.
 
 ## Net rates
 
@@ -59,6 +61,44 @@ A model of rate equations often writes a reversible reaction as one reaction wit
 | what differs otherwise | the firings which cancel are left out: the noise is smaller, and at an equilibrium (`v = 0`) nothing fires at all. |
 
 So a result of this setting is no sample of the chemical master equation of the reversible reaction; use it to run a model of net rates at all, and split the reactions for the statistics of their noise. The attribute `reversible` of a reaction does not enter: every reaction with a negative law fires in reverse, since many models write a net rate into a reaction they do not mark. A firing in reverse which takes an amount below zero fails the run as a forward one does.
+
+## System size
+
+A model of rate equations has amounts on the scale of concentrations: 0.005 of a species, with kinetic laws in these units. As a model of particles it fails at the first firing which takes one particle from 0.005. `"system_size": omega` (since 0.108.0) runs such a model as it is written, with the number `omega` of particles which one unit of its amounts stands for:
+
+| | without a system size | with the system size `omega` |
+|---|---|---|
+| an amount `x` of the model | `x` particles | `n = omega * x` particles |
+| the propensity of a reaction with the kinetic law `v` | `v(x)` | `omega * v(x)`, the law at the values of the model |
+| one firing | changes `x` by the stoichiometry | changes `n` by the stoichiometry, `x` by the stoichiometry over `omega` |
+| every value of the request and of the result | in the units of the model | in the units of the model |
+
+This is the scaling of a rate equation with the system size ([van Kampen 2007](references.md#vankampen2007)): the mean of `x` follows the rate equation up to terms of the order `1 / omega`, the standard deviation of `x` falls as `1 / sqrt(omega)`, and the simulation approaches the deterministic one as `omega` grows. The firings of a run grow in proportion to `omega`, and so does its time; `maximum_num_firings` counts them as before.
+
+**What the system size is.** A kinetic law is an amount per time, and a firing is one particle of it: `omega` is the number of particles of one unit of the amount (the substance) of the model. For a model in nanomoles it is 6.022e14 for the real noise of the system, and any smaller number for a system of fewer particles. A species of the concentration `c` in a compartment of the size `V` has the amount `V c`, so `omega V c` particles: with compartments of the size 1, where the amounts are the concentrations, `omega` is the number of particles per unit of concentration, the Avogadro constant times the volume of the system.
+
+**What scales and what does not.**
+
+| | |
+|---|---|
+| the amounts of the species which the reactions change | counted in particles, `omega` per unit. The state of the model is the amount of a species, whether the model gives it as an amount or as a concentration and with or without `hasOnlySubstanceUnits` |
+| concentrations (`[S]`, and a species without `hasOnlySubstanceUnits` in the math) | follow as the amount over the size of the compartment, as always. The size of a compartment is not scaled: a species of a compartment of the size `V` moves in steps of `1 / (omega V)` of its concentration |
+| a conversion factor | multiplies the stoichiometry as always: one firing changes the particles of the species by the stoichiometry times the factor |
+| boundary and constant species, species which a rule sets, parameters, sizes of compartments | not scaled and not counted. A kinetic law reads them in the units of the model, and no rate constant is converted |
+| [changes](simulating.md#changes) of the request, `preinit`, event assignments, initial assignments, [draws of distrib](#draws-of-distrib) | set values in the units of the model: an amount of 0.3 is `0.3 omega` particles |
+| triggers, assignment rules, selections | read values in the units of the model |
+
+**What is exact.** The simulation is the exact one of the process defined above: the jump process with the propensities `omega * v(x)` and the steps `stoichiometry / omega`. Whether this process is the one of the particles depends on the kinetic laws:
+
+- For a law of mass action of the order 0 or 1 (`k`, `k x`) it is the process of the particles, and the simulation samples its chemical master equation.
+- For a law of mass action of a higher order in one species it is not. The model writes `k x^2`, which is `k n^2 / omega^2`, where the particles react with `k n (n - 1) / omega^2`: the rate equation has the power `x^k` in place of the falling factorial of the particles. The two differ by terms of the order `1 / omega` (the propensity of `2 A -> B` is too large by the factor `n / (n - 1)`, and it does not vanish at one particle, so the firing which would take the last particle below zero fails the run). To sample the master equation, write the law with the falling factorial, `k x (x - 1 / omega)` for the system size `omega`.
+- A law which is no mass action (Michaelis-Menten, Hill, a net rate) defines a propensity by this rule and nothing else: the simulation is the exact one of that propensity, with no claim on the particles behind the law.
+
+**Whole numbers of particles.** The engine counts the particles and gives the amounts as their number over `omega`, so an amount does not drift: the same number of particles is the same amount to the bit, and the last particle leaves exactly zero. The number of particles of an amount `x` is `omega * x`, as the whole number next to it when the two differ by the rounding of the product alone (within four units of the last place: 0.07 of the system size 100 is 7 particles, not 7.000000000000001). Nothing else is rounded. An amount which is no whole number of particles stays one (0.005 of the system size 100 is half a particle), and a firing which takes a particle from it fails the run as without a system size; choose a system size which makes the amounts of the model whole numbers of particles. The count of a species is a double, as an amount is without a system size: whole numbers of particles are exact up to 2^53, about 9e15 particles of one species. The system size 1 is the simulation without one, to the bit.
+
+A negative amount is an error and is never clamped. The message gives the amounts in the units of the model and in particles: `the reaction death takes the amount of X from 0.05 to -0.05 (0.5 to -0.5 particles of the system size 10): the amount is no whole number of particles, and the firing takes more of them than there are`.
+
+The system size combines with the other settings: with `"negative_propensity": "reverse"` a reaction of a negative law `v` fires in reverse with the propensity `omega * |v|`; events, changes and the draws of distrib are the ones of a simulation without it. The same request and seed give the same bits on every host.
 
 ## Seeds and replicates
 
@@ -149,7 +189,8 @@ A run which fails is an error of the kind `integration` with the flag `-1006` an
 | failure | message names |
 |---|---|
 | a propensity is negative (without `"negative_propensity": "reverse"`) or not finite | the reaction and the value |
-| a firing takes an amount below zero | the reaction, the species and the amounts |
+| a firing takes an amount below zero | the reaction, the species and the amounts in the units of the model, with a [system size](#system-size) also in particles; and whether the amount was a part of a particle or the kinetic law does not vanish with its reactant |
+| the sum of the propensities is not finite, or an amount times the system size is not | the values |
 | the run reaches `maximum_num_firings` | the count |
 
 A point of a batch which fails leaves the other points their results.
@@ -228,18 +269,22 @@ The model `testdata/models/immigration_death.xml` has the species `X`, which arr
 
 ### Command line
 
-`--method`, `--seed`, `--maximum-num-firings` and `--negative-propensity` of `sbmlsim-core simulate` replace the fields of the request:
+`--method`, `--seed`, `--maximum-num-firings`, `--negative-propensity` and `--system-size` of `sbmlsim-core simulate` replace the fields of the request:
 
 ```bash
 sbmlsim-core simulate testdata/models/immigration_death.xml request.json --method gillespie --seed 7
 sbmlsim-core simulate testdata/models/reversible_dose.xml request.json --method gillespie --negative-propensity reverse
+sbmlsim-core simulate testdata/models/immigration_death.xml request.json --method gillespie --system-size 100
 ```
 
 `sbmlsim-core replicates` runs an ensemble of a model on the threads of the machine and prints its replicates and firings per second ([Performance](#performance)):
 
 ```bash
 sbmlsim-core replicates testdata/models/immigration_death.xml --end 100 -n 20000
+sbmlsim-core replicates testdata/models/immigration_death.xml --end 100 -n 2000 --system-size 10
 ```
+
+With the system size 10 the model has the mean 63.2 of `X` at the time 10 as before and a tenth of the variance, at ten times the firings.
 
 ### Python
 
