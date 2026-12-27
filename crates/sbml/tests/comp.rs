@@ -630,3 +630,67 @@ fn a_submodel_of_a_submodel_does_not_inherit_from_the_model_which_contains_it() 
     assert_eq!(inner.substance_units, None);
     assert_eq!(compartment_units(&doc, "A__inner__c"), None);
 }
+
+const PLAIN: &str = r#"<comp:modelDefinition id="plain">
+  <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+  <listOfSpecies><species id="S" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+</comp:modelDefinition>"#;
+
+/// A model of the document with every attribute its elements inherit and one submodel.
+fn document_with_defaults(model_ref: &str) -> String {
+    format!(
+        r#"<model id="main" conversionFactor="cf" substanceUnits="mole" volumeUnits="litre" areaUnits="area" lengthUnits="metre" timeUnits="second" extentUnits="mole">
+  <listOfUnitDefinitions><unitDefinition id="area"><listOfUnits><unit kind="metre" exponent="2" scale="0" multiplier="1"/></listOfUnits></unitDefinition></listOfUnitDefinitions>
+  <listOfCompartments>
+    <compartment id="c" spatialDimensions="3" size="1" constant="true"/>
+    <compartment id="membrane" spatialDimensions="2" size="1" constant="true"/>
+  </listOfCompartments>
+  <listOfSpecies><species id="T" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+  <listOfParameters><parameter id="cf" value="4" constant="true"/></listOfParameters>
+  <comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="{model_ref}"/></comp:listOfSubmodels>
+</model>"#
+    )
+}
+
+#[test]
+fn an_element_of_a_submodel_does_not_take_an_attribute_of_the_model_of_the_document() {
+    let doc = read(&composed(&document_with_defaults("plain"), PLAIN)).unwrap();
+    // the model `plain` has no conversion factor and no units, and its elements stay so
+    let inner = species(&doc, "A__S");
+    assert_eq!(inner.conversion_factor, None);
+    assert_eq!(inner.substance_units, None);
+    assert_eq!(compartment_units(&doc, "A__c"), None);
+    // the elements of the model of the document carry the attributes it gave up
+    let own = species(&doc, "T");
+    assert_eq!(own.conversion_factor.as_deref(), Some("cf"));
+    assert_eq!(own.substance_units.as_deref(), Some("mole"));
+    assert_eq!(compartment_units(&doc, "c"), Some("litre"));
+    assert_eq!(doc.model.conversion_factor, None);
+    assert_eq!(doc.model.substance_units, None);
+    assert_eq!(doc.model.volume_units, None);
+    // no compartment of the submodel has two or one dimensions, and no element inherits the
+    // units of time and of extent
+    assert_eq!(doc.model.area_units.as_deref(), Some("area"));
+    assert_eq!(doc.model.length_units.as_deref(), Some("metre"));
+    assert_eq!(doc.model.time_units.as_deref(), Some("second"));
+    assert_eq!(doc.model.extent_units.as_deref(), Some("mole"));
+}
+
+#[test]
+fn the_model_of_the_document_keeps_the_attributes_no_element_of_a_submodel_takes() {
+    let doc = read(&composed(&document_with_defaults("inheriting"), INHERITING)).unwrap();
+    assert_eq!(doc.model.conversion_factor.as_deref(), Some("cf"));
+    assert_eq!(doc.model.substance_units.as_deref(), Some("mole"));
+    assert_eq!(doc.model.volume_units.as_deref(), Some("litre"));
+    assert_eq!(doc.model.area_units.as_deref(), Some("area"));
+    assert_eq!(doc.model.length_units.as_deref(), Some("metre"));
+    // its own elements are left as they were
+    let own = species(&doc, "T");
+    assert_eq!(own.conversion_factor, None);
+    assert_eq!(own.substance_units, None);
+    assert_eq!(compartment_units(&doc, "c"), None);
+    assert_eq!(
+        species(&doc, "A__S1").conversion_factor.as_deref(),
+        Some("A__cf")
+    );
+}

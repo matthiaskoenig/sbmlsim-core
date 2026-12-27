@@ -43,6 +43,11 @@
 //!   written on them: the conversion factor and the units of substance of a species, and the
 //!   units of a compartment of three, two or one dimensions. An element with a value of its
 //!   own keeps it, and an element of a submodel of the submodel inherits from its own model.
+//! - The model of the document keeps its attributes, but for those a species or a compartment
+//!   of a submodel would take which has no value from its own model. Such an attribute is
+//!   written on the species and compartments of the model of the document and removed from
+//!   it, so the element of the submodel stays without the value. libSBML lets the element take
+//!   the attribute instead. The units of time and of extent of the model are always kept.
 //!
 //! A reference names an element of a submodel by its id, its meta id, the id of a unit
 //! definition or a port of the submodel, and an element of a submodel of the submodel by a
@@ -217,6 +222,10 @@ impl El {
             .iter()
             .find(|a| a.ns.is_none() && a.name == name)
             .map(|a| a.value.as_str())
+    }
+
+    fn remove_attr(&mut self, name: &str) {
+        self.attrs.retain(|a| a.ns.is_some() || a.name != name);
     }
 
     fn set_attr(&mut self, name: &str, value: &str) {
@@ -720,6 +729,40 @@ fn inline_model_defaults(model: &mut El) {
             }
         }
     }
+}
+
+/// The attributes of a model its species and compartments inherit.
+const INHERITED: [&str; 5] = [
+    "conversionFactor",
+    "substanceUnits",
+    "volumeUnits",
+    "areaUnits",
+    "lengthUnits",
+];
+
+/// Whether a species or a compartment of a flattened submodel has no value of its own for an
+/// attribute of [`INHERITED`], so that it would take the one of the model it is merged into.
+/// The values of its own model are on its elements already, see [`inline_model_defaults`].
+fn takes_model_default(instance: &El, attribute: &str) -> bool {
+    let (list, own, dimensions) = match attribute {
+        "conversionFactor" => ("listOfSpecies", "conversionFactor", None),
+        "substanceUnits" => ("listOfSpecies", "substanceUnits", None),
+        "volumeUnits" => ("listOfCompartments", "units", Some(3.0)),
+        "areaUnits" => ("listOfCompartments", "units", Some(2.0)),
+        _ => ("listOfCompartments", "units", Some(1.0)),
+    };
+    instance
+        .elements()
+        .filter(|l| l.is_core(list))
+        .flat_map(El::elements)
+        .any(|e| {
+            e.attr(own).is_none()
+                && dimensions.is_none_or(|d| {
+                    e.attr("spatialDimensions")
+                        .and_then(|v| v.trim().parse::<f64>().ok())
+                        == Some(d)
+                })
+        })
 }
 
 /// The renaming of identifiers: of the elements of SBML (`SId`) and of the unit definitions.
@@ -1292,7 +1335,7 @@ impl Flattener<'_> {
             model.charge(remaining, self.prefix_bytes)?;
         }
         model.number(&mut self.next);
-        // the model of the document keeps its attributes, the model of a submodel loses them
+        // the model of a submodel loses its attributes, so its elements carry them
         if self.stack.len() > 1 {
             inline_model_defaults(model);
         }
@@ -1381,6 +1424,23 @@ impl Flattener<'_> {
             }
             scope.submodels.insert(sid, sub_scope);
             instances.push(instance);
+        }
+        // the model of the document keeps its attributes, but for those an element of a
+        // submodel would take which has no value from its own model: these are written on the
+        // elements of the model of the document and removed from it
+        if self.stack.len() == 1 {
+            let taken: Vec<&str> = INHERITED
+                .into_iter()
+                .filter(|a| {
+                    model.attr(a).is_some() && instances.iter().any(|i| takes_model_default(i, a))
+                })
+                .collect();
+            if !taken.is_empty() {
+                inline_model_defaults(model);
+                for attribute in taken {
+                    model.remove_attr(attribute);
+                }
+            }
         }
         for instance in instances {
             merge(model, instance, &self.core);
