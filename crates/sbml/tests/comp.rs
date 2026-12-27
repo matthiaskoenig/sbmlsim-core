@@ -536,3 +536,97 @@ fn a_replacement_of_another_class_is_refused() {
         .is_err()
     );
 }
+
+/// A model definition whose species and compartments inherit from its attributes.
+const INHERITING: &str = r#"<comp:modelDefinition id="inheriting" conversionFactor="cf" substanceUnits="amount" volumeUnits="litre" areaUnits="area" lengthUnits="metre">
+  <listOfUnitDefinitions>
+    <unitDefinition id="amount"><listOfUnits><unit kind="mole" exponent="1" scale="-3" multiplier="1"/></listOfUnits></unitDefinition>
+    <unitDefinition id="area"><listOfUnits><unit kind="metre" exponent="2" scale="0" multiplier="1"/></listOfUnits></unitDefinition>
+  </listOfUnitDefinitions>
+  <listOfCompartments>
+    <compartment id="c3" spatialDimensions="3" size="1" constant="true"/>
+    <compartment id="c2" spatialDimensions="2" size="1" constant="true"/>
+    <compartment id="c1" spatialDimensions="1" size="1" constant="true"/>
+    <compartment id="c0" spatialDimensions="0" constant="true"/>
+    <compartment id="own" spatialDimensions="3" size="1" units="item" constant="true"/>
+  </listOfCompartments>
+  <listOfSpecies>
+    <species id="S1" compartment="c3" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    <species id="S2" compartment="c3" initialAmount="1" substanceUnits="item" conversionFactor="own_cf" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+  </listOfSpecies>
+  <listOfParameters>
+    <parameter id="cf" value="4" constant="true"/>
+    <parameter id="own_cf" value="3" constant="true"/>
+  </listOfParameters>
+</comp:modelDefinition>"#;
+
+/// The model `plain` has no conversion factor and no units; `outer` has both and contains it.
+const NESTED: &str = r#"<comp:modelDefinition id="plain">
+  <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+  <listOfSpecies><species id="S" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+</comp:modelDefinition>
+<comp:modelDefinition id="outer" conversionFactor="cf" substanceUnits="mole" volumeUnits="litre">
+  <listOfCompartments><compartment id="c" spatialDimensions="3" size="1" constant="true"/></listOfCompartments>
+  <listOfSpecies><species id="S" compartment="c" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+  <listOfParameters><parameter id="cf" value="4" constant="true"/></listOfParameters>
+  <comp:listOfSubmodels><comp:submodel comp:id="inner" comp:modelRef="plain"/></comp:listOfSubmodels>
+</comp:modelDefinition>"#;
+
+fn species<'a>(doc: &'a Document, id: &str) -> &'a sbmlsim_sbml::Species {
+    doc.model
+        .species
+        .iter()
+        .find(|s| s.id == id)
+        .unwrap_or_else(|| panic!("no species {id}"))
+}
+
+fn compartment_units<'a>(doc: &'a Document, id: &str) -> Option<&'a str> {
+    doc.model
+        .compartments
+        .iter()
+        .find(|c| c.id == id)
+        .unwrap_or_else(|| panic!("no compartment {id}"))
+        .units
+        .as_deref()
+}
+
+#[test]
+fn the_elements_of_a_submodel_keep_what_they_inherit_from_its_model() {
+    let xml = composed(
+        r#"<model id="main"><comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="inheriting"/></comp:listOfSubmodels></model>"#,
+        INHERITING,
+    );
+    let doc = read(&xml).unwrap();
+    // the inherited references name the renamed elements of the submodel
+    let s1 = species(&doc, "A__S1");
+    assert_eq!(s1.conversion_factor.as_deref(), Some("A__cf"));
+    assert_eq!(s1.substance_units.as_deref(), Some("A__amount"));
+    // a value of the element itself is kept
+    let s2 = species(&doc, "A__S2");
+    assert_eq!(s2.conversion_factor.as_deref(), Some("A__own_cf"));
+    assert_eq!(s2.substance_units.as_deref(), Some("item"));
+    // the units of a compartment are the ones of the model for its dimensions
+    assert_eq!(compartment_units(&doc, "A__c3"), Some("litre"));
+    assert_eq!(compartment_units(&doc, "A__c2"), Some("A__area"));
+    assert_eq!(compartment_units(&doc, "A__c1"), Some("metre"));
+    assert_eq!(compartment_units(&doc, "A__c0"), None);
+    assert_eq!(compartment_units(&doc, "A__own"), Some("item"));
+}
+
+#[test]
+fn a_submodel_of_a_submodel_does_not_inherit_from_the_model_which_contains_it() {
+    let xml = composed(
+        r#"<model id="main"><comp:listOfSubmodels><comp:submodel comp:id="A" comp:modelRef="outer"/></comp:listOfSubmodels></model>"#,
+        NESTED,
+    );
+    let doc = read(&xml).unwrap();
+    let own = species(&doc, "A__S");
+    assert_eq!(own.conversion_factor.as_deref(), Some("A__cf"));
+    assert_eq!(own.substance_units.as_deref(), Some("mole"));
+    assert_eq!(compartment_units(&doc, "A__c"), Some("litre"));
+    // the model `plain` of the inner submodel has no conversion factor and no units
+    let inner = species(&doc, "A__inner__S");
+    assert_eq!(inner.conversion_factor, None);
+    assert_eq!(inner.substance_units, None);
+    assert_eq!(compartment_units(&doc, "A__inner__c"), None);
+}

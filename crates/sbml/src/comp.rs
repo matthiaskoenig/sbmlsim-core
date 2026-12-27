@@ -38,8 +38,11 @@
 //!   reaction of it which replaces one of the submodel is read as it is, or converted by the
 //!   `comp:conversionFactor` of its replacement (the cases 01178 to 01183 of the SBML Test
 //!   Suite).
-//! - The model conversion factor of a submodel becomes the conversion factor of its species
-//!   which have none of their own.
+//! - The flattened model has the attributes of the model of the document only. What the
+//!   species and compartments of a submodel inherit from the attributes of its model is
+//!   written on them: the conversion factor and the units of substance of a species, and the
+//!   units of a compartment of three, two or one dimensions. An element with a value of its
+//!   own keeps it, and an element of a submodel of the submodel inherits from its own model.
 //!
 //! A reference names an element of a submodel by its id, its meta id, the id of a unit
 //! definition or a port of the submodel, and an element of a submodel of the submodel by a
@@ -671,6 +674,54 @@ impl Scope {
     }
 }
 
+/// Writes the values the species and compartments of a model inherit from its attributes on
+/// the elements: the conversion factor and the units of substance of a species, and the units
+/// of a compartment of three, two or one dimensions. The flattened model has the attributes of
+/// the model of the document only, so the elements of a submodel carry what they inherited. It
+/// is called before the submodels of the model are merged into it, whose elements inherit from
+/// their own model, and before the renaming, which renames the references on the elements.
+fn inline_model_defaults(model: &mut El) {
+    let default = |name: &str| model.attr(name).map(str::to_string);
+    let factor = default("conversionFactor");
+    let substance = default("substanceUnits");
+    let sizes = [
+        (1.0, default("lengthUnits")),
+        (2.0, default("areaUnits")),
+        (3.0, default("volumeUnits")),
+    ];
+    for list in model.elements_mut() {
+        if list.is_core("listOfSpecies") {
+            for species in list.elements_mut().filter(|e| e.is_core("species")) {
+                for (name, value) in [
+                    ("conversionFactor", &factor),
+                    ("substanceUnits", &substance),
+                ] {
+                    if let Some(value) = value
+                        && species.attr(name).is_none()
+                    {
+                        species.set_attr(name, value);
+                    }
+                }
+            }
+        } else if list.is_core("listOfCompartments") {
+            for compartment in list.elements_mut().filter(|e| e.is_core("compartment")) {
+                let dimensions = compartment
+                    .attr("spatialDimensions")
+                    .and_then(|d| d.trim().parse::<f64>().ok());
+                let units = sizes
+                    .iter()
+                    .find(|(d, _)| Some(*d) == dimensions)
+                    .and_then(|(_, units)| units.as_deref());
+                if let Some(units) = units
+                    && compartment.attr("units").is_none()
+                {
+                    compartment.set_attr("units", units);
+                }
+            }
+        }
+    }
+}
+
 /// The renaming of identifiers: of the elements of SBML (`SId`) and of the unit definitions.
 #[derive(Default)]
 struct Renaming {
@@ -1241,6 +1292,10 @@ impl Flattener<'_> {
             model.charge(remaining, self.prefix_bytes)?;
         }
         model.number(&mut self.next);
+        // the model of the document keeps its attributes, the model of a submodel loses them
+        if self.stack.len() > 1 {
+            inline_model_defaults(model);
+        }
         let mut scope = Scope::of(model);
 
         let submodels: Vec<El> = model
@@ -1319,19 +1374,6 @@ impl Flattener<'_> {
                 conversions.push((items, time.map(str::to_string), extent.map(str::to_string)));
             }
 
-            // the conversion factor of the model of the submodel is the one of its species
-            if let Some(factor) = instance.attr("conversionFactor").map(str::to_string) {
-                for list in instance
-                    .elements_mut()
-                    .filter(|e| e.is_core("listOfSpecies"))
-                {
-                    for species in list.elements_mut().filter(|e| e.is_core("species")) {
-                        if species.attr("conversionFactor").is_none() {
-                            species.set_attr("conversionFactor", &factor);
-                        }
-                    }
-                }
-            }
             if let Some(metaid) = submodel.attr("metaid") {
                 scope
                     .submodel_metaids
