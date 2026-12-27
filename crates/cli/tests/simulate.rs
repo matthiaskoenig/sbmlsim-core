@@ -111,14 +111,25 @@ fn errors_are_reported() {
     assert_eq!(output.status.code(), Some(2));
 }
 
+/// The request of the decay model for `X` as a file. The tests run at once, each in a
+/// process of its own, and all read this one file: it is written beside and moved into its
+/// place, so that no test reads a file another one has emptied to write it again.
+fn immigration_death_request() -> PathBuf {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let request = tmp.join("immigration-death.json");
+    let written = tmp.join(format!("immigration-death.{}.json", std::process::id()));
+    let text = std::fs::read_to_string(model_dir().join("request.json")).unwrap();
+    std::fs::write(&written, text.replace("\"y\"", "\"X\"")).unwrap();
+    std::fs::rename(&written, &request).unwrap();
+    request
+}
+
 /// Runs `simulate` on the immigration and death of `X` (`testdata/models`) with the request of
 /// the decay model for `X` and the arguments `args`.
 fn simulate_immigration_death(args: &[&str]) -> Output {
     let sbml =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/models/immigration_death.xml");
-    let request = Path::new(env!("CARGO_TARGET_TMPDIR")).join("immigration-death.json");
-    let text = std::fs::read_to_string(model_dir().join("request.json")).unwrap();
-    std::fs::write(&request, text.replace("\"y\"", "\"X\"")).unwrap();
+    let request = immigration_death_request();
     let mut all = vec!["simulate".as_ref(), sbml.as_os_str(), request.as_os_str()];
     all.extend(args.iter().map(std::ffi::OsStr::new));
     run(&all)
@@ -569,7 +580,7 @@ fn simulate_counts_the_particles_of_a_system_size() {
             dir.as_os_str(),
         ]);
         assert!(compiled.status.success(), "{compiled:?}");
-        let request = tmp.join("immigration-death.json");
+        let request = immigration_death_request();
         let mut args = vec!["simulate".as_ref(), "--browser".as_ref(), dir.as_os_str()];
         args.push(request.as_os_str());
         args.extend(
