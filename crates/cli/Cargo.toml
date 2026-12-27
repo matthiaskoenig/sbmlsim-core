@@ -48,7 +48,7 @@ serde_json.workspace = true
 toml = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
-wasmparser = "0.263"
+wasmparser = "0.264"
 
 [lib]
 name = "sbmlsim_cli"

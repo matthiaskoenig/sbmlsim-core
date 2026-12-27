@@ -968,7 +968,10 @@ fn native_c_instances_keep_their_private_library_and_prepared_identity() {
     assert_ne!(path, other.native_c_provenance().unwrap().library_path);
     assert_eq!(
         info.library_sha256,
-        format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()))
+        Sha256::digest(std::fs::read(&path).unwrap())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
     );
     assert!(model.instantiate().is_err());
     let req = request(2.0, 20, &["time", "y"]);

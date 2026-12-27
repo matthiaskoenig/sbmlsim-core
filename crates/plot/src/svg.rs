@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use charton::coordinate::Rect;
 use charton::core::layer::{
     CircleConfig, GradientRectConfig, LineConfig, PathConfig, PathTopology, RectConfig,
-    RenderBackend, TextConfig,
+    RenderBackend, ShapeRun, ShapeTemplate, TextConfig,
 };
 use charton::core::semantic::{AxisKind, Element as ChartonElement, Group, Role};
 use charton::error::ChartonError;
@@ -122,13 +122,14 @@ fn current_channel() -> f32 {
 }
 
 /// The colour of Charton of a colour of the spec: `#rrggbb` as Charton parses it, and
-/// `currentColor` as the colour [`color`] writes back as `currentColor`.
+/// `currentColor` as the colour [`color`] writes back as `currentColor`. A colour Charton does
+/// not parse is opaque black, which Charton itself drew for it up to 0.9.2.
 pub(crate) fn single(css: &str) -> SingleColor {
     if css == crate::colors::CURRENT_COLOR {
         let c = f64::from(current_channel());
         SingleColor::from_rgba(c, c, c, 1.0)
     } else {
-        SingleColor::new(css)
+        SingleColor::new(css).unwrap_or_else(|_| SingleColor::from_rgba(0.0, 0.0, 0.0, 1.0))
     }
 }
 
@@ -1333,6 +1334,39 @@ fn finite(values: &[f32]) -> bool {
 }
 
 impl RenderBackend for PlotWriter<'_> {
+    /// The copies of a shape Charton hands over as one run (since Charton 0.10.0): each is
+    /// written as the circle or the path it is, in the order of the run, so the SVG of a
+    /// figure is the one of the copies drawn one by one.
+    fn draw_shape_run(&mut self, run: &ShapeRun<'_>) {
+        for item in run.items {
+            match run.template {
+                ShapeTemplate::Circle => self.draw_circle(CircleConfig {
+                    x: item.x,
+                    y: item.y,
+                    radius: item.scale,
+                    fill: run.fill,
+                    stroke: run.stroke,
+                    stroke_width: run.stroke_width,
+                    opacity: run.opacity,
+                }),
+                ShapeTemplate::Path {
+                    subpaths, topology, ..
+                } => self.draw_path(PathConfig {
+                    subpaths: subpaths
+                        .iter()
+                        .map(|ring| ring.iter().map(|&(x, y)| item.place(x, y)).collect())
+                        .collect(),
+                    fill: run.fill,
+                    stroke: run.stroke,
+                    stroke_width: run.stroke_width,
+                    opacity: run.opacity,
+                    dash: Vec::new(),
+                    topology,
+                }),
+            }
+        }
+    }
+
     fn draw_circle(&mut self, c: CircleConfig) {
         if self.suppressed() || !finite(&[c.x, c.y, c.radius]) {
             return;
@@ -1826,7 +1860,7 @@ pub(crate) struct PanelProbe {
 }
 
 impl RenderBackend for PanelProbe {
-    fn draw_circle(&mut self, _: CircleConfig) {}
+    fn draw_shape_run(&mut self, _: &ShapeRun<'_>) {}
     fn draw_rect(&mut self, _: RectConfig) {}
     fn draw_path(&mut self, _: PathConfig) {}
     fn draw_text(&mut self, _: TextConfig) -> Result<(), ChartonError> {

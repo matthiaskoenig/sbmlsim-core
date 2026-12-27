@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 env:
-  MATURIN: "maturin[zig]==1.16.0"
+  MATURIN: "maturin[zig]==1.17.1"
 
 jobs:
   platforms:
@@ -123,7 +123,7 @@ jobs:
       # a uv cache of its own: on ubuntu-latest the key of setup-uv is the one of the jobs of ci,
       # one of which saved it first and nearly empty, so maturin and zig were downloaded every run
       - id: uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: wheel-${{ matrix.name }}
           save-cache: ${{ github.ref == 'refs/heads/develop' }}

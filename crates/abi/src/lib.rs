@@ -1045,6 +1045,32 @@ pub struct EventInfo {
     pub draws: Vec<String>,
 }
 
+/// The error of a simulation.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum EngineError {
+    /// The request or the description is invalid.
+    #[error("invalid request: {0}")]
+    Request(String),
+    /// CVODE failed: its return flag, the time it reached and the message of its last error.
+    #[error("integration failed at t = {time} (flag {flag}): {message}")]
+    Integration {
+        /// The return flag of CVODE.
+        flag: i32,
+        /// The time CVODE reached.
+        time: f64,
+        /// The message of the last error SUNDIALS reported.
+        message: String,
+    },
+    /// The engine does not simulate this yet.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    /// The engine failed in itself: a panic of `engine.wasm`, a trap of its instance (also one
+    /// of the model it calls) or a failure of the host around it. The host does not use such an
+    /// instance again. Native callback failures are contained and reported here too.
+    #[error("internal error of the engine: {0}")]
+    Internal(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1364,30 +1390,4 @@ mod tests {
         let back: ModelDescription = serde_json::from_str(&json).unwrap();
         assert_eq!(driven, back);
     }
-}
-
-/// The error of a simulation.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
-pub enum EngineError {
-    /// The request or the description is invalid.
-    #[error("invalid request: {0}")]
-    Request(String),
-    /// CVODE failed: its return flag, the time it reached and the message of its last error.
-    #[error("integration failed at t = {time} (flag {flag}): {message}")]
-    Integration {
-        /// The return flag of CVODE.
-        flag: i32,
-        /// The time CVODE reached.
-        time: f64,
-        /// The message of the last error SUNDIALS reported.
-        message: String,
-    },
-    /// The engine does not simulate this yet.
-    #[error("unsupported: {0}")]
-    Unsupported(String),
-    /// The engine failed in itself: a panic of `engine.wasm`, a trap of its instance (also one
-    /// of the model it calls) or a failure of the host around it. The host does not use such an
-    /// instance again. Native callback failures are contained and reported here too.
-    #[error("internal error of the engine: {0}")]
-    Internal(String),
 }

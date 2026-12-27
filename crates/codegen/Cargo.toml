@@ -14,7 +14,7 @@ sbmlsim-abi = { path = "../abi" }
 sbmlsim-ir = { path = "../ir" }
 # the kernels of the sparse LU of the solver in the module (lu_kernel.rs)
 sbmlsim-sparse-lu = { path = "../sparse-lu" }
-wasm-encoder = { version = "0.263", default-features = false, features = ["std"] }
+wasm-encoder = { version = "0.264", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # the QFunction of the C target and the stepper of the engine, which the tests of the batched
@@ -24,6 +24,6 @@ sbmlsim-engine = { path = "../engine" }
 sbmlsim-mathlib = { path = "../mathlib" }
 sbmlsim-sbml = { path = "../sbml" }
 serde_json.workspace = true
-wasmparser = "0.263"
+wasmparser = "0.264"
 # runs the batched kernel in the tests, with the functions of mathlib natively
-wasmtime = { version = "51.0.1", default-features = false, features = ["std", "runtime", "cranelift"] }
+wasmtime = { version = "52.0.1", default-features = false, features = ["std", "runtime", "cranelift"] }

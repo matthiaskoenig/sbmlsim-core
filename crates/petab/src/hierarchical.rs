@@ -144,9 +144,9 @@ impl Linear {
             }
         };
         Ok(Linear {
-            scaled: self.scaled.map(&scale),
+            scaled: self.scaled.map(scale),
             offset,
-            rest: self.rest.map(&scale),
+            rest: self.rest.map(scale),
         })
     }
 }

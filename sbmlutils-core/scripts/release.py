@@ -44,7 +44,7 @@ def main() -> None:
         if 'id="portable"' not in json.loads(run(str(binary), data=request))["result"]:
             raise ValueError("Unexpected CLI output")
 
-        maturin = ("uvx", "maturin==1.16.0")
+        maturin = ("uvx", "maturin==1.17.1")
         run(*maturin, "sdist", "-o", str(stage))
         # Build the actual wheel from the source archive, without adjoining
         # repositories, submodules, links or paths to the development tree.
