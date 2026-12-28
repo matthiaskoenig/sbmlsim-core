@@ -210,6 +210,59 @@ fn the_likelihood_reads_the_value_of_the_estimated_noise_parameter() {
 }
 
 #[test]
+fn noise_probes_share_the_solve_but_preserve_every_likelihood_row() {
+    use sbmlsim_fitproblem::analyses::{Of, Source};
+    let (document, models) = document();
+    let built = build(&document, &models).unwrap();
+    let analyses = Analyses::new(&document, &built).unwrap();
+    let mut engines = Engines::new(&analyses, loaded(&built.cost), None, Some(2), None);
+    let points: Vec<_> = [
+        (0.23_f64, 0.1_f64),
+        (0.25, 0.4),
+        (0.23, 0.2),
+        (0.23, 0.100001),
+    ]
+    .iter()
+    .map(|(rate, sigma)| analyses.engine_point(&[rate.log10(), sigma.log10()]))
+    .collect();
+    let individual = points
+        .iter()
+        .map(|point| {
+            engines
+                .residuals(Of::Cost, std::slice::from_ref(point))
+                .unwrap()
+                .remove(0)
+        })
+        .collect::<Vec<_>>();
+    let before = engines.parallel_cost().unwrap().simulations();
+    let together = engines.residuals(Of::Cost, &points).unwrap();
+    let count = engines.parallel_cost().unwrap().simulations() - before;
+    assert_eq!(count, 2 * built.cost.request.conditions.len() as u64);
+    for (a, b) in together.iter().zip(&individual) {
+        assert_eq!(a.failed, b.failed);
+        assert_eq!(a.values, b.values);
+    }
+}
+
+#[test]
+fn an_unrecognized_scale_keeps_independent_integrations() {
+    use sbmlsim_fitproblem::analyses::{Of, Source};
+    let (document, models) = document_with(|doc| {
+        doc["mappings"][0]["noise"]["formula"] = json!("sqrt(sd^2 + exp(sigma_s)^2)");
+    });
+    let built = build(&document, &models).unwrap();
+    let analyses = Analyses::new(&document, &built).unwrap();
+    let mut engines = Engines::new(&analyses, loaded(&built.cost), None, Some(2), None);
+    let points = [0.1_f64, 0.2].map(|s| analyses.engine_point(&[RATE.log10(), s.log10()]));
+    let evaluated = engines.residuals(Of::Cost, &points).unwrap();
+    assert_ne!(evaluated[0].values, evaluated[1].values);
+    assert_eq!(
+        engines.parallel_cost().unwrap().simulations(),
+        2 * built.cost.request.conditions.len() as u64
+    );
+}
+
+#[test]
 fn a_fit_recovers_the_shared_noise_of_synthetic_data() {
     let (document, models) = document();
     let options: FitOptions = serde_json::from_value(json!({"seed": 7, "size": 3})).unwrap();

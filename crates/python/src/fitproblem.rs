@@ -690,6 +690,21 @@ impl DocumentProblemPy {
             .map_err(|error| PyRuntimeError::new_err(format!("the curves: {error}")))
     }
 
+    /// One row of IPRED per draw in parameter units, and the failure flags.
+    fn draw_predictions<'py>(
+        &self,
+        py: Python<'py>,
+        draws: Vec<Vec<f64>>,
+    ) -> PyResult<(Bound<'py, numpy::PyArray2<f64>>, Vec<bool>)> {
+        let rows = py
+            .detach(|| self.problem.draw_predictions(&draws))
+            .map_err(fitproblem_error)?;
+        let width = rows.first().map_or(0, |r| r.values.len());
+        let failed = rows.iter().map(|row| row.failed).collect();
+        let values = rows.into_iter().flat_map(|row| row.values).collect();
+        Ok((Self::matrix(py, values, draws.len(), width)?, failed))
+    }
+
     /// The predictions of subjects, one batch of the engine: per subject the values of the
     /// parameters in their units and the factors of `targets` in their order, of the mappings
     /// `indices` (every evaluated mapping without); per subject and mapping of the document its

@@ -106,6 +106,8 @@ pub use problem::{
     LN_2PI_HALF, Likelihood, Linearized, NoiseKind, Observe, Opening, Parameter, Pinned, Prior,
     PriorKind, Problem, Scale, Simulation, Stencil, Term, log_density_derivative, with_values,
 };
+#[cfg(feature = "native")]
+pub use problem::{NoiseScale, StaticNoise};
 pub use reduction::{
     FormulaArgument, FormulaReduction, HostReduction, Interpolation, MIN_PADDED_LENGTH, PK_STEP,
     PkReduction, Reduction,

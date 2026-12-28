@@ -24,6 +24,21 @@ use crate::derive::NO_DERIVE;
 use crate::loss::ResidualLoss;
 use crate::reduction::{Column, Reduction};
 
+/// A time-independent selection evaluated at the full, linear parameter vector.
+#[cfg(feature = "native")]
+pub type NoiseScale = Box<dyn Fn(&[f64]) -> f64 + Send + Sync>;
+
+/// A document's proof that some fitted parameters affect only static noise columns.
+/// The parameters are fresh constants in the compiled model. The selection indices
+/// and functions are given in condition order, on the full vector including fixed slots.
+#[cfg(feature = "native")]
+pub struct StaticNoise {
+    /// Positions of the fitted noise scales.
+    pub parameters: Vec<usize>,
+    /// For each condition, the columns to recompute after a noise-only perturbation.
+    pub columns: Vec<Vec<(usize, NoiseScale)>>,
+}
+
 /// The residual of a point whose simulation failed, the one sbmlsim scores a failed
 /// evaluation with (`LIKELIHOOD_FAILURE_RESIDUAL`): a large finite number, so that the step
 /// of an optimizer which reaches it is rejected and the fit goes on, where an infinite
@@ -2499,6 +2514,8 @@ pub type Observe = dyn Fn(&HostObservables) -> Result<HostObserved, String> + Se
 /// are resolved once as well: an evaluation is one fan out of the conditions and the
 /// arithmetic of the residuals, see [`Problem::residuals`].
 pub struct Problem {
+    #[cfg(feature = "native")]
+    noise: Option<Arc<StaticNoise>>,
     /// The parameters an optimizer searches, which are the ones of the fit without the ones
     /// a profile holds at a value ([`Problem::fixing`]).
     free: Vec<Parameter>,
@@ -3136,6 +3153,8 @@ impl Opening {
         // priors, whatever the priors are
         n_residuals += priors.n_rows();
         let problem = Problem {
+            #[cfg(feature = "native")]
+            noise: None,
             slots: (0..parameters.len())
                 .map(|at| Slot::Free {
                     at,
@@ -3466,6 +3485,8 @@ impl Problem {
             })
             .collect();
         Ok(Problem {
+            #[cfg(feature = "native")]
+            noise: self.noise.clone(),
             free,
             slots,
             points: self.points.clone(),
@@ -3906,17 +3927,7 @@ impl Problem {
     #[cfg(feature = "native")]
     pub fn residuals_failed(&self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, FitError> {
         let values: Vec<Vec<f64>> = points.iter().map(|x| self.values(x)).collect();
-        let mut shots: Vec<Shot<'_>> = Vec::with_capacity(values.len() * self.points.len());
-        for values in &values {
-            for (condition, point) in self.points.iter().enumerate() {
-                shots.push(Shot {
-                    point,
-                    condition,
-                    values,
-                });
-            }
-        }
-        let outputs = self.run(&shots)?;
+        let outputs = self.simulate_points(&values)?;
         let conditions = self.points.len();
         let evaluations: Vec<Evaluation<'_>> = values
             .iter()
@@ -3937,6 +3948,101 @@ impl Problem {
             .into_iter()
             .zip(failed)
             .collect())
+    }
+
+    /// Attach the document's static noise plan. Only the builder of the compiled
+    /// model can certify that its noise constants have no other effect. Host-derived
+    /// targets and stochastic, pinned or indirect inputs keep the ordinary path.
+    #[cfg(feature = "native")]
+    #[must_use]
+    pub fn with_static_noise(mut self, plan: Option<StaticNoise>) -> Self {
+        self.noise = plan
+            .filter(|plan| {
+                let noise = |i| plan.parameters.contains(&i);
+                !plan.parameters.is_empty()
+                    && plan.parameters.iter().all(|i| *i < self.slots.len())
+                    && plan.columns.len() == self.points.len()
+                    && self.points.iter().zip(&plan.columns).all(|(p, columns)| {
+                        p.derive.is_empty()
+                            && p.request.seed.is_none()
+                            && columns.iter().all(|(i, _)| *i < p.request.selections.len())
+                            && !p.pinned.iter().any(|pin| noise(pin.parameter))
+                            && !p.derived.iter().any(|d| {
+                                d.terms.iter().any(|t| noise(t.parameter))
+                                    || d.form
+                                        .as_ref()
+                                        .is_some_and(|f| f.parameters().iter().any(|&i| noise(i)))
+                            })
+                    })
+            })
+            .map(Arc::new);
+        self
+    }
+
+    /// A finite-difference batch contains several vectors at exactly the same
+    /// physical inputs. Resolve those columns on the worker holding the table.
+    /// No timecourse survives its integration and no state carries between calls.
+    #[cfg(feature = "native")]
+    fn simulate_points(&self, values: &[Vec<f64>]) -> Result<Vec<Option<Vec<f64>>>, FitError> {
+        let n = self.points.len();
+        let shots = |i: usize| {
+            self.points
+                .iter()
+                .enumerate()
+                .map(move |(condition, point)| Shot {
+                    point,
+                    condition,
+                    values: &values[i],
+                })
+        };
+        // Keep arbitrary large batches (e.g. evolutionary populations) linear.
+        if let Some(plan) = &self.noise
+            && (2..=self.slots.len() * 2 + 1).contains(&values.len())
+        {
+            let inputs: Vec<_> = (0..self.slots.len())
+                .filter(|i| !plan.parameters.contains(i))
+                .collect();
+            let mut groups: Vec<Vec<usize>> = Vec::new();
+            for (i, row) in values.iter().enumerate() {
+                if let Some(group) = groups.iter_mut().find(|g| {
+                    inputs
+                        .iter()
+                        .all(|&j| row[j].to_bits() == values[g[0]][j].to_bits())
+                }) {
+                    group.push(i);
+                } else {
+                    groups.push(vec![i]);
+                }
+            }
+            if groups.len() < values.len() {
+                let jobs: Vec<_> = groups.iter().flat_map(|g| shots(g[0])).collect();
+                let outputs = self.run_reduced(&jobs, |job, point, mut table| {
+                    let mut results = Vec::new();
+                    for (at, &i) in groups[job / n].iter().enumerate() {
+                        if at != 0 {
+                            for (column, scale) in &plan.columns[job % n] {
+                                let sigma = scale(&values[i]);
+                                for row in table.values.chunks_exact_mut(table.columns.len()) {
+                                    row[*column] = sigma;
+                                }
+                            }
+                        }
+                        results.push(point.residuals(&table)?);
+                    }
+                    Ok(results)
+                })?;
+                let mut ordered = vec![None; n * values.len()];
+                for (j, result) in outputs.into_iter().enumerate() {
+                    if let Some(rows) = result {
+                        for (&i, row) in groups[j / n].iter().zip(rows) {
+                            ordered[i * n + j % n] = Some(row);
+                        }
+                    }
+                }
+                return Ok(ordered);
+            }
+        }
+        self.run(&(0..values.len()).flat_map(shots).collect::<Vec<_>>())
     }
 
     /// The residuals of evaluations, the values of the varying targets of every one and the
@@ -4946,17 +5052,7 @@ impl Problem {
     #[cfg(feature = "native")]
     fn jacobian_of_differences(&self, x: &[f64]) -> Result<(Vec<f64>, Vec<f64>, bool), FitError> {
         let (steps, moved) = self.differences(x);
-        let mut shots: Vec<Shot<'_>> = Vec::with_capacity(moved.len() * self.points.len());
-        for values in &moved {
-            for (condition, point) in self.points.iter().enumerate() {
-                shots.push(Shot {
-                    point,
-                    condition,
-                    values,
-                });
-            }
-        }
-        let outputs = self.run(&shots)?;
+        let outputs = self.simulate_points(&moved)?;
         // the residuals of the base point and of every column of the difference, one after
         // the other: the points of a column are the conditions of one evaluation
         let evaluations: Vec<Evaluation<'_>> = moved
@@ -5029,14 +5125,24 @@ impl Problem {
     /// is an error of the fit.
     #[cfg(feature = "native")]
     fn run(&self, shots: &[Shot<'_>]) -> Result<Vec<Option<Vec<f64>>>, FitError> {
+        self.run_reduced(shots, |_, point, table| point.residuals(&table))
+    }
+
+    #[cfg(feature = "native")]
+    fn run_reduced<T: Send>(
+        &self,
+        shots: &[Shot<'_>],
+        reduce: impl Fn(usize, &Point, SimulationResult) -> Result<T, EngineError> + Sync,
+    ) -> Result<Vec<Option<T>>, FitError> {
         // the values the host derives for the shots of conditions with targets of the host,
         // one question for the whole batch; a shot whose values the host failed to derive is
         // not simulated and fails as a failed integration
         let host = self.derived_of(shots)?;
-        let simulated: Vec<(&Shot<'_>, &[f64])> = shots
+        let simulated: Vec<(usize, &Shot<'_>, &[f64])> = shots
             .iter()
             .zip(&host)
-            .filter_map(|(shot, host)| host.as_deref().map(|host| (shot, host)))
+            .enumerate()
+            .filter_map(|(i, (shot, host))| host.as_deref().map(|host| (i, shot, host)))
             .collect();
         self.simulations
             .fetch_add(simulated.len() as u64, Ordering::Relaxed);
@@ -5044,8 +5150,8 @@ impl Problem {
             .workers()?
             .map_at(
                 &simulated,
-                |(shot, _)| shot.point.model,
-                |instance, (shot, host)| {
+                |(_, shot, _)| shot.point.model,
+                |instance, (i, shot, host)| {
                     let Some(prepared) = &shot.point.prepared else {
                         return Err(EngineError::Internal(
                             "a condition of the fit is not prepared on the batch".to_string(),
@@ -5053,7 +5159,7 @@ impl Problem {
                     };
                     let values = shot.point.values(shot.values, host);
                     let table = instance.simulate_prepared(prepared, &values)?;
-                    shot.point.residuals(&table)
+                    reduce(*i, shot.point, table)
                 },
             )
             .into_iter();

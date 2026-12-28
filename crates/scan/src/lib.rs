@@ -217,6 +217,11 @@ pub struct Scan {
     /// The evaluation of the observables of the chunk which ran, and the failures of its
     /// points before it (by their flat index).
     observing: Option<(Observation, Vec<(usize, String)>)>,
+    /// Fixed-grid timecourses, streamed into the final variable buffers per chunk.
+    /// Ragged results need the longest row before they can be laid out.
+    grid_values: Vec<Vec<f64>>,
+    /// Earliest displayed time for plain, adaptive timecourses, in the model unit.
+    retain_from: Option<f64>,
     /// The outcome of every point of the block, by its position in the block.
     outcomes: Vec<Option<Result<PointOutput, String>>>,
     /// The first failed point in the order of the scan of a scan of `on_error: raise` and its
@@ -407,6 +412,8 @@ impl Scan {
         let chunks = expanded.chunks(&block, CORE_MAX_CHUNK);
         Ok(Scan {
             outcomes: vec![None; block.len()],
+            grid_values: Vec::new(),
+            retain_from: None,
             request,
             models: infos,
             keys,
@@ -446,6 +453,29 @@ impl Scan {
     /// The flat indices of the points which run.
     pub fn block(&self) -> Range<usize> {
         self.block.clone()
+    }
+
+    /// Keep a suffix of plain adaptive timecourses for a report, including
+    /// the preceding sample for interpolation. This never changes the solver
+    /// requests. Explicit grids and observables still receive complete data.
+    ///
+    /// # Errors
+    ///
+    /// A nonfinite bound, incompatible time unit or an already started scan.
+    pub fn retain_from(&mut self, time: f64, unit: &str) -> Result<(), ScanError> {
+        if self.next != 0 || self.folds.is_some() || self.observing.is_some() {
+            return Err(ScanError::request(
+                "Set the report interval before the first round.",
+            ));
+        }
+        let start = time * assemble::time_factor(unit, &self.models[0])?;
+        if !start.is_finite() {
+            return Err(ScanError::request("The report start must be finite."));
+        }
+        if self.grid.is_none() && self.request.observables.is_empty() {
+            self.retain_from = Some(start);
+        }
+        Ok(())
     }
 
     /// The plan of a point of the scan, by its flat index.
@@ -586,7 +616,12 @@ impl Scan {
             // the point of the flat index `index` draws from the child seed of its index, the
             // same in every request of its fold
             request.seed = self.request.seed.map(|seed| child_seed(seed, index as u64));
-            folds.push(Ok(Fold::new(plan.clone(), request, &self.models[m])?));
+            folds.push(Ok(Fold::new(
+                plan.clone(),
+                request,
+                &self.models[m],
+                self.retain_from,
+            )?));
             plans.push(plan);
         }
         Ok((plans, folds))
@@ -668,9 +703,9 @@ impl Scan {
         answers: Vec<Result<SimulationResult, PointError>>,
     ) -> Result<(), ScanError> {
         let mut outcomes = Vec::with_capacity(answers.len());
-        let folds = self.folds.as_ref().expect("a round of points has folds");
+        let folds = self.folds.as_mut().expect("a round of points has folds");
         for (&position, answer) in positions.iter().zip(answers) {
-            let outcome = match (answer, &folds[position]) {
+            let outcome = match (answer, &mut folds[position]) {
                 // the rows of the segments of a chain come first
                 (Ok(output), Ok(fold)) => fold.output(output),
                 (Ok(output), Err(_)) => Ok(output),
@@ -704,6 +739,27 @@ impl Scan {
             match outcome {
                 Err(text) => failures.push((index, text)),
                 Ok(output) => {
+                    // A plain scan returns the same ordered columns at every point.
+                    // Bypass the per-point map and transpose only the kept fields.
+                    if !self.graph.observes()
+                        && output.columns == self.selections
+                        && self.graph.keep == output.columns[1..]
+                    {
+                        let width = output.columns.len();
+                        let mut rows = Vec::with_capacity(width);
+                        for j in 0..width {
+                            let mut row: Vec<f64> =
+                                output.values.chunks_exact(width).map(|r| r[j]).collect();
+                            if j == 0 && plan.time_shift != 0.0 {
+                                for t in &mut row {
+                                    *t += plan.time_shift;
+                                }
+                            }
+                            rows.push(row);
+                        }
+                        done.push((index, self.output_of(rows, Vec::new(), &plan)));
+                        continue;
+                    }
                     let (time, mut columns) = self.columns_of(&output, &plan);
                     drop(output);
                     if self.graph.observes() {
@@ -799,17 +855,17 @@ impl Scan {
         let scalars = self.graph.scalars();
         let mut done: Vec<(usize, Result<PointOutput, String>)> =
             failures.into_iter().map(|(i, t)| (i, Err(t))).collect();
-        for point in observation.points {
+        for mut point in observation.points {
             if let Some(text) = point.failed {
                 done.push((point.index, Err(text)));
                 continue;
             }
             let n = point.time.len();
-            let mut rows = vec![point.time.clone()];
+            let mut rows = vec![point.time];
             for name in &timecourses {
-                rows.push(match point.values.get(name) {
-                    Some(Val::Series(xs)) => xs.clone(),
-                    Some(Val::Scalar(x)) => vec![*x; n],
+                rows.push(match point.values.remove(name) {
+                    Some(Val::Series(xs)) => xs,
+                    Some(Val::Scalar(x)) => vec![x; n],
                     None => vec![f64::NAN; n],
                 });
             }
@@ -854,8 +910,32 @@ impl Scan {
             // under `raise` the outcomes of a chunk with a failed point are dropped on purpose:
             // the scan fails, and gives no result of them
             _ => {
-                for (index, outcome) in outcomes {
-                    self.outcomes[index - self.block.start] = Some(outcome);
+                for (index, mut outcome) in outcomes {
+                    let pos = index - self.block.start;
+                    if let (Some(grid), Ok(output)) = (&self.grid, &mut outcome) {
+                        let width = grid.len();
+                        // Model groups may finish out of index order. Leave holes for
+                        // failed points, then pad any trailing failures at assembly.
+                        if self.grid_values.is_empty() {
+                            self.grid_values = (1..output.rows.len())
+                                .map(|_| Vec::with_capacity(self.block.len() * width))
+                                .collect();
+                        }
+                        for (column, row) in self
+                            .grid_values
+                            .iter_mut()
+                            .zip(std::mem::take(&mut output.rows).into_iter().skip(1))
+                        {
+                            let offset = pos * width;
+                            if column.len() <= offset {
+                                column.resize(offset, f64::NAN);
+                                column.extend_from_slice(&row);
+                            } else {
+                                column[offset..offset + width].copy_from_slice(&row);
+                            }
+                        }
+                    }
+                    self.outcomes[pos] = Some(outcome);
                 }
             }
         }
@@ -965,6 +1045,7 @@ impl Scan {
                 errors: failed,
             },
             outputs,
+            self.grid_values,
         ))
     }
 

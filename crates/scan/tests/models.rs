@@ -303,6 +303,44 @@ fn every_model_of_a_dimension_has_the_targets() {
 }
 
 #[test]
+fn grid_columns_keep_failed_points_in_place_across_model_chunks() {
+    let (fast, slow) = two_models();
+    let dimensions = [
+        values_dimension("rate", r#"{"kb": [2.0, 0.5, 0.1, 2.0]}"#, "{}", 4),
+        common::models_dimension("model", &["fast", "slow"]),
+    ];
+    let mut engine = Engine::of_models(None, &[("fast", &fast), ("slow", &slow)]);
+    let block = |start| {
+        open(
+            fold_request(
+                &dimensions,
+                &[("on_error", json!("flag")), ("points", json!([start, 8]))],
+            ),
+            &fast,
+            &slow,
+        )
+    };
+    // The slow model fills 5, and the fast model fills 2 and 4, in separate rounds.
+    let mut scan = block(1);
+    scan.retain_from(0.9, "second").unwrap(); // explicit grids remain complete
+    let result = engine.result(scan).unwrap();
+    assert_eq!(variable(&result, "status"), [1., 0., 1., 0., 0., 1., 1.]);
+    let rates = variable(&result, "k");
+    assert_eq!(rates.len(), 7 * 3);
+    for (i, &row) in rates.as_chunks::<3>().0.iter().enumerate() {
+        match i {
+            1 | 3 => assert_eq!(row, [0.2; 3]),
+            4 => assert_eq!(row, [0.4; 3]),
+            _ => assert!(row.iter().all(|v| v.is_nan())),
+        }
+    }
+    let failed = engine.result(block(6)).unwrap();
+    assert_eq!(variable(&failed, "status"), [1., 1.]);
+    assert_eq!(variable(&failed, "k").len(), 6);
+    assert!(variable(&failed, "k").iter().all(|v| v.is_nan()));
+}
+
+#[test]
 fn the_first_failed_point_in_scan_order_raises_across_models() {
     // B' = kb B^2 blows up at 1 / (kb B(0)): kb = 0.5 within the end 1 of `slow` (B(0) = 3)
     // only, kb = 2 within both; the chunk of `fast` (0, 2, 4) fails at 4, the one of `slow`

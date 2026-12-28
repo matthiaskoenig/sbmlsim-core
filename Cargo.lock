@@ -6633,12 +6633,14 @@ name = "sbmlsim-fitproblem"
 version = "0.110.0"
 dependencies = [
  "libm",
+ "rayon",
  "sbmlsim-abi",
  "sbmlsim-compiler",
  "sbmlsim-engine",
  "sbmlsim-fit",
  "sbmlsim-fitproblem",
  "sbmlsim-host",
+ "sbmlsim-ir",
  "sbmlsim-mcmc",
  "sbmlsim-petab",
  "sbmlsim-sampling",

@@ -521,6 +521,31 @@ fn every_analysis(name: &str, threads: usize) -> Value {
     serde_json::to_value(&answer).unwrap()
 }
 
+/// Independent directions may finish in any order. Keep the requested parameter order
+/// and exactly the same paths, costs and confidence intervals, including for a subset.
+#[test]
+fn parallel_profile_walks_match_ordered_walks() {
+    use sbmlsim_fitproblem::analyses::Source;
+
+    let mut serial = setup("posterior_correlated", 1);
+    let mut parallel = setup("posterior_correlated", 4);
+    let settings = ProfileSettings {
+        max_points: 5,
+        ..ProfileSettings::default()
+    };
+    for pids in [vec!["p2".into(), "p1".into()], vec!["p1".into()]] {
+        let run = |s: &mut Setup| {
+            profile_likelihood(&s.analyses, &mut s.engines, &s.set, &settings, &pids).unwrap()
+        };
+        let expected = run(&mut serial);
+        let got = run(&mut parallel);
+        assert!(serial.engines.parallel_cost().is_none());
+        assert_eq!(parallel.engines.parallel_cost().unwrap().threads(), 4);
+        assert_eq!(got, expected);
+        assert!(got.profiles.0.iter().map(|(pid, _)| pid).eq(&pids));
+    }
+}
+
 /// Every analysis of a toy and of a posterior, the predictive check of the toy included, for 1, 2
 /// and 8 threads; `hctz_pk` stays out for its cost (a profile of three parameters).
 #[test]
@@ -1207,6 +1232,10 @@ impl sbmlsim_fitproblem::analyses::Source for Clocked<'_> {
         self.engines.sensitivities(point)
     }
 
+    fn parallel_cost(&self) -> Option<&sbmlsim_fit::Problem> {
+        self.engines.parallel_cost()
+    }
+
     fn seconds(&self) -> Option<f64> {
         let now = self.now.get();
         self.now.set(now + 1.0);
@@ -1219,7 +1248,8 @@ fn the_timeout_of_the_profiles_counts_from_their_scans() {
     // a clock which reads 100 s when the analysis begins, as after a fit of 100 s, and a second
     // more at every read: the scans begin at 101 s, the two scans of `p1` begin 1 and 2 s later,
     // within the timeout of 2.5 s, and the ones of `p2` 3 and 4 s later, after it
-    let mut s = setup("posterior_correlated", 1);
+    // The engine has parallel workers, but the deadline must admit the scans in order.
+    let mut s = setup("posterior_correlated", 4);
     let mut source = Clocked {
         engines: &mut s.engines,
         now: std::cell::Cell::new(100.0),

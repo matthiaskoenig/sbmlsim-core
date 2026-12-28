@@ -302,6 +302,38 @@ fn a_chain_of_the_steps_of_the_integrator() {
 }
 
 #[test]
+fn report_window_keeps_the_preceding_sample_across_changes() {
+    let model = compile(&fold());
+    let sim = simulation(6.0, STEPS, FORMULAS, "null")
+        .replace(r#""time_shift": 0.0"#, r#""time_shift": -4.0"#);
+    let open = || {
+        Scan::open(
+            request("fold_nonlinear", &scan(&sim, &[]), &[]),
+            model.description.clone(),
+        )
+        .unwrap()
+    };
+    let mut engine = common::Engine::of(&model);
+    let full = engine.result(open()).unwrap();
+    let time = common::variable(&full, "time");
+    // A window inside a segment, at a change, just after the change or past the end.
+    for from in [-1.0, 0.0, 1e-10, 3.0] {
+        let mut scan = open();
+        scan.retain_from(from, "second").unwrap();
+        let kept = engine.result(scan).unwrap();
+        let first = time.partition_point(|&t| t < from).saturating_sub(1);
+        for var in &full.variables {
+            assert_eq!(
+                common::variable(&kept, &var.name),
+                &var.values[first..],
+                "{} from {from}",
+                var.name
+            );
+        }
+    }
+}
+
+#[test]
 fn a_chain_of_output_times_at_the_changes() {
     let output = r#""times": null, "steps": 6"#;
     chain_is_the_fold(

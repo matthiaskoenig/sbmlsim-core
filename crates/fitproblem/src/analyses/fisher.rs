@@ -19,7 +19,7 @@ use sbmlsim_fit::profiling::{Residuals, default_step};
 use sbmlsim_stats::fisher::{DEFAULT_RANK_TOLERANCE, decomposition};
 use sbmlsim_stats::linalg::gram;
 
-use super::{Analyses, Miss, ParameterSet, Source};
+use super::{Analyses, CostSource, Miss, ParameterSet, Source};
 use crate::FitProblemError;
 use crate::document::Objective;
 
@@ -228,12 +228,12 @@ pub(crate) fn central_differences(
 
 /// The residuals of the request of the cost of a document in the places of its residual vector,
 /// the source of the walk of its profiles and of its central differences.
-pub(crate) struct CostResiduals<'a> {
+pub(crate) struct CostResiduals<'a, S: ?Sized> {
     pub(crate) analyses: &'a Analyses,
-    pub(crate) source: &'a mut dyn Source,
+    pub(crate) source: &'a mut S,
 }
 
-impl Residuals for CostResiduals<'_> {
+impl<S: CostSource + ?Sized> Residuals for CostResiduals<'_, S> {
     type Error = Miss;
 
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, Miss> {

@@ -24,7 +24,7 @@
 //! The central differences of the jacobian of a Fisher information ([`central_differences`])
 //! read the same source.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -269,9 +269,9 @@ struct Held<'a, S> {
     source: &'a mut S,
     theta: Vec<f64>,
     index: usize,
-    /// Whether the evaluation of every point the fit asked for failed, by the bits of the
-    /// point with the held parameter.
-    failed: HashMap<Vec<u64>, bool>,
+    /// Only failed integrations need a marker. A successful walk allocates
+    /// no keys for the (potentially many) points of its difference quotients.
+    failed: HashSet<Vec<u64>>,
 }
 
 impl<S> Held<'_, S> {
@@ -297,7 +297,11 @@ impl<S: Residuals> Objective for Held<'_, S> {
             .iter()
             .zip(evaluated)
             .map(|(point, (values, failed))| {
-                self.failed.insert(key(point), failed);
+                if failed {
+                    self.failed.insert(key(point));
+                } else if !self.failed.is_empty() {
+                    self.failed.remove(&key(point));
+                }
                 values
             })
             .collect())
@@ -426,7 +430,7 @@ impl Scans {
                 source: &mut *source,
                 theta: theta.clone(),
                 index,
-                failed: HashMap::new(),
+                failed: HashSet::new(),
             };
             let minimum = minimize_data(
                 &mut held,
@@ -438,16 +442,12 @@ impl Scans {
             let optimum = held.embed(&minimum.x);
             // the residuals of the optimum are the ones the fit evaluated there, whose failure
             // the fit recorded; they are evaluated again only where the optimizer gives none
-            let reused = held.failed.get(&key(&optimum)).copied();
-            let cost = match reused {
-                Some(failed) if minimum.residuals.len() == length => {
-                    if failed {
-                        f64::INFINITY
-                    } else {
-                        source.cost(&minimum.residuals)
-                    }
-                }
-                _ => self.cost(source, &optimum)?,
+            let cost = if minimum.residuals.len() != length || minimum.residuals.is_empty() {
+                self.cost(source, &optimum)?
+            } else if !held.failed.is_empty() && held.failed.contains(&key(&optimum)) {
+                f64::INFINITY
+            } else {
+                source.cost(&minimum.residuals)
             };
             let converged = CONVERGED.contains(&minimum.status.as_str()) && cost.is_finite();
             Ok((optimum, cost, converged))

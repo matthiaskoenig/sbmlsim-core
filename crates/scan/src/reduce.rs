@@ -1,10 +1,12 @@
 //! The reductions of a formula over the time of a simulation, sbmlsim's `reduce_formula` and
 //! `evaluate_reduced` (`simulator/formula.py`): `max(x)`, `min(x)`, `mean(x)` and `at(x, t)`
+//! and the strict reductions from time zero (first, last, min and max)
 //! are replaced by symbols which stand for their values, an inner reduction before the one
 //! whose argument it is, so the formula outside of them and their arguments are formulas of
 //! the math of PEtab. `max` and `min` of several arguments are the functions of PEtab.
 
 use crate::formula::CompiledFormula;
+use sbmlsim_sbml::math::Node;
 use sbmlsim_timecourse::grid_weights;
 
 /// The prefix of the symbol which stands for the value of a reduction.
@@ -17,6 +19,10 @@ pub(crate) enum Function {
     Min,
     Mean,
     At,
+    FirstFromZero,
+    LastFromZero,
+    MinFromZero,
+    MaxFromZero,
 }
 
 impl Function {
@@ -25,6 +31,10 @@ impl Function {
             "max" => Function::Max,
             "min" => Function::Min,
             "mean" => Function::Mean,
+            "first_from_zero" => Function::FirstFromZero,
+            "last_from_zero" => Function::LastFromZero,
+            "min_from_zero" => Function::MinFromZero,
+            "max_from_zero" => Function::MaxFromZero,
             _ => Function::At,
         }
     }
@@ -33,6 +43,11 @@ impl Function {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Function::Max => "max",
+            Function::FirstFromZero => "first_from_zero",
+            Function::LastFromZero => "last_from_zero",
+            Function::MinFromZero => "min_from_zero",
+            Function::MaxFromZero => "max_from_zero",
+
             Function::Min => "min",
             Function::Mean => "mean",
             Function::At => "at",
@@ -43,6 +58,11 @@ impl Function {
     fn call(self) -> &'static str {
         match self {
             Function::Max => "max(x)",
+            Function::FirstFromZero => "first_from_zero(x)",
+            Function::LastFromZero => "last_from_zero(x)",
+            Function::MinFromZero => "min_from_zero(x)",
+            Function::MaxFromZero => "max_from_zero(x)",
+
             Function::Min => "min(x)",
             Function::Mean => "mean(x)",
             Function::At => "at(x, t)",
@@ -92,7 +112,16 @@ fn call_at(chars: &[char], i: usize) -> Option<(&'static str, usize)> {
     {
         return None;
     }
-    for name in ["max", "min", "mean", "at"] {
+    for name in [
+        "max",
+        "min",
+        "mean",
+        "at",
+        "max_from_zero",
+        "min_from_zero",
+        "first_from_zero",
+        "last_from_zero",
+    ] {
         let n = name.len();
         if i + n <= chars.len() && chars[i..i + n].iter().copied().eq(name.chars()) {
             let mut j = i + n;
@@ -337,9 +366,9 @@ pub(crate) fn evaluate_part(
 }
 
 /// Evaluates a formula with its reductions at one point, sbmlsim's `evaluate_reduced`.
-pub(crate) fn evaluate(
+pub(crate) fn evaluate<'a>(
     reduced: &Reduced,
-    scope: &dyn Fn(&str) -> Option<Val>,
+    scope: &dyn Fn(&str) -> Option<&'a Val>,
     times: &Times<'_>,
 ) -> Result<Val, String> {
     let mut placeholders: Vec<(String, Val)> = Vec::new();
@@ -349,11 +378,28 @@ pub(crate) fn evaluate(
                 .iter()
                 .find(|(s, _)| s == name)
                 .map(|(_, v)| v.clone())
-                .or_else(|| scope(name))
+                .or_else(|| scope(name).cloned())
         };
-        let x = evaluate_part(&reduction.arguments[0], &lookup, times, &reduced.formula)?;
+        // A reduction of a single selection can read its column directly. Do
+        // not clone the trajectory and evaluate an identity at every time.
+        let arg = &reduction.arguments[0];
+        let computed;
+        let x = if let Node::Symbol(_) = arg.node()
+            && let [symbol] = arg.symbols()
+            && !Reduced::placeholder(symbol)
+            && let Some(values) = scope(symbol)
+        {
+            values
+        } else {
+            computed = evaluate_part(arg, &lookup, times, &reduced.formula)?;
+            &computed
+        };
         let value = match reduction.function {
             Function::Max | Function::Min => extreme(reduction.function == Function::Max, x, times),
+            Function::FirstFromZero
+            | Function::LastFromZero
+            | Function::MaxFromZero
+            | Function::MinFromZero => from_zero(reduction.function, x, times)?,
             Function::Mean => mean(x, times),
             Function::At => {
                 let when =
@@ -368,7 +414,7 @@ pub(crate) fn evaluate(
             .iter()
             .find(|(s, _)| s == name)
             .map(|(_, v)| v.clone())
-            .or_else(|| scope(name))
+            .or_else(|| scope(name).cloned())
     };
     evaluate_part(&reduced.outer, &lookup, times, &reduced.formula)
 }
@@ -382,33 +428,69 @@ fn constant(x: &Val) -> bool {
     }
 }
 
+/// Reduce the same finite rows a host observable sees, starting with the
+/// first nonnegative time, including both sides of any change at zero.
+/// A missing value in the window propagates through the extrema.
+fn from_zero(function: Function, x: &Val, times: &Times<'_>) -> Result<Val, String> {
+    let Val::Series(xs) = x else {
+        return Ok(x.clone());
+    };
+    let mut values = times
+        .time
+        .iter()
+        .zip(xs)
+        .filter_map(|(&t, &v)| (t.is_finite() && t >= 0.0).then_some(v));
+    let first = values.next().ok_or_else(|| {
+        format!(
+            "ValueError: {} needs a finite time at or after zero.",
+            function.name()
+        )
+    })?;
+    let value = match function {
+        Function::FirstFromZero => first,
+        Function::LastFromZero => values.next_back().unwrap_or(first),
+        Function::MaxFromZero | Function::MinFromZero => {
+            let max = function == Function::MaxFromZero;
+            let mut best = first;
+            for v in values {
+                if v.is_nan() || if max { v >= best } else { v <= best } {
+                    best = v;
+                }
+            }
+            best
+        }
+        _ => unreachable!(),
+    };
+    Ok(Val::Scalar(value))
+}
+
 /// The largest or the smallest value at the finite times, ignoring `NaN` (`np.fmax.reduce`).
-fn extreme(max: bool, x: Val, times: &Times<'_>) -> Val {
-    if constant(&x) {
-        return x;
+fn extreme(max: bool, x: &Val, times: &Times<'_>) -> Val {
+    if constant(x) {
+        return x.clone();
     }
     let Val::Series(xs) = x else { unreachable!() };
     Val::Scalar(sbmlsim_timecourse::extreme(times.time, max, |row| xs[row]).0)
 }
 
 /// The time weighted mean, see [`sbmlsim_timecourse::mean`].
-fn mean(x: Val, times: &Times<'_>) -> Val {
-    if constant(&x) {
-        return x;
+fn mean(x: &Val, times: &Times<'_>) -> Val {
+    if constant(x) {
+        return x.clone();
     }
     let Val::Series(m) = x else { unreachable!() };
     Val::Scalar(sbmlsim_timecourse::mean(times.time, |row| m[row]))
 }
 
 /// The value at a time, interpolated with the rules of `grid_weights`.
-fn at(x: Val, when: &Val, times: &Times<'_>) -> Val {
-    if constant(&x) {
-        return x;
+fn at(x: &Val, when: &Val, times: &Times<'_>) -> Val {
+    if constant(x) {
+        return x.clone();
     }
     let Val::Series(xs) = x else { unreachable!() };
     let target = when.at(0);
     let weights = grid_weights(times.time, &[target], times.tolerance, times.changes, None);
-    Val::Scalar(weights[0].value(&xs))
+    Val::Scalar(weights[0].value(xs))
 }
 
 #[cfg(test)]
@@ -436,12 +518,41 @@ mod tests {
             changes: &[],
         };
         let x = Val::Series(vec![0.0, 2.0, 4.0, 100.0]);
-        let scope = |s: &str| (s == "x").then(|| x.clone());
+        let scope = |s: &str| (s == "x").then_some(&x);
         let v = |f: &str| evaluate(&Reduced::new(f).unwrap(), &scope, &times).unwrap();
         assert_eq!(v("max(x)"), Val::Scalar(4.0));
         assert_eq!(v("mean(x)"), Val::Scalar(2.0));
         assert_eq!(v("at(x, 1.5)"), Val::Scalar(3.0));
         assert_eq!(v("2 * x"), Val::Series(vec![0.0, 4.0, 8.0, 200.0]));
+    }
+
+    #[test]
+    fn reductions_from_zero_preserve_jumps_and_missing_values() {
+        let times = Times {
+            time: &[-1.0, 0.0, 0.0, 1.0, 2.0, f64::INFINITY, f64::NAN],
+            tolerance: 1e-9,
+            changes: &[0.0],
+        };
+        let x = Val::Series(vec![20., 4., 7., 2., 3., 40., 50.]);
+        let y = Val::Series(vec![0., 4., 7., f64::NAN, 1., 40., 50.]);
+        let scope = |s: &str| match s {
+            "x" => Some(&x),
+            "y" => Some(&y),
+            _ => None,
+        };
+        let v = |f: &str| evaluate(&Reduced::new(f).unwrap(), &scope, &times).unwrap();
+        assert_eq!(v("min_from_zero(x) - first_from_zero(x)"), Val::Scalar(-2.));
+        assert_eq!(v("max_from_zero(x)"), Val::Scalar(7.));
+        assert_eq!(v("last_from_zero(x)"), Val::Scalar(3.));
+        assert_eq!(v("max_from_zero(x * 2)"), Val::Scalar(14.));
+        assert!(v("max_from_zero(y)").at(0).is_nan());
+        assert!(v("min_from_zero(y)").at(0).is_nan());
+        assert_eq!(v("min(y)"), Val::Scalar(0.));
+        let before = Times {
+            time: &[-1.0],
+            ..times
+        };
+        assert!(evaluate(&Reduced::new("max_from_zero(x)").unwrap(), &scope, &before).is_err());
     }
 
     #[test]
@@ -455,7 +566,7 @@ mod tests {
             changes: &[1.3],
         };
         let x = Val::Series(vec![1.0, 2.5, 3.1, 7.2, 4.4, 9.9]);
-        let scope = |s: &str| (s == "x").then(|| x.clone());
+        let scope = |s: &str| (s == "x").then_some(&x);
         for (formula, expected) in [
             ("max(x)", 7.2),
             ("min(x)", 1.0),

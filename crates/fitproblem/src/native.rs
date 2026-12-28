@@ -12,16 +12,19 @@ use std::time::Instant;
 
 use sbmlsim_fit::{
     Derive, FitAnswer, FitRequest, JacobianChoice, Observe, OnRun, Problem, Stop,
-    fit_reporting_models_hosted, problem_of_models_hosted,
+    fit_reporting_problem, problem_of_models_hosted,
 };
 use sbmlsim_host::LoadedModel;
 
 use crate::FitProblemError;
 use crate::analyses::{
-    Analyses, AnalysisAnswer, AnalysisRequest, Miss, Of, ParameterSet, Rows, Source, run_analyses,
+    Analyses, AnalysisAnswer, AnalysisRequest, CostSource, Miss, Of, ParameterSet, Rows, Source,
+    run_analyses,
 };
 use crate::derive::{ConditionGroups, DocumentDerive, condition_groups, derive_of};
 use crate::document::FitProblem;
+
+mod scales;
 
 /// The loaded models of a request, by the ids its conditions name them by.
 pub type LoadedModels = Vec<(String, Arc<LoadedModel>)>;
@@ -31,6 +34,7 @@ struct Lazy {
     request: Result<FitRequest, FitProblemError>,
     models: LoadedModels,
     problem: Option<Result<Problem, FitProblemError>>,
+    scales: Option<sbmlsim_fit::StaticNoise>,
 }
 
 impl Lazy {
@@ -39,6 +43,7 @@ impl Lazy {
             request,
             models,
             problem: None,
+            scales: None,
         }
     }
 
@@ -57,6 +62,7 @@ impl Lazy {
                     observe.cloned(),
                     derive.of(request),
                 )
+                .map(|p| p.with_static_noise(self.scales.take()))
                 .map_err(|e| FitProblemError::analysis(e.to_string())),
                 Err(error) => Err(error.clone()),
             };
@@ -132,8 +138,10 @@ impl Engines {
                 }
             }
         }
+        let mut cost_problem = Lazy::new(request(Of::Cost), cost.clone());
+        cost_problem.scales = scales::plan(analyses);
         Engines {
-            cost: Lazy::new(request(Of::Cost), cost.clone()),
+            cost: cost_problem,
             sensitive: Lazy::new(sensitive, cost),
             evaluation: Lazy::new(request(Of::Evaluation), evaluation.clone()),
             predictions: Lazy::new(request(Of::Predictions), evaluation.clone()),
@@ -252,16 +260,12 @@ pub fn fit_document(
             .map_err(DocumentFitError::Analyses)?;
     }
     let request = &analyses.cost().request;
-    let fit = fit_reporting_models_hosted(
-        request,
-        cost,
-        threads,
-        stop,
-        on_run,
-        observe,
-        engines.derive_for(request),
-    )
-    .map_err(DocumentFitError::Fit)?;
+    let problem =
+        problem_of_models_hosted(request, cost, threads, observe, engines.derive_for(request))
+            .map_err(DocumentFitError::Fit)?
+            .with_static_noise(scales::plan(analyses));
+    let fit =
+        fit_reporting_problem(&problem, request, stop, on_run).map_err(DocumentFitError::Fit)?;
     let identifiability = match identifiability {
         None => None,
         Some(request) => {
@@ -300,14 +304,29 @@ impl Engines {
     }
 }
 
-impl Source for Engines {
-    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
-        let problem = self.problem(of)?;
-        Ok(problem
+impl CostSource for &Problem {
+    fn cost_rows(&mut self, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
+        Ok(self
             .residuals_failed(points)?
             .into_iter()
             .map(|(values, failed)| Rows { values, failed })
             .collect())
+    }
+}
+
+impl Source for Engines {
+    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
+        self.problem(of)?.cost_rows(points)
+    }
+
+    fn parallel_cost(&self) -> Option<&Problem> {
+        // The optimum has already resolved the cost. Host callbacks may carry state
+        // or depend on the order of their calls, so never invoke them concurrently.
+        if self.observe.is_some() || self.deriving.derive.is_some() {
+            return None;
+        }
+        let problem = self.cost.problem.as_ref()?.as_ref().ok()?;
+        (problem.threads() > 1).then_some(problem)
     }
 
     fn sensitivities(&mut self, point: &[f64]) -> Result<Vec<f64>, Miss> {

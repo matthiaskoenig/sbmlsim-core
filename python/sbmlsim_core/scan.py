@@ -65,11 +65,24 @@ from sbmlsim_core._core import (
 )
 from sbmlsim_core._core import compile_plans as _compile_plans
 
+#: Reductions available to Formula observables of this scan engine.
+TIME_REDUCTIONS = (
+    "max",
+    "min",
+    "mean",
+    "at",
+    "max_from_zero",
+    "min_from_zero",
+    "first_from_zero",
+    "last_from_zero",
+)
+
 __all__ = [
     "PLAN_CONTRACT",
     "REFERENCES_CONTRACT",
     "SCAN_CONTRACT",
     "SCAN_RESULT_CONTRACT",
+    "TIME_REDUCTIONS",
     "Scan",
     "ScanError",
     "compile_plans",
@@ -324,6 +337,9 @@ class Scan:
         return self._planner.result()
 
 
+SUPPORTS_REPORT_WINDOW = True
+
+
 def run(
     request: Mapping[str, Any] | str,
     model: LoadedModel | None,
@@ -333,8 +349,13 @@ def run(
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     on_batch: Callable[[int, int], None] | None = None,
     executor: Any | None = None,
+    retain_from: tuple[float, str] | None = None,
 ) -> dict[str, Any]:
     """Runs a scan on a batch executor of the model and gives its result `scanresult/1`.
+
+    For a report only, `retain_from=(time, unit)` limits plain adaptive timecourses to
+    this shifted time and later, with one preceding sample for interpolation. All doses
+    and integrations still run. Explicit grids and observables keep their full history.
 
     The rounds of simulations run on `model.batch_executor(threads=threads)` without their
     requests becoming objects of python; `threads=None` is the default of the executor (every
@@ -368,7 +389,9 @@ def run(
             "a scan of a dimension of models runs on an executor of every one of its "
             "models and takes none of the caller"
         )
-    planner = ScanPlanner(request_text(request), model, loaded_models or None)
+    planner = ScanPlanner(
+        request_text(request), model, loaded_models or None, retain_from=retain_from
+    )
     executors: dict[str, Any] = {}
     with contextlib.ExitStack() as stack:
         if executor is None and model is not None:

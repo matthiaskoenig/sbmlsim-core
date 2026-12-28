@@ -79,6 +79,8 @@ pub(crate) struct Fold {
     /// Whether the fold is a chain, see the module: the segments carry the columns of the
     /// result and the request of the plan resumes from the last of them.
     chain: bool,
+    /// Unshifted start of the displayed interval, if the full result is not needed.
+    retain_from: Option<f64>,
     /// The rows of the result the segments of a chain gave, row major, the columns of the
     /// request of the plan.
     rows: Vec<f64>,
@@ -104,6 +106,7 @@ impl Fold {
         plan: Plan,
         request: SimulationRequest,
         model: &ModelInfo,
+        retain_from: Option<f64>,
     ) -> Result<Fold, ScanError> {
         let mut direct = Vec::with_capacity(plan.events.len());
         let mut formulas = Vec::with_capacity(plan.events.len());
@@ -134,6 +137,10 @@ impl Fold {
             .has_discontinuities()
             .then(|| RootGuardState::fresh(plan.start, plan.end));
         Ok(Fold {
+            retain_from: retain_from
+                .filter(|_| matches!(plan.output, OutputMode::Integrator))
+                .map(|from| from - plan.time_shift)
+                .filter(|from| *from > plan.start),
             plan,
             request,
             formulas,
@@ -283,7 +290,21 @@ impl Fold {
     ///
     /// An output of other columns than the rows of the segments, the failure of the point in
     /// words.
-    pub fn output(&self, output: SimulationResult) -> Result<SimulationResult, String> {
+    pub fn output(&mut self, output: SimulationResult) -> Result<SimulationResult, String> {
+        let mut output = output;
+        if let Some(from) = self.retain_from {
+            let width = output.columns.len();
+            if width == 0 || output.n_rows.checked_mul(width) != Some(output.values.len()) {
+                return Err("ValueError: Invalid timecourse dimensions.".to_string());
+            }
+            if let Some(skip) = before_window(&output, from, output.n_rows) {
+                output.values.drain(..skip * width);
+                output.n_rows -= skip;
+                // The sample preceding the window is already in this segment.
+                self.rows.clear();
+                self.n_rows = 0;
+            }
+        }
         if !self.chain || self.n_rows == 0 {
             return Ok(output);
         }
@@ -296,8 +317,9 @@ impl Fold {
                 output.columns.len()
             ));
         }
-        let mut values = Vec::with_capacity(self.rows.len() + output.values.len());
-        values.extend_from_slice(&self.rows);
+        // This is the last round. Move the accumulated history instead of
+        // allocating and copying it again for every chronic dosing arm.
+        let mut values = std::mem::take(&mut self.rows);
         values.extend_from_slice(&output.values);
         Ok(SimulationResult {
             n_rows: self.n_rows + output.n_rows,
@@ -331,10 +353,18 @@ impl Fold {
                 OutputMode::Times => self.plan.times.contains(&time),
             };
         let rows = output.n_rows - usize::from(!before);
-        for row in output.values.chunks_exact(n).take(rows) {
+        let skip = self
+            .retain_from
+            .and_then(|from| before_window(output, from, rows));
+        if skip.is_some() {
+            self.rows.clear();
+            self.n_rows = 0;
+        }
+        let skip = skip.unwrap_or_default();
+        for row in output.values.chunks_exact(n).take(rows).skip(skip) {
             self.rows.extend_from_slice(&row[..width]);
         }
-        self.n_rows += rows;
+        self.n_rows += rows - skip;
         Ok(())
     }
 
@@ -392,6 +422,18 @@ impl Fold {
         }
         segment
     }
+}
+
+/// Keep the last sample before the interval, also for a segment that
+/// ends entirely before it. Every subsequent segment can replace that sample.
+fn before_window(output: &SimulationResult, from: f64, rows: usize) -> Option<usize> {
+    output
+        .values
+        .chunks_exact(output.columns.len())
+        .take(rows)
+        .take_while(|row| row[0] < from)
+        .count()
+        .checked_sub(1)
 }
 
 /// Makes a request resume from the state after the change at `at`: the change at its start

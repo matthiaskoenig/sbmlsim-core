@@ -243,6 +243,38 @@ fn the_residual_vector_and_the_evaluation_are_the_ones_of_sbmlsim() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+#[test]
+fn prediction_batches_match_the_order_and_values_of_the_evaluation() {
+    for name in cases() {
+        if matches!(fate(&name), Fate::Refused(_)) {
+            continue;
+        }
+        let case = Case::read(&name);
+        let problem = problem_of(&case, 2).unwrap();
+        let x = numbers(&case.problem()["points"][0]["x"]);
+        let draw = problem.prepared().from_scale(&x);
+        let scaled = problem.prepared().to_scale(&draw);
+        let Ok(mappings) = problem.evaluate(&scaled) else {
+            continue;
+        };
+        let expected: Vec<_> = mappings
+            .iter()
+            .flat_map(|m| &m.predictions)
+            .map(|x| x.to_bits())
+            .collect();
+        let predictions = problem.draw_predictions(&[draw.clone(), draw]).unwrap();
+        assert_eq!(predictions.len(), 2);
+        for rows in predictions {
+            assert!(!rows.failed, "{name}");
+            assert_eq!(
+                rows.values.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                expected,
+                "{name}"
+            );
+        }
+    }
+}
+
 /// Whether two jacobians agree within `1e-6` of the largest magnitude of the recorded one, the
 /// rule of the central differences of the record, and `rounding` more, the rule of the
 /// residuals at both ends of the step over the step where the record does not hold to its bits.
