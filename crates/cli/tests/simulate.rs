@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sbmlsim_abi::{ModelDescription, SimulationRequest};
 use sbmlsim_host::{ModuleCache, NativeRuntime};
@@ -112,12 +113,18 @@ fn errors_are_reported() {
 }
 
 /// The request of the decay model for `X` as a file. The tests run at once, each in a
-/// process of its own, and all read this one file: it is written beside and moved into its
+/// process of its own (`cargo nextest`) or in a thread of one process (`cargo test`), and all
+/// read this one file: it is written beside, under a name of its own, and moved into its
 /// place, so that no test reads a file another one has emptied to write it again.
 fn immigration_death_request() -> PathBuf {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let request = tmp.join("immigration-death.json");
-    let written = tmp.join(format!("immigration-death.{}.json", std::process::id()));
+    static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+    let written = tmp.join(format!(
+        "immigration-death.{}.{}.json",
+        std::process::id(),
+        WRITTEN.fetch_add(1, Ordering::Relaxed)
+    ));
     let text = std::fs::read_to_string(model_dir().join("request.json")).unwrap();
     std::fs::write(&written, text.replace("\"y\"", "\"X\"")).unwrap();
     std::fs::rename(&written, &request).unwrap();
