@@ -648,7 +648,7 @@ pub fn quantile_column(q: f64) -> String {
 /// The predictions of the subjects of a unit (a parameter vector and a study) at the data of
 /// the checked mappings: per mapping a row per subject, `NaN` of a subject which failed.
 struct UnitPredictions {
-    predictions: Vec<Vec<Vec<f64>>>,
+    predictions: Vec<Vec<f64>>,
 }
 
 /// The predictive check of a document at parameter vectors (the values of the parameters in
@@ -752,6 +752,21 @@ pub fn predictive_check(
         .map(|b| b.targets())
         .unwrap_or_default();
     let own_targets = variability.targets();
+    // Resolve the target and output positions once for every study and subject.
+    let factors_of: Vec<_> = subjects
+        .targets
+        .iter()
+        .map(|target| {
+            (
+                own_targets.iter().position(|t| t == target),
+                between_targets.iter().position(|t| t == target),
+            )
+        })
+        .collect();
+    let mut widths = vec![0; document.mappings.len()];
+    for &k in &chosen {
+        widths[k] = document.mappings[k].data.y.len();
+    }
     let mut units: Vec<UnitPredictions> = Vec::with_capacity(n_vectors * n_studies);
     let mut failed = 0;
     for (o, vector) in parameters.iter().enumerate() {
@@ -762,39 +777,32 @@ pub fn predictive_check(
             let points: Vec<Vec<f64>> = own
                 .iter()
                 .map(|row| {
-                    let factors: Vec<f64> = subjects
-                        .targets
+                    let factors: Vec<f64> = factors_of
                         .iter()
-                        .map(|target| {
-                            let mine = own_targets
-                                .iter()
-                                .position(|t| t == target)
-                                .map_or(1.0, |j| row[j]);
-                            let study = between_targets
-                                .iter()
-                                .position(|t| t == target)
-                                .map_or(1.0, |j| study_factors[unit][j]);
-                            mine * study
+                        .map(|&(own, between)| {
+                            own.map_or(1.0, |j| row[j])
+                                * between.map_or(1.0, |j| study_factors[unit][j])
                         })
                         .collect();
                     analyses.subject_point(vector, &factors, subjects)
                 })
                 .collect();
             let rows = source.residuals(Of::Subjects, &points)?;
-            let mut predictions: Vec<Vec<Vec<f64>>> = document
-                .mappings
+            let mut predictions: Vec<Vec<f64>> = widths
                 .iter()
-                .map(|m| vec![vec![f64::NAN; m.data.y.len()]; n_subjects])
+                .map(|&width| vec![f64::NAN; width * n_subjects])
                 .collect();
             for (i, rows) in rows.iter().enumerate() {
-                // a subject whose simulation failed has no prediction, a row of `NaN`
                 if rows.failed {
                     failed += 1;
                     continue;
                 }
-                let of = analyses.predictions_by(&rows.values, &subjects.rows);
-                for &m in &chosen {
-                    predictions[m][i].clone_from(&of[m]);
+                for (value, row) in rows.values.iter().zip(&subjects.rows) {
+                    let width = widths[row.mapping];
+                    if width != 0 {
+                        predictions[row.mapping][i * width + row.measurement] =
+                            if row.log { libm::exp(*value) } else { *value };
+                    }
                 }
             }
             units.push(UnitPredictions { predictions });
@@ -841,8 +849,8 @@ pub fn predictive_check(
             let mut pooled: Vec<f64> = Vec::new();
             let mut pooled_rows = 0;
             for (u, unit) in units.iter().enumerate() {
-                let finite: Vec<&Vec<f64>> = unit.predictions[k]
-                    .iter()
+                let finite: Vec<&[f64]> = unit.predictions[k]
+                    .chunks_exact(n)
                     .filter(|row| points.iter().all(|&j| row[j].is_finite()))
                     .collect();
                 if finite.is_empty() {

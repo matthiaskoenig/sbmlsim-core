@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub use sbmlsim_fit::profiling::{BOUND_TOLERANCE, Identifiability, ParameterProfile};
-use sbmlsim_fit::profiling::{ScanPoint, ScanSettings, Scans, evaluate_profiles, profile_of};
+use sbmlsim_fit::profiling::{Scan, ScanSettings, Scans, evaluate_profiles, profile_of};
 use sbmlsim_fit::{Scale, numbers};
 use sbmlsim_scan::Ordered;
 
@@ -189,6 +189,37 @@ fn first_steps(
         .collect())
 }
 
+/// Walk independent sides on the same worker pool as their condition evaluations.
+/// Each step still depends on the preceding point of its own side. Indexed collection
+/// keeps errors in request order, just as the final classification reads both sides
+/// in request order.
+#[cfg(feature = "native")]
+fn parallel_walks(
+    analyses: &Analyses,
+    problem: &sbmlsim_fit::Problem,
+    scans: &Scans,
+    walks: &mut [Scan],
+) -> Result<(), Miss> {
+    use rayon::prelude::*;
+
+    let results: Vec<_> = problem.install(|| {
+        walks
+            .par_iter_mut()
+            .map(|scan| {
+                let mut source = problem;
+                scan.run(
+                    scans,
+                    &mut CostResiduals {
+                        analyses,
+                        source: &mut source,
+                    },
+                )
+            })
+            .collect()
+    });
+    results.into_iter().collect()
+}
+
 /// The profile likelihood of parameters of a document around a parameter set, see the module;
 /// every parameter of the document when `pids` is empty.
 ///
@@ -283,43 +314,58 @@ pub fn profile_likelihood(
     // the timeout counts from here, where the scans begin, as sbmlsim's deadline of the
     // analysis does: what ran before (a fit, the other analyses, the first steps) is none of it
     let origin = cost.source.seconds();
+    let mut walks: Vec<[Scan; 2]> = Vec::with_capacity(which.len());
+    for (&index, &first) in which.iter().zip(&steps) {
+        walks.push(
+            [-1.0, 1.0]
+                .map(|direction| scans.scan(&optimum, cost_optimum, index, direction, first)),
+        );
+    }
+    // A deadline admits scans in order, and a host may need to replay requests.
+    #[cfg(feature = "native")]
+    let parallel = if settings.timeout.is_none()
+        && let Some(problem) = source.parallel_cost()
+    {
+        parallel_walks(analyses, problem, &scans, walks.as_flattened_mut())?;
+        true
+    } else {
+        false
+    };
+    #[cfg(not(feature = "native"))]
+    let parallel = false;
     let mut profiles: Vec<(ParameterProfile, Scale)> = Vec::new();
     let mut incomplete: Vec<(String, String)> = Vec::new();
-    for (&index, &first) in which.iter().zip(&steps) {
+    'parameter: for (&index, mut sides) in which.iter().zip(walks) {
         let pid = &all[index];
-        let mut sides: Vec<Vec<ScanPoint>> = Vec::new();
-        for direction in [-1.0, 1.0] {
-            if let (Some(timeout), Some(origin), Some(seconds)) =
-                (settings.timeout, origin, cost.source.seconds())
-                && seconds - origin >= timeout
-            {
-                let side = if direction < 0.0 { "below" } else { "above" };
-                if !incomplete.iter().any(|(p, _)| p == pid) {
-                    incomplete.push((
-                        pid.clone(),
-                        format!(
-                            "the scan {side} the optimum: the analysis reached its timeout of \
-                             {} s before this scan started",
-                            sbmlsim_stats::python::python_repr(timeout)
-                        ),
-                    ));
+        if !parallel {
+            for scan in &mut sides {
+                if let (Some(timeout), Some(origin), Some(seconds)) =
+                    (settings.timeout, origin, source.seconds())
+                    && seconds - origin >= timeout
+                {
+                    let side = if scan.upwards() { "above" } else { "below" };
+                    if !incomplete.iter().any(|(p, _)| p == pid) {
+                        incomplete.push((
+                            pid.clone(),
+                            format!(
+                                "the scan {side} the optimum: the analysis reached its timeout of \
+                                 {} s before this scan started",
+                                sbmlsim_stats::python::python_repr(timeout)
+                            ),
+                        ));
+                    }
+                    continue 'parameter;
                 }
-                continue;
+                scan.run(&scans, &mut CostResiduals { analyses, source })?;
             }
-            let mut scan = scans.scan(&optimum, cost_optimum, index, direction, first);
-            scan.run(&scans, &mut cost)?;
-            sides.push(scan.points().to_vec());
-        }
-        if sides.len() < 2 {
-            continue;
         }
         let profile = profile_of(
             pid,
             index,
             &optimum,
             cost_optimum,
-            &sides[0],
-            &sides[1],
+            sides[0].points(),
+            sides[1].points(),
             |t| analyses.from_scale(t),
         );
         profiles.push((profile, document.parameters[index].scale));

@@ -122,6 +122,13 @@ pub trait Source {
     /// [`Miss::Pending`] for points the host has not told, an error of the engine otherwise.
     fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss>;
 
+    /// The resolved cost problem when independent profile walks can share its native
+    /// batch. Sources which depend on the order of requests keep the serial walk.
+    #[cfg(feature = "native")]
+    fn parallel_cost(&self) -> Option<&sbmlsim_fit::Problem> {
+        None
+    }
+
     /// The jacobian of the forward sensitivities of the request of the cost at a point of the
     /// search space of the engine, row major, its rows the ones of the request.
     ///
@@ -173,6 +180,18 @@ pub trait Source {
     /// every batch of it, whose chains go on from their states alone. A source which keeps
     /// what a host told it drops it here.
     fn forget(&mut self) {}
+}
+
+/// A cost evaluation needs only the residuals, either through the full source or
+/// directly on the shared, already resolved problem of a parallel walk.
+pub(crate) trait CostSource {
+    fn cost_rows(&mut self, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss>;
+}
+
+impl<S: Source + ?Sized> CostSource for S {
+    fn cost_rows(&mut self, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
+        self.residuals(Of::Cost, points)
+    }
 }
 
 /// The residuals of a point of a request and whether the integration of a condition of the point
@@ -270,7 +289,7 @@ pub struct Analyses {
     /// The requests of the predictions, with the baseline subtracted and without.
     predictions: Result<(FitRequest, FitRequest), FitProblemError>,
     /// The mapping and the measurement of every row of a request of the predictions.
-    prediction_rows: Vec<PredictionRow>,
+    pub(crate) prediction_rows: Vec<PredictionRow>,
     factors: Vec<f64>,
     /// Half the offsets of the scale rows of the likelihood of the training data, the constant
     /// of the cost of a likelihood.
@@ -575,11 +594,11 @@ impl Analyses {
     /// then the rows of the priors, sbmlsim's `OptimizationProblem.residuals`.
     pub(crate) fn residual_vectors(
         &self,
-        source: &mut dyn Source,
+        source: &mut (impl CostSource + ?Sized),
         xs: &[Vec<f64>],
     ) -> Result<Vec<Rows>, Miss> {
         let points: Vec<Vec<f64>> = xs.iter().map(|x| self.engine_point(x)).collect();
-        let rows = source.residuals(Of::Cost, &points)?;
+        let rows = source.cost_rows(&points)?;
         rows.iter()
             .map(|rows| {
                 Ok(Rows {

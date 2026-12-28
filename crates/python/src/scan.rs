@@ -377,12 +377,13 @@ impl ScanPlanner {
     /// Raises `ScanError` for a request which is no such JSON or which does not fit itself or
     /// its models.
     #[new]
-    #[pyo3(signature = (request, model=None, models=None))]
+    #[pyo3(signature = (request, model=None, models=None, *, retain_from=None))]
     fn new(
         py: Python<'_>,
         request: &str,
         model: Option<&LoadedModel>,
         models: Option<&Bound<'_, PyDict>>,
+        retain_from: Option<(f64, String)>,
     ) -> PyResult<ScanPlanner> {
         let mut reader = serde_json::Deserializer::from_str(request);
         let request: ScanRequest =
@@ -409,9 +410,12 @@ impl ScanPlanner {
             .iter()
             .map(|(key, model)| (key.clone(), model.get()))
             .collect();
-        let scan = py
+        let mut scan = py
             .detach(|| Scan::open_from_models(request, model, models))
             .map_err(scan_error)?;
+        if let Some((start, unit)) = retain_from {
+            scan.retain_from(start, &unit).map_err(scan_error)?;
+        }
         Ok(ScanPlanner {
             scan: Mutex::new(Some(scan)),
             reported: Mutex::new(0),

@@ -253,6 +253,10 @@ class DocumentProblem:
         self, x: Sequence[float], indices: Sequence[int]
     ) -> tuple[list[list[float]], bool]:
         """The predictions of the mappings `indices` at a point and whether they failed."""
+    def draw_predictions(
+        self, draws: Sequence[Sequence[float]]
+    ) -> tuple[Any, list[bool]]:
+        """IPRED by draw in parameter units with the failure flags."""
     def subject_predictions(
         self,
         subjects: Sequence[tuple[Sequence[float], Sequence[float]]],
@@ -291,6 +295,8 @@ class ScanPlanner:
         request: str,
         model: LoadedModel | None = None,
         models: dict[str, LoadedModel] | None = None,
+        *,
+        retain_from: tuple[float, str] | None = None,
     ) -> None:
         """Plans the scan of the JSON text of a request `scan/1` against its models."""
 

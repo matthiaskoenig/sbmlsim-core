@@ -677,6 +677,10 @@ class DocumentProblem:
         curves: list[dict[str, Any]] = self._native.curves(_point(x))
         return curves
 
+    def draw_predictions(self, draws: Any) -> tuple[Any, list[bool]]:
+        """Return IPRED by draw in parameter units, and the failure flags."""
+        return self._native.draw_predictions([_point(x) for x in draws])
+
     def predictions(self, x: Any, indices: list[int]) -> tuple[list[list[float]], bool]:
         """The predictions of the mappings `indices` at a point.
 

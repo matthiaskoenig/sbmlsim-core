@@ -1007,7 +1007,7 @@ impl Observation {
 fn formula(point: &PointRun, reduced: &Reduced, kind: Kind, factor: f64) -> Result<Val, String> {
     let changes = point.changes();
     let times = point.times(&changes);
-    let scope = |name: &str| point.values.get(name).cloned();
+    let scope = |name: &str| point.values.get(name);
     let value = reduce::evaluate(reduced, &scope, &times)?;
     let n = point.time.len();
     let value = match (kind, value) {

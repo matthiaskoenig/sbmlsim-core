@@ -54,7 +54,7 @@ pub(crate) fn interpolated(rows: Vec<Vec<f64>>, grid: &[f64], plan: &Plan) -> Ve
 /// # Errors
 ///
 /// A unit of a model without a unit of time, or one which is no unit of the time of the model.
-fn time_factor(unit: &str, model: &ModelInfo) -> Result<f64, ScanError> {
+pub(crate) fn time_factor(unit: &str, model: &ModelInfo) -> Result<f64, ScanError> {
     let registry = model.registry();
     let time_unit = model.time_unit_text();
     if time_unit.is_empty() || time_unit == "dimensionless" {
@@ -191,7 +191,11 @@ fn change_times(expanded: &Expanded) -> Vec<f64> {
 }
 
 /// The result, see [`crate::result`].
-pub(crate) fn assemble(a: &Assembly<'_>, mut outputs: Vec<Option<PointOutput>>) -> ScanResult {
+pub(crate) fn assemble(
+    a: &Assembly<'_>,
+    mut outputs: Vec<Option<PointOutput>>,
+    mut grid_values: Vec<Vec<f64>>,
+) -> ScanResult {
     let dimensions = &a.request.scan.dimensions;
     let n = a.block.len();
     let timecourses = a.graph.timecourses();
@@ -206,11 +210,9 @@ pub(crate) fn assemble(a: &Assembly<'_>, mut outputs: Vec<Option<PointOutput>>) 
             .max()
             .unwrap_or(0),
     };
-    if a.grid.is_some() {
-        // the time of a grid is its coordinate, no variable: the time rows are not kept
-        for output in outputs.iter_mut().flatten() {
-            output.rows[0] = Vec::new();
-        }
+    // No point succeeded when there are timecourses but no grid buffers.
+    if a.grid.is_some() && grid_values.is_empty() {
+        grid_values.resize_with(timecourses.len(), Vec::new);
     }
     let block = a.request.points.is_some();
     let dims: Vec<String> = dimensions.iter().map(|d| d.id.clone()).collect();
@@ -226,18 +228,25 @@ pub(crate) fn assemble(a: &Assembly<'_>, mut outputs: Vec<Option<PointOutput>>) 
     // a variable at a time, its row of every point moved out of the point, so the outputs of
     // the points and the variables of the result are held once together
     let mut row_variable = |j: usize, name: &str| -> Variable {
-        let mut values = Vec::with_capacity(n * n_rows);
-        for output in &mut outputs {
-            match output {
-                Some(o) => {
-                    let row = std::mem::take(&mut o.rows[j]);
-                    let kept = row.len().min(n_rows);
-                    values.extend_from_slice(&row[..kept]);
-                    values.extend(std::iter::repeat_n(f64::NAN, n_rows - kept));
+        let values = if a.grid.is_some() {
+            let mut column = std::mem::take(&mut grid_values[j - 1]);
+            column.resize(n * n_rows, f64::NAN);
+            column
+        } else {
+            let mut values = Vec::with_capacity(n * n_rows);
+            for output in &mut outputs {
+                match output {
+                    Some(o) => {
+                        let row = std::mem::take(&mut o.rows[j]);
+                        let kept = row.len().min(n_rows);
+                        values.extend_from_slice(&row[..kept]);
+                        values.extend(std::iter::repeat_n(f64::NAN, n_rows - kept));
+                    }
+                    None => values.extend(std::iter::repeat_n(f64::NAN, n_rows)),
                 }
-                None => values.extend(std::iter::repeat_n(f64::NAN, n_rows)),
             }
-        }
+            values
+        };
         let mut var_dims = axes.clone();
         var_dims.push(if j == 0 { "_point" } else { tdim }.to_string());
         let mut var_shape = shape.clone();

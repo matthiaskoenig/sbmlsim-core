@@ -374,6 +374,69 @@ impl DocumentProblem {
         Ok(placed)
     }
 
+    /// The IPRED columns of the metrics for draws in parameter units. Every
+    /// draw uses the same mapping and measurement order as the metrics table.
+    /// A failed draw has only NaNs and its failure flag set.
+    ///
+    /// # Errors
+    ///
+    /// Invalid parameter count or an error building or running the evaluation.
+    pub fn draw_predictions(&self, draws: &[Vec<f64>]) -> Result<Vec<Rows>, FitProblemError> {
+        let doc = self.document();
+        let mut offsets = vec![None; doc.mappings.len()];
+        let mut width = 0;
+        for mapping in self.analyses.evaluated()? {
+            offsets[mapping] = Some(width);
+            width += doc.mappings[mapping].data.y.len();
+        }
+        let positions: Vec<_> = self
+            .analyses
+            .prediction_rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| Some((i, offsets[row.mapping]? + row.measurement, row.log)))
+            .collect();
+        let mut out = Vec::with_capacity(draws.len());
+        let mut engines = locked(&self.engines);
+        // Bound the number of simultaneous trajectories for large fit problems.
+        for batch in draws.chunks(16) {
+            let mut points = Vec::with_capacity(batch.len());
+            for values in batch {
+                if values.len() != doc.parameters.len() {
+                    return Err(FitProblemError::analysis(format!(
+                        "'{}': expected {} parameters per draw, got {}",
+                        doc.id,
+                        doc.parameters.len(),
+                        values.len()
+                    )));
+                }
+                points.push(self.analyses.engine_point(&self.analyses.to_scale(values)));
+            }
+            // A failure of either request also fails a full metrics evaluation.
+            let failures: Vec<_> = engines
+                .residuals(Of::Evaluation, &points)
+                .map_err(failed)?
+                .into_iter()
+                .map(|r| r.failed)
+                .collect();
+            let predictions = engines
+                .residuals(Of::Predictions, &points)
+                .map_err(failed)?;
+            for (row, invalid) in predictions.into_iter().zip(failures) {
+                let failed = invalid || row.failed;
+                let mut values = vec![f64::NAN; width];
+                if !failed {
+                    for &(i, target, log) in &positions {
+                        let value = row.values[i];
+                        values[target] = if log { libm::exp(value) } else { value };
+                    }
+                }
+                out.push(Rows { values, failed });
+            }
+        }
+        Ok(out)
+    }
+
     /// The evaluation of every evaluated mapping at a point of the search space of the problem
     /// (sbmlsim's complete data of `residuals`), in the order of the mappings.
     ///
