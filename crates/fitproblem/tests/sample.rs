@@ -1,15 +1,15 @@
 //! The samples of the posterior of a document (`analyses::posterior_sample`): the chains of the
 //! samplers of `sbmlsim-mcmc` on the cost of the problem sample the posterior its Laplace
 //! approximation expands, start at the density of the parameter set, and are the same on any
-//! number of threads.
+//! number of threads and of a host which simulates their batches itself, as a page does.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod support;
 
 use sbmlsim_fitproblem::analyses::{
-    Analyses, AnalysisRequest, ParameterSet, PosteriorOptions, SampleOptions, posterior_laplace,
-    posterior_sample, run_analyses,
+    Analyses, AnalysisAsk, AnalysisAsking, AnalysisRequest, FisherOptions, Of, ParameterSet,
+    PosteriorOptions, SampleOptions, posterior_laplace, posterior_sample, run_analyses,
 };
 use sbmlsim_fitproblem::build;
 use sbmlsim_fitproblem::native::Engines;
@@ -283,4 +283,135 @@ fn the_sampler_of_the_gradient_needs_the_sensitivities_of_the_problem() {
         format!("{error:?}").contains("forward sensitivities"),
         "{error:?}"
     );
+}
+
+/// The sampler of the settings of a test of a page: few iterations of every method.
+fn page_settings(method: Method) -> SampleSettings {
+    SampleSettings {
+        method,
+        samples: 30,
+        seed: 5,
+        nuts: (method == Method::Nuts).then(|| NutsSettings {
+            chains: 2,
+            tune: 40,
+            ..NutsSettings::default()
+        }),
+        ..SampleSettings::default()
+    }
+}
+
+/// Drives analyses ask/tell with the native engine of the loaded models of the cost as their
+/// host, stopping them after `stop_after` asks; gives the answer and the number of the asks.
+fn asked(
+    mut asking: AnalysisAsking,
+    cost: &[(String, std::sync::Arc<sbmlsim_host::LoadedModel>)],
+    stop_after: Option<usize>,
+) -> (sbmlsim_fitproblem::analyses::AnalysisAnswer, usize) {
+    let mut asks = 0;
+    loop {
+        if stop_after == Some(asks) {
+            asking.stop();
+        }
+        match asking.ask().unwrap() {
+            AnalysisAsk::Simulate(of, simulations) => {
+                assert_eq!(of, Of::Cost);
+                asks += 1;
+                let results = simulations
+                    .iter()
+                    .map(|simulation| {
+                        cost[simulation.model]
+                            .1
+                            .instantiate_native()
+                            .unwrap()
+                            .simulate(&simulation.request)
+                    })
+                    .collect();
+                asking.tell(results).unwrap();
+            }
+            AnalysisAsk::Observe(..) => panic!("no observable of the host"),
+            AnalysisAsk::Done(answer) => return (*answer, asks),
+        }
+    }
+}
+
+/// A host which simulates the batches of a sampling itself samples the chains of the engine,
+/// to the bit, of every method: the sampler of the gradient on the sensitivities of the tables
+/// it is asked for, its mass matrix started at the Laplace approximation of those
+/// sensitivities. The sampling goes on from the batch it asked for, so its asks are the ones of
+/// its batches and not their square.
+#[test]
+fn the_samples_of_a_page_are_the_ones_of_the_engine() {
+    for name in ["toy_decay", "posterior_correlated"] {
+        for method in [Method::Ensemble, Method::ParallelTempering, Method::Nuts] {
+            let case = Case::read(name);
+            let built = build(&case.document(), &case.models()).unwrap();
+            let cost = loaded(&built.cost);
+            let mut s = setup(name, 2);
+            let request = AnalysisRequest {
+                parameter_set: Some(s.set.clone()),
+                fisher: Some(FisherOptions::default()),
+                sample: Some(SampleOptions {
+                    starts: Vec::new(),
+                    settings: page_settings(method),
+                }),
+                ..AnalysisRequest::default()
+            };
+            let mut native = run_analyses(&s.analyses, &mut s.engines, &request, None).unwrap();
+            let asking = AnalysisAsking::new(s.analyses.clone(), request, None).unwrap();
+            let (mut page, asks) = asked(asking, &cost, None);
+            let sampled = page.sample.as_ref().unwrap();
+            assert_eq!(sampled.chains.iterations, 30, "{name} {method:?}");
+            assert!(!sampled.chains.stopped);
+            // the Fisher information of the page is the one of the sensitivities as well
+            assert_eq!(page.fisher.as_ref().unwrap().jacobian_of, "sensitivities");
+            // two asks per batch at most (the residuals and the sensitivities of its points),
+            // and the ones of the start
+            assert!(
+                asks <= 2 * sampled.chains.evaluations + 12,
+                "{name} {method:?}: {asks} asks of {} evaluations",
+                sampled.chains.evaluations
+            );
+            native.sample.as_mut().unwrap().seconds = 0.0;
+            page.sample.as_mut().unwrap().seconds = 0.0;
+            assert_eq!(
+                serde_json::to_value(&page).unwrap(),
+                serde_json::to_value(&native).unwrap(),
+                "{name} {method:?}"
+            );
+        }
+    }
+}
+
+/// A host stops the sampling of a page at its next batch, with the samples of the iterations
+/// it completed, and watches its time limit itself.
+#[test]
+fn a_page_stops_its_sampling_at_the_next_batch() {
+    let case = Case::read("posterior_correlated");
+    let built = build(&case.document(), &case.models()).unwrap();
+    let cost = loaded(&built.cost);
+    let s = setup("posterior_correlated", 1);
+    let mut settings = page_settings(Method::Ensemble);
+    settings.max_seconds = Some(1e9);
+    let request = AnalysisRequest {
+        parameter_set: Some(s.set.clone()),
+        sample: Some(SampleOptions {
+            starts: Vec::new(),
+            settings,
+        }),
+        ..AnalysisRequest::default()
+    };
+    let asking = AnalysisAsking::new(s.analyses.clone(), request, None).unwrap();
+    let (answer, _) = asked(asking, &cost, Some(8));
+    let sample = answer.sample.unwrap();
+    assert!(sample.chains.stopped);
+    assert!(
+        sample.chains.iterations < 30,
+        "{}",
+        sample.chains.iterations
+    );
+    assert_eq!(
+        sample.chains.chains[0].x.len(),
+        sample.chains.iterations + 1
+    );
+    assert_eq!(sample.settings.max_seconds, Some(1e9));
 }

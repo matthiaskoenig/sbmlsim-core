@@ -779,7 +779,7 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
         let request = AnalysisRequest {
             sample: None,
             parameter_set: Some(s.set.clone()),
-            // the analysis requests ordinary tables
+            // the differences of ordinary tables
             fisher: Some(FisherOptions {
                 jacobian: JacobianOf::CentralDifferences,
                 ..FisherOptions::default()
@@ -807,7 +807,7 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
         };
         let cost = loaded(&built.cost);
         let evaluation = loaded(built.evaluation.as_ref().unwrap());
-        // the first steps of the profiles come from the information of the differences, as
+        // the first steps of the profiles come from the information of the sensitivities, as
         // the ones of a page
         let mut engines = Engines::new(
             &analyses,
@@ -815,8 +815,7 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
             Some(evaluation.clone()),
             Some(2),
             None,
-        )
-        .without_sensitivities();
+        );
         let native = run_analyses(&analyses, &mut engines, &request, None).unwrap();
         let (answer, asks) = asked(
             AnalysisAsking::new(analyses.clone(), request.clone(), None).unwrap(),
@@ -829,10 +828,12 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
             serde_json::to_value(&native).unwrap(),
             "{name}"
         );
-        // the jacobian `auto` of a page is the central differences, which the native one of
-        // the differences is to the bit
+        // the jacobian `auto` of a page is the one of the forward sensitivities of the tables
+        // it is asked for, which the native one of the sensitivities is to the bit
         let mut auto = request.clone();
         auto.fisher = Some(FisherOptions::default());
+        let native = run_analyses(&analyses, &mut engines, &auto, None).unwrap();
+        assert_eq!(native.fisher.as_ref().unwrap().jacobian_of, "sensitivities");
         let (answer, _) = asked(
             AnalysisAsking::new(analyses.clone(), auto, None).unwrap(),
             &cost,

@@ -1,15 +1,15 @@
 //! The analyses of a document `fitproblem/1` at a parameter set in a browser, driven ask/tell
 //! (`sbmlsim_fitproblem::analyses::AnalysisAsking`), which `js/fit.mjs` calls: the Fisher
-//! information, the Laplace posterior, the tables of the metrics, the profiles of the likelihood
-//! and a predictive check, the arithmetic of the analyses in this module and the simulations and
-//! the observables of the host (sbmlsim's `Custom`) in the page.
+//! information, the Laplace posterior, the tables of the metrics, the profiles of the likelihood,
+//! a predictive check and the samples of the posterior, the arithmetic of the analyses in this
+//! module and the simulations and the observables of the host (sbmlsim's `Custom`) in the page.
 //!
 //! - `fitproblem_analysis_open` of `{"document", "models", "analysis", "fitted", "seed"}` (the
 //!   document and the models as `fitproblem_build` takes them, `seed` the seed of the draws of
 //!   distrib of the models, which `drawSeed` of `js/fit.mjs` gives and a document of models with
 //!   draws needs, and the request of the analyses,
 //!   `sbmlsim_fitproblem::analyses::AnalysisRequest`: `parameter_set`, `fisher`, `posterior`,
-//!   `metrics`, `profile`, `predictive_check`, and `fitted`, the values of the parameters of a fit
+//!   `metrics`, `profile`, `predictive_check`, `sample`, and `fitted`, the values of the parameters of a fit
 //!   in the units of the model, the parameter set `fit` of a request which gives none): 1 and
 //!   `{"analysis": handle}`; what the analyses
 //!   refuse is refused here, before a simulation (a profile of no parameter of the document, a
@@ -19,15 +19,20 @@
 //!   analyses miss and the request of the document whose compiled models (`fitproblem_compile`)
 //!   simulate them, `{"observe": question, "models"}`, the question of the observables of the
 //!   host (its numbers the bytes of the second buffer), or `{"done": answer}`, the answer of every
-//!   analysis asked for (`fisher`, `posterior`, `metrics`, `profile`, `predictive_check`);
+//!   analysis asked for (`fisher`, `posterior`, `metrics`, `profile`, `predictive_check`,
+//!   `sample`);
 //! - `fitproblem_analysis_tell` and `fitproblem_analysis_observed` of the handle, as
 //!   `fitproblem_fit_tell` and `fitproblem_fit_observed` take them;
 //! - `fitproblem_analysis_close` of the handle.
 //!
-//! This analysis requests ordinary tables, so the Fisher information of a page is
-//! the one of the central differences (`fisher.jacobian` `"sensitivities"` is refused at the
-//! first evaluation), and a profile starts from the standard errors of that information. An
-//! error is 0 and the JSON `{"kind", "message", "gaps"}`, as the other calls of `fitproblem`.
+//! The jacobian of a Fisher information and the gradient of the sampler `nuts` are the forward
+//! sensitivities of the engine: the requests of an ask carry `sensitivities` where the analyses
+//! read them, and the tables of their tell carry them. The samples of the posterior (`sample`
+//! of the request) are sampled batch by batch: an ask of them carries their `progress`
+//! (`iterations`, `evaluations`), and `fitproblem_analysis_stop` of the handle stops them at
+//! their next batch, which a page does for a signal and for their time limit, since
+//! `compiler.wasm` has no clock. An error is 0 and the JSON `{"kind", "message", "gaps"}`, as
+//! the other calls of `fitproblem`.
 
 use std::cell::RefCell;
 
@@ -97,7 +102,7 @@ fn open(input: &[u8]) -> Result<String, String> {
     // this analysis requests ordinary tables
     request
         .check_with(&analyses, || {
-            Some("browser Fisher analysis uses central differences".to_string())
+            sbmlsim_fitproblem::analyses::refused_sensitivities(&analyses)
         })
         .map_err(of_error)?;
     let set = input
@@ -121,7 +126,12 @@ fn models_of(of: Of) -> &'static str {
 fn ask(handle: usize) -> Result<(String, Vec<u8>), String> {
     with_analysis(handle, |asking| {
         let mut values = Vec::new();
-        let answer = match asking.ask().map_err(analysis_failure)? {
+        let asked = asking.ask().map_err(analysis_failure)?;
+        // the progress of the sampling of the posterior, once it began
+        let progress = asking.sampled().map(|(iterations, evaluations)| {
+            json!({ "iterations": iterations, "evaluations": evaluations })
+        });
+        let mut answer = match asked {
             AnalysisAsk::Simulate(of, simulations) => {
                 let requests: Vec<serde_json::Value> = simulations
                     .into_iter()
@@ -140,6 +150,9 @@ fn ask(handle: usize) -> Result<(String, Vec<u8>), String> {
                 json!({ "done": answer })
             }
         };
+        if let (Some(progress), None) = (progress, answer.get("done")) {
+            answer["progress"] = progress;
+        }
         Ok((answer.to_string(), values))
     })
 }
@@ -248,6 +261,17 @@ pub unsafe extern "C" fn fitproblem_analysis_observed(
 }
 
 /// Drops an analysis; a handle of none is ignored.
+/// Stops the sampling of the posterior of the analyses `handle` at its next batch, which ends
+/// with the samples of the iterations it completed; nothing for a handle which is not open.
+#[unsafe(no_mangle)]
+pub extern "C" fn fitproblem_analysis_stop(handle: usize) {
+    ANALYSES.with(|analyses| {
+        if let Some(Some(asking)) = analyses.borrow_mut().get_mut(handle) {
+            asking.stop();
+        }
+    });
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn fitproblem_analysis_close(handle: usize) {
     ANALYSES.with(|analyses| {

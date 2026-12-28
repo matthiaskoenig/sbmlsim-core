@@ -11,7 +11,7 @@ This page covers `fitproblem/1.2` (sbmlsim's `sbmlsim.fit.problem_contract.fit_p
 | the problem of a document | `DocumentProblem::new` | `fitproblem.document_problem(document, models, observe=, derive=)` | |
 | the fit of a document | `native::fit_document` | `fitproblem.fit(document, models, seed=, identifiability=)` | `fit(document, models, { compiler, simulate, seed, identifiability })` of `fit.mjs` |
 | the analyses of a document | `analyses::run_analyses` | `fitproblem.analyses(document, models, request)` | `analyses(document, models, request, { compiler, simulate })` of `fit.mjs` |
-| one analysis | `fisher_information`, `posterior_laplace`, `fit_metrics`, `profile_likelihood`, `predictive_check`, `posterior_sample` | `fitproblem.fisher`, `posterior`, `metrics`, `profile`, `predictive_check`, `sample` | `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck` |
+| one analysis | `fisher_information`, `posterior_laplace`, `fit_metrics`, `profile_likelihood`, `predictive_check`, `posterior_sample` | `fitproblem.fisher`, `posterior`, `metrics`, `profile`, `predictive_check`, `sample` | `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`, `sample` |
 | error | `FitProblemError` | `sbmlsim_core.FitProblemError` | `FitProblemError` |
 
 For every case of `testdata/fit` the requests are sbmlsim's bit for bit and the residuals within 4 units in the last place; see also [Gaps](#gaps).
@@ -250,9 +250,10 @@ The analyses match sbmlsim's records within `1e-9`, profiles within `1e-3` (`tes
 In a page the analyses run ask/tell in `compiler.wasm`; `simulate(simulations, models)` gets the request `models` (`"cost"` or `"evaluation"`).
 
 - **Same answers.** Bit for bit the native answers of the same Jacobian, for any number of threads.
-- **No sensitivities.** The Jacobian `auto` is central differences; `sensitivities` is refused (kind `unsupported`).
+- **Sensitivities.** The Jacobian of a Fisher information and the gradient of the sampler `nuts` are the forward sensitivities of the engine: `simulate` is asked for requests with `sensitivities`, whose tables carry them (the tables of `simulate` of the loader and of a pool do). A point whose sensitivities fail to integrate has none, where the native batch takes the differences of that condition: a Fisher information `auto` is the central differences then, and a point of a sampling a divergence.
+- **Sampling.** The samples of the posterior are sampled batch by batch and are not replayed, see [the posterior of a document](mcmc.md#the-posterior-of-a-document); `sample` of `sbmlsim-core/fit` adds the progress, a signal and the time limit of the page.
 - **No clock.** A `timeout` of the profiles is refused in a page; natively it counts from the start of their scans.
-- **Replay cost.** Profiles replay their arithmetic at every tell, growing with the square of the asks: about 1000 asks take 7.1 s in node against 2.3 s natively.
+- **Replay cost.** The analyses but the sampling replay their arithmetic at every tell, growing with the square of the asks: about 1000 asks take 7.1 s in node against 2.3 s natively.
 - **Failures.** The Fisher information, posterior and metrics of a failed evaluation are refused; a failed profile point has an infinite cost and did not converge; a failed subject is counted and has no prediction.
 - **JSON.** `NaN` is `null`, an infinity `"inf"`/`"-inf"`.
 

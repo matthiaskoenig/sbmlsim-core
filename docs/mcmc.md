@@ -4,7 +4,7 @@ This page covers the sampling of the posterior of a [PEtab](petab.md) problem by
 
 | Rust crate | Python | JavaScript |
 |---|---|---|
-| `sbmlsim-mcmc` (the samplers), `sbmlsim-petab` (`Executor::sample`), `sbmlsim-fitproblem` (`analyses::posterior_sample`) | `petab.Problem.sample`, `fitproblem.sample` | `problem.sample` of `sbmlsim-core/petab` |
+| `sbmlsim-mcmc` (the samplers), `sbmlsim-petab` (`Executor::sample`), `sbmlsim-fitproblem` (`analyses::posterior_sample`) | `petab.Problem.sample`, `fitproblem.sample` | `problem.sample` of `sbmlsim-core/petab`, `sample` of `sbmlsim-core/fit` |
 
 The samplers are the ones of [pyPESTO](https://pypesto.readthedocs.io) ([Schälte et al. 2023](references.md#schalte2023); `AdaptiveMetropolisSampler`, `ParallelTemperingSampler`, `AdaptiveParallelTemperingSampler`) and of [emcee](https://emcee.readthedocs.io) ([Foreman-Mackey et al. 2013](references.md#foremanmackey2013); `EnsembleSampler` with the stretch move), written in Rust and driven ask/tell: a sampler asks for the log densities of a batch of points and is told them. Every batch is one batch of the engine, so the simulations of a batch run next to each other on every thread, natively and on the workers of a page.
 
@@ -101,6 +101,22 @@ sample["chains"][0]["x"]  # the samples of a chain, a row per sample, on the sca
 sample["diagnostics"]["rhat"]  # near 1 for chains of one distribution
 ```
 
+In a page `sample` of `sbmlsim-core/fit` samples the same chains ask/tell, the samplers in `compiler.wasm` and every batch of their points one call of the `simulate` of the host, which a pool simulates next to each other:
+
+```js
+import { sample } from "sbmlsim-core/fit";
+
+const answer = await sample(document, { model: sbml }, { k: 0.2 }, {
+  compiler,
+  simulate,
+  settings: { method: "nuts", samples: 1000, seed: 1 },
+  onProgress: ({ iterations, evaluations, seconds }) => {},
+  signal, // stops the sampling at its next batch, with the samples so far
+});
+```
+
+`settings` are the settings of `sample/1` as python gives them, `starts` the starts. A page has no clock in `compiler.wasm`: `max_seconds` is watched on the clock of the page, which stops the sampling as `signal` does, and the `seconds` of the answer are the ones the page measured. The sampling goes on from the batch it asked for, so its cost is the one of its simulations (it is the one analysis of a page which does not [replay](fitproblem.md#analyses-in-a-page)), and it keeps no evaluation of a batch it is done with. A host which is told the same tables samples the chains of the native engine to the bit, of every method, which the tests of `sbmlsim-fitproblem` check.
+
 **The target** is `exp(-cost / sigma2)` of the cost the fit minimizes, which the [Laplace approximation](fitproblem.md#the-analyses-of-a-document) expands at the parameter set, so the two describe one posterior:
 
 | objective | the density | `sigma2` |
@@ -109,7 +125,7 @@ sample["diagnostics"]["rhat"]  # near 1 for chains of one distribution
 | `likelihood` | the likelihood, a parameter uniform between its bounds on its scale | 1 |
 | `least_squares` | the normal likelihood of the weighted residuals | `2 cost / (n - k)` at the parameter set, the variance of the Fisher information, held while the chains move |
 
-The chains start at `starts` or at the parameter set. A point whose simulations fail is rejected, and a parameter of equal bounds is refused. Every batch of a sampler is one batch of the engine, so the answer is the same on any number of threads. A sampling of `max_seconds` or one the host stops (an interrupt of python) ends after its batch with the samples of the iterations it completed (`stopped`). The analysis runs in the native hosts (Rust and Python); a page samples a PEtab problem with `problem.sample`.
+The chains start at `starts` or at the parameter set. A point whose simulations fail is rejected, and a parameter of equal bounds is refused. Every batch of a sampler is one batch of the engine, so the answer is the same on any number of threads. A sampling of `max_seconds` or one the host stops (an interrupt of python) ends after its batch with the samples of the iterations it completed (`stopped`).
 
 ### The No-U-Turn sampler
 

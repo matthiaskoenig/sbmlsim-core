@@ -1,8 +1,9 @@
 // The fit of a document and its analyses in the JavaScript host (`fit.mjs`): the analyses of the
 // fixture `toy_decay` at its recorded parameter set are the ones of sbmlsim 0.57 (the metrics
-// within `1e-9` of their field, the Fisher information of the central differences of a page
-// within `1e-3` of the one of the sensitivities, the profile within `1e-3`), a fit of a document
-// analyses its best run, and what the analyses refuse is refused before the first simulation.
+// within `1e-9` of their field, the Fisher information of the sensitivities of a page within
+// `1e-3` of the recorded one, the profile within `1e-3`), a fit of a document analyses its best
+// run, what the analyses refuse is refused before the first simulation, and the samples of the
+// posterior of a document are sampled batch by batch, the sampler `nuts` on the sensitivities.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
-import { analyses, fisher, fit, metrics, predictiveCheck } from "../fit.mjs";
+import { analyses, fisher, fit, metrics, predictiveCheck, sample } from "../fit.mjs";
 import { FITPROBLEM_CONTRACT, FitProblemError, build, compileFitModel } from "../fitproblem.mjs";
 import { ROOT, compilerWasm, convergedDocument, integrationError, loaderRuntime } from "./helpers.mjs";
 
@@ -144,10 +145,20 @@ test("the analyses of a page are the ones of sbmlsim", async () => {
     },
     { ...options, simulate },
   );
-  // the analysis requests ordinary tables and computes Fisher information by
-  // central differences of the step `cbrt(rtol)`, `1e-2` of the tolerance `1e-6`, whose error is
-  // the noise of the integrator over the step, about `1e-4` of an entry of the jacobian
-  assert.equal(answer.fisher.jacobian_of, "central_differences");
+  // the jacobian of the Fisher information is the forward sensitivities of the tables the
+  // analyses ask for, as the one of the engine of python
+  assert.equal(answer.fisher.jacobian_of, "sensitivities");
+  // and the central differences of the step `cbrt(rtol)`, `1e-2` of the tolerance `1e-6`, where
+  // they are asked for, whose error is the noise of the integrator over the step, about `1e-4`
+  // of an entry of the jacobian
+  const differenced = await fisher(document, given, values, {
+    ...options,
+    simulate,
+    sid: "recorded",
+    jacobian: "central_differences",
+  });
+  assert.equal(differenced.jacobian_of, "central_differences");
+  assert.deepEqual(differences(differenced.matrix, recorded.fisher.matrix, "differenced", 1e-3), []);
   const found = [
     ...differences(answer.fisher.matrix, recorded.fisher.matrix, "fisher.matrix", 1e-3),
     ...differences(answer.metrics, recorded.metrics, "metrics", 1e-9),
@@ -199,15 +210,91 @@ test("a fit of a document analyses its best run, and what the analyses refuse is
   assert.equal(done.identifiability.fisher.sid, "fit");
   assert.deepEqual(done.identifiability.fisher.values, done.x);
   assert.deepEqual(Object.keys(done.identifiability).sort(), ["fisher", "metrics"]);
-  // sensitivities in Fisher analysis, and a profile of no parameter of the problem
+  // a profile of no parameter of the problem
   const before = simulations();
-  for (const identifiability of [{ fisher: { jacobian: "sensitivities" } }, { profile: { pids: ["V"] } }]) {
-    await assert.rejects(
-      fit(document, given, { ...options, simulate, seed: 5, size: 2, identifiability }),
-      (error) => error instanceof FitProblemError && ["unsupported", "analysis"].includes(error.kind),
-    );
-  }
+  await assert.rejects(
+    fit(document, given, { ...options, simulate, seed: 5, size: 2, identifiability: { profile: { pids: ["V"] } } }),
+    (error) => error instanceof FitProblemError && error.kind === "analysis",
+  );
   assert.equal(simulations(), before);
+});
+
+test("the posterior of a document is sampled in a page, the sampler nuts on its sensitivities", async () => {
+  const fixture = record("posterior_correlated");
+  const document = fixture.problem.problem;
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const { simulate, simulations } = await host(fixture, given, options);
+  const values = fixture.analyses.parameter_set;
+  const k = Object.keys(values).length;
+  for (const settings of [
+    { method: "ensemble", samples: 40, seed: 3 },
+    { method: "nuts", samples: 40, seed: 3, nuts: { chains: 2, tune: 60 } },
+  ]) {
+    const progress = [];
+    const answer = await sample(document, given, values, {
+      ...options,
+      simulate,
+      sid: "recorded",
+      settings,
+      onProgress: (step) => progress.push(step),
+    });
+    assert.equal(answer.contract, "posteriorsample/1");
+    assert.equal(answer.sid, "recorded");
+    assert.equal(answer.iterations, 40);
+    assert.equal(answer.stopped, false);
+    assert.equal(answer.chains[0].x.length, 41);
+    assert.equal(answer.chains[0].x[0].length, k);
+    assert.equal(answer.settings.method, settings.method);
+    assert.ok(answer.seconds > 0);
+    assert.equal(answer.nuts !== undefined && answer.nuts !== null, settings.method === "nuts");
+    if (settings.method === "nuts") {
+      assert.equal(answer.nuts.tuned, 60);
+      assert.equal(answer.chains.length, 2);
+    }
+    assert.ok(progress.length > 10);
+    assert.equal(progress.at(-1).iterations, 40);
+    assert.ok(progress.every((step, at) => at === 0 || step.iterations >= progress[at - 1].iterations));
+    // the same request samples the same chains
+    const again = await sample(document, given, values, { ...options, simulate, sid: "recorded", settings });
+    assert.deepEqual(again.chains, answer.chains);
+    // the analyses of a request sample alike
+    const asked = await analyses(
+      document,
+      given,
+      { parameter_set: { sid: "recorded", values }, sample: { starts: [], settings } },
+      { ...options, simulate },
+    );
+    assert.deepEqual(asked.sample.chains, answer.chains);
+  }
+  // a signal and a time limit stop a sampling at its next batch, with the samples so far
+  const controller = new AbortController();
+  const stopped = await sample(document, given, values, {
+    ...options,
+    simulate,
+    settings: { method: "ensemble", samples: 400, seed: 3 },
+    onProgress: ({ iterations }) => {
+      if (iterations >= 5) controller.abort();
+    },
+    signal: controller.signal,
+  });
+  assert.equal(stopped.stopped, true);
+  assert.ok(stopped.iterations >= 5 && stopped.iterations < 400);
+  const late = await sample(document, given, values, {
+    ...options,
+    simulate,
+    settings: { method: "ensemble", samples: 400, seed: 3, max_seconds: 0 },
+  });
+  assert.equal(late.stopped, true);
+  assert.equal(late.iterations, 0);
+  // what a sampling refuses is refused before its first simulation
+  const before = simulations();
+  await assert.rejects(
+    sample(document, given, values, { ...options, simulate, starts: [[1]], settings: { method: "ensemble" } }),
+    (error) => error instanceof FitProblemError && error.kind === "analysis",
+  );
+  assert.equal(simulations(), before);
+  await assert.rejects(sample(document, given, values, { ...options, simulate, sampler: "nuts" }), TypeError);
 });
 
 /** Standard normal draws (python's `random.Random(391).gauss`), ten per curve. */

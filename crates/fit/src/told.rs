@@ -8,6 +8,13 @@
 //! computes from the same tables, through the loss of the problem; every told point is kept, so
 //! a caller which runs its arithmetic again from its start after a tell asks for no simulation
 //! twice.
+//!
+//! [`Telling::jacobians`] answers the jacobians of the forward sensitivities of points alike, of
+//! a problem whose jacobian is the one of the sensitivities
+//! ([`crate::JacobianChoice::Sensitivities`]): the host is asked for the simulations of the
+//! conditions with their sensitivities, whose tables carry them, and the jacobian of a point is
+//! the one [`crate::Problem::jacobian`] computes from the same tables. A caller which is done
+//! with the points it was told drops them ([`Telling::forget`]).
 
 use std::collections::HashMap;
 
@@ -45,6 +52,15 @@ pub struct Telling {
     told: HashMap<Vec<u64>, (Vec<f64>, bool)>,
     /// The points a call of [`Telling::residuals`] missed, each once, in the order of the calls.
     missed: Vec<Vec<f64>>,
+    /// The jacobian of every point whose sensitivities were told, `None` where they failed.
+    jacobians: HashMap<Vec<u64>, Option<Vec<f64>>>,
+    /// The points a call of [`Telling::jacobians`] missed, each once, in the order of the calls.
+    missed_jacobians: Vec<Vec<f64>>,
+    /// Whether the simulations of the last ask are the ones of the sensitivities of `wanted`,
+    /// every condition of every point in their order.
+    sensitive: bool,
+    /// Why the host has no sensitivities of the problem, once a simulation of them said so.
+    refused: Option<String>,
     /// The simulations of the last ask and the values of the varying targets of each of them.
     asked: Vec<Simulation>,
     asked_at: Vec<Vec<u64>>,
@@ -71,6 +87,10 @@ impl Telling {
             problem: None,
             told: HashMap::new(),
             missed: Vec::new(),
+            jacobians: HashMap::new(),
+            missed_jacobians: Vec::new(),
+            sensitive: false,
+            refused: None,
             asked: Vec::new(),
             asked_at: Vec::new(),
             wanted: Vec::new(),
@@ -98,6 +118,45 @@ impl Telling {
         (found.len() == points.len()).then_some(found)
     }
 
+    /// The jacobians of the forward sensitivities of the residuals at points, row major, in
+    /// their order, `None` for a point whose sensitivities failed (a condition which does not
+    /// integrate with them, or derivatives which are not finite where its residuals are),
+    /// when the host told every one of them; `None` otherwise, the points it has not told
+    /// noted for the next ask, each once by the bits of its values.
+    ///
+    /// # Errors
+    ///
+    /// A host whose engine has no sensitivities of a condition of the problem, naming why.
+    pub fn jacobians(
+        &mut self,
+        points: &[Vec<f64>],
+    ) -> Result<Option<Vec<Option<Vec<f64>>>>, FitError> {
+        if let Some(refused) = &self.refused {
+            return Err(FitError::Request(refused.clone()));
+        }
+        let mut found = Vec::with_capacity(points.len());
+        for point in points {
+            let at = key(point);
+            match self.jacobians.get(&at) {
+                Some(told) => found.push(told.clone()),
+                None => {
+                    if !self.missed_jacobians.iter().any(|missed| key(missed) == at) {
+                        self.missed_jacobians.push(point.clone());
+                    }
+                }
+            }
+        }
+        Ok((found.len() == points.len()).then_some(found))
+    }
+
+    /// Drops the residuals and the jacobians of every told point, which a caller which does not
+    /// run its arithmetic again from its start (a sampling, after every batch of it) reads no
+    /// more; the problem stays resolved.
+    pub fn forget(&mut self) {
+        self.told.clear();
+        self.jacobians.clear();
+    }
+
     /// The problem of the residuals, once the tables of the conditions at the start resolved
     /// its definition.
     #[must_use]
@@ -108,12 +167,16 @@ impl Telling {
     /// Whether a call of [`Telling::residuals`] missed points, or an ask waits for its tell.
     #[must_use]
     pub fn missing(&self) -> bool {
-        !self.missed.is_empty() || !self.asked.is_empty() || self.observing.is_some()
+        !self.missed.is_empty()
+            || !self.missed_jacobians.is_empty()
+            || !self.asked.is_empty()
+            || self.observing.is_some()
     }
 
     /// What the host is asked for: the simulations of the conditions at the start, then the
-    /// simulations of the points the calls missed, or the observables of the host of the
-    /// simulations told last; `None` when nothing is missed.
+    /// simulations of the points the calls missed, the ones of their residuals before the ones
+    /// of their sensitivities, or the observables of the host of the simulations told last;
+    /// `None` when nothing is missed.
     #[must_use]
     pub fn ask(&mut self) -> Option<Ask> {
         if let Some(observing) = &self.observing {
@@ -122,7 +185,7 @@ impl Telling {
         if !self.asked.is_empty() {
             return Some(Ask::Simulate(self.asked.clone()));
         }
-        if self.missed.is_empty() {
+        if self.missed.is_empty() && self.missed_jacobians.is_empty() {
             return None;
         }
         match (&self.opening, &self.problem) {
@@ -132,6 +195,22 @@ impl Telling {
                 Some(Ask::Simulate(self.asked.clone()))
             }
             (None, None) => None,
+            (None, Some(problem)) if self.missed.is_empty() => {
+                let wanted = std::mem::take(&mut self.missed_jacobians);
+                self.asked = wanted
+                    .iter()
+                    .flat_map(|point| {
+                        let values = problem.values(point);
+                        (0..problem.n_conditions())
+                            .map(move |condition| problem.sensitive_simulation(condition, &values))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                self.asked_at = Vec::new();
+                self.wanted = wanted;
+                self.sensitive = true;
+                Some(Ask::Simulate(self.asked.clone()))
+            }
             (None, Some(problem)) => {
                 let wanted = std::mem::take(&mut self.missed);
                 let mut seen: HashMap<(usize, Vec<u64>), ()> = HashMap::new();
@@ -200,6 +279,29 @@ impl Telling {
         let Some(problem) = &self.problem else {
             return Err(FitError::Request("has no problem to tell".to_string()));
         };
+        if std::mem::take(&mut self.sensitive) {
+            let points = std::mem::take(&mut self.wanted);
+            let mut results = results.into_iter();
+            for point in &points {
+                let tables: Vec<_> = results.by_ref().take(problem.n_conditions()).collect();
+                // an engine without the sensitivities of a condition has none of the problem
+                if let Some(Err(EngineError::Unsupported(message))) = tables
+                    .iter()
+                    .find(|table| matches!(table, Err(EngineError::Unsupported(_))))
+                {
+                    let refused =
+                        format!("a condition carries no forward sensitivities: {message}");
+                    self.refused = Some(refused);
+                    self.missed_jacobians.clear();
+                    return Ok(());
+                }
+                let jacobian = problem
+                    .host_sensitivities(point, tables)?
+                    .map(|derivatives| derivatives.jacobian);
+                self.jacobians.insert(key(point), jacobian);
+            }
+            return Ok(());
+        }
         let mut outputs: HashMap<(usize, Vec<u64>), Option<Vec<f64>>> = HashMap::new();
         for ((simulation, at), result) in asked.iter().zip(asked_at).zip(results) {
             let output = match result {

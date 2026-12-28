@@ -29,7 +29,7 @@ npm install sbmlsim-core
 | `petab.mjs` | `sbmlsim-core/petab` | [reads, evaluates and fits a PEtab v2 problem](#petab-problems) |
 | `results.mjs` | `sbmlsim-core/results` | [writes and reads a store of results](#a-store-of-results) (`results/1`) |
 | `fitproblem.mjs` | `sbmlsim-core/fitproblem` | [plans and fits the `fit/1` requests of a `fitproblem/1`](fitproblem.md#javascript) |
-| `fit.mjs` | `sbmlsim-core/fit` | [`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`](fitproblem.md#javascript) |
+| `fit.mjs` | `sbmlsim-core/fit` | [`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`, `sample`](fitproblem.md#javascript) |
 | `scan.mjs` | `sbmlsim-core/scan` | [plans and simulates a `scan/1`](scan.md#javascript) |
 | `stats.mjs` | `sbmlsim-core/stats` | [`sbmlsim_core.stats`](#the-statistics) |
 | `sampling.mjs` | `sbmlsim-core/sampling` | [`sbmlsim_core.sampling`](sampling.md#javascript) |
