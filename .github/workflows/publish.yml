@@ -1,8 +1,8 @@
 # Publish a release for a tag `vX.Y.Z` on a commit of develop: the JavaScript host (`js/`) as the
-# npm package `sbmlsim-core` and the python package `sbmlsim-core` on PyPI, both with trusted
-# publishing (the OIDC token of GitHub, no stored token) and the provenance of this workflow,
-# and then the release of this repository, whose body is `release-notes/X.Y.Z.md`. The three
-# belong together: a tag which publishes to a registry without a release of its notes, or a
+# npm package `sbmlsim-core`, the python package `sbmlsim-core` on PyPI and the SBML reader
+# `sbmlsim-sbml` on crates.io, all with trusted publishing (the OIDC token of GitHub, no stored
+# token), the first two with the provenance of this workflow, and then the release of this
+# repository, whose body is `release-notes/X.Y.Z.md`. They belong together: a tag which publishes to a registry without a release of its notes, or a
 # release of notes for a version a registry does not carry, is a release which is only half made.
 # Nothing is built or tested again: the push of the tagged commit to develop ran `ci` on exactly
 # this tree, which built the runtime (engine.wasm and its math library) once and every wheel with
@@ -222,6 +222,44 @@ jobs:
           fi
           npm publish --provenance --access public
 
+  crates:
+    # the SBML reader, the one crate of the workspace on crates.io
+    needs: [check, tested]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # trusted publishing of crates.io
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - name: Whether crates.io has the version
+        id: published
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "sbmlsim-sbml") | .version')"
+          status="$(curl -s -o /dev/null -w '%{http_code}' -A 'sbmlsim-core release' \
+            "https://crates.io/api/v1/crates/sbmlsim-sbml/${version}")"
+          if [ "$status" = "200" ]; then
+            echo "::notice::sbmlsim-sbml ${version} is on crates.io already, nothing is published"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+      # a short-lived token of the trusted publisher of the crate (this repository and
+      # workflow), so the repository holds no token of crates.io
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+        if: steps.published.outputs.published == 'false'
+      - name: Publish
+        if: steps.published.outputs.published == 'false'
+        run: cargo publish -p sbmlsim-sbml
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
   pypi:
     needs: [wheels, js]
     if: github.event_name == 'push'
@@ -248,9 +286,9 @@ jobs:
           skip-existing: true
 
   github_release:
-    # only once both registries carry the version, so the release of this repository never
+    # only once the registries carry the version, so the release of this repository never
     # announces a version which a registry does not have
-    needs: [npm, pypi]
+    needs: [npm, pypi, crates]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
