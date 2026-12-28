@@ -284,9 +284,11 @@ fn pooled_columns_match_the_row_major_reference_with_missing_subjects() {
     values[15] = 0.0;
     values[25] = -1.;
     let qs = [0.05, 0.5, 0.95];
+    let (subjects, remainder) = values.as_chunks::<5>();
+    assert!(remainder.is_empty());
     for points in [&[0, 1, 2, 3, 4][..], &[4, 0, 3][..]] {
-        let selected: Vec<_> = values
-            .chunks_exact(5)
+        let selected: Vec<_> = subjects
+            .iter()
             .flat_map(|row| points.iter().map(|&j| row[j]))
             .collect();
         for geometric in [true, false] {
