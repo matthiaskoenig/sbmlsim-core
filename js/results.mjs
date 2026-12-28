@@ -286,8 +286,19 @@ function storedSample(sample) {
       ess: doubles(diagnostics.ess),
       rhat: doubles(diagnostics.rhat ?? []),
     },
+    // what the No-U-Turn sampler reports of its chains, which only its answers have
+    ...(sample.nuts
+      ? {
+          nuts: {
+            tuned: sample.nuts.tuned,
+            divergences: sample.nuts.divergences,
+            step_size: doubles(sample.nuts.stepSize),
+            gradients: sample.nuts.gradients,
+          },
+        }
+      : {}),
     values: sample.chains.map((chain) => chain.values.map(doubles)),
-    settings: snakeValue(sample.settings, new Set(["method", "betaInit"])),
+    settings: snakeValue(sample.settings, new Set(["method", "betaInit", "massMatrix"])),
     seconds: sample.seconds,
   };
 }

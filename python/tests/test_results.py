@@ -159,6 +159,27 @@ def test_a_store_reads_back_every_answer_to_the_bit(problem: petab.Problem) -> N
         read.get("bands")
 
 
+def test_a_store_keeps_what_the_no_u_turn_sampler_reports(
+    problem: petab.Problem,
+) -> None:
+    fit = problem.fit(starts=1, seed=1, threads=1)
+    sample = problem.sample(
+        fit["x"], method="nuts", samples=20, seed=2, nuts={"chains": 2, "tune": 30}
+    )
+    store = results.Results(problem)
+    store.add("sample", sample)
+    text = store.dumps()
+    read = results.loads(text, problem=problem)
+    same(read.get("sample"), sample, "sample")
+    reported = read.get("sample")["nuts"]
+    assert reported["tuned"] == 30 and len(reported["gradients"]) == 2
+    assert reported["step_size"].dtype == np.float64
+    assert read.dumps() == text
+    # the samples of the chains are the members of an ensemble
+    members = petab.ensemble_from_sample(read.get("sample"), burn_in=0)
+    assert np.asarray(members).shape == (2 * 21, 2)
+
+
 def test_a_store_of_the_demo_holds_its_arrays_as_base64() -> None:
     demo = petab.Problem.from_yaml(str(DEMO))
     sample = demo.sample(samples=400, seed=1)
