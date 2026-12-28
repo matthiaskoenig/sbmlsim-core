@@ -66,6 +66,54 @@ def test_several_starts_are_chains_of_their_own(problem: petab.Problem) -> None:
     np.testing.assert_allclose(answer["values"][:, 0], [[0.5, 0.3], [0.4, 0.35]])
 
 
+def test_the_no_u_turn_sampler_reads_the_gradient_of_the_engine(
+    problem: petab.Problem,
+) -> None:
+    x = problem.fit({"max_iterations": 200})["x"]
+    answer = problem.sample(
+        x, method="nuts", samples=300, seed=3, nuts={"chains": 2, "tune": 200}
+    )
+    assert answer["method"] == "nuts"
+    assert answer["x"].shape == (2, 301, 2)
+    assert answer["values"].shape == (2, 301, 2)
+    np.testing.assert_array_equal(answer["betas"], [1.0, 1.0])
+    reported = answer["nuts"]
+    assert reported["tuned"] == 200
+    assert reported["divergences"] == [0, 0]
+    assert reported["step_size"].shape == (2,)
+    assert sum(reported["gradients"]) + 2 == answer["evaluations"]
+    assert answer["settings"]["nuts"] == {
+        "chains": 2,
+        "tune": 200,
+        "max_depth": 8,
+        "target_accept": 0.8,
+        "mass_matrix": "dense",
+    }
+    diagnostics = answer["diagnostics"]
+    assert np.all(diagnostics["rhat"] < 1.05)
+    assert np.all(diagnostics["ess"] > 100)
+    np.testing.assert_allclose(
+        answer["x"][:, 1:].mean(axis=(0, 1)), np.log10(x), atol=0.05
+    )
+    # the log posterior of a sample is the one of its evaluation, to the tolerances of the
+    # integration with and without the sensitivities
+    evaluation = problem.evaluate(list(answer["values"][1, 150]))
+    np.testing.assert_allclose(
+        answer["log_posterior"][1, 150], evaluation["unnorm_log_posterior"], rtol=1e-6
+    )
+    # the same chains of a seed, and the members of an ensemble of them
+    again = problem.sample(
+        x, method="nuts", samples=300, seed=3, nuts={"chains": 2, "tune": 200}
+    )
+    np.testing.assert_array_equal(again["x"], answer["x"])
+    members = petab.ensemble_from_sample(answer, burn_in=1, thin=10)
+    assert np.asarray(members).shape == (60, 2)
+    # another sampler reports nothing of it
+    assert "nuts" not in problem.sample(x, samples=10)
+    with pytest.raises(ValueError, match="unknown field"):
+        problem.sample(x, method="nuts", nuts={"depth": 4})
+
+
 def test_a_sampling_refuses_what_it_does_not_know(problem: petab.Problem) -> None:
     with pytest.raises(ValueError, match="is none of"):
         problem.sample(method="gibbs")  # ty: ignore[invalid-argument-type]

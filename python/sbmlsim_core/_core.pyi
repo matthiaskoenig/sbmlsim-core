@@ -1003,6 +1003,7 @@ class PetabProblem:
             "parallel_tempering",
             "adaptive_parallel_tempering",
             "ensemble",
+            "nuts",
         ] = "adaptive_metropolis",
         samples: int = 1000,
         seed: int = 0,
@@ -1011,6 +1012,7 @@ class PetabProblem:
         proposal: Mapping[str, Any] | None = None,
         tempering: Mapping[str, Any] | None = None,
         ensemble: Mapping[str, Any] | None = None,
+        nuts: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Samples the posterior by Markov chain Monte Carlo (`sample/1`).
 
@@ -1020,6 +1022,12 @@ class PetabProblem:
         `x` and `values` of the shape `(chains, iterations + 1, parameters)`, the
         `log_posterior` and `log_prior` of every sample, the `acceptance` and `betas` of every
         chain, the `swap_rates` and the `diagnostics` (`burn_in`, `ess`, `autocorrelation`).
+
+        The method `"nuts"`, the No-U-Turn sampler with the settings `nuts` (`chains`,
+        `tune`, `max_depth`, `target_accept`, `mass_matrix`), reads the gradient of the log
+        posterior out of the forward sensitivities of the engine, and its answer also holds
+        `nuts`: the iterations `tuned` and the `divergences`, the `step_size` and the
+        `gradients` of every chain.
         """
     def predict_ensemble(
         self,
