@@ -62,6 +62,7 @@ def records():
     for index in range(1000):
         yield "parameters", {"id": f"k{index}", "value": index}
 
+
 snapshot = core.Document.from_model(records())
 values = snapshot.decode_factory(constructors={"parameter": lambda row: row["value"]})
 assert values["parameters"][17] == 17
