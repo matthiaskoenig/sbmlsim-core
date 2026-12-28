@@ -8,6 +8,7 @@
     "Scan": "openScan",
     "ScanError": "ScanError",
     "compile_plans": null,
+    "reference_matrix": null,
     "references": "references",
     "references_of": "referencesOf",
     "references_request": "referencesRequest",
@@ -17,6 +18,7 @@
   "absent": {
     "PLAN_CONTRACT": "the plans of `plan/1` are an export for the executors of sbmlsim, which a page does not run",
     "compile_plans": "the plans of `plan/1` are an export for the executors of sbmlsim, which a page does not run",
+    "reference_matrix": "sbmlsim batches initial states into a NumPy matrix through the native Python binding. The browser evaluates one references request at a time.",
     "request_text": "a request of JavaScript is an object or its JSON text, `JSON.stringify` writes it"
   }
 }
