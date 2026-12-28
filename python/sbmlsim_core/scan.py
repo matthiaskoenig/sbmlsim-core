@@ -41,8 +41,12 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import numpy as np
+    import numpy.typing as npt
 
 from sbmlsim_core._core import (
     PLAN_CONTRACT,
@@ -55,6 +59,7 @@ from sbmlsim_core._core import (
     ScanError,
     ScanPlanner,
     SimulationOutput,
+    scan_reference_matrix,
     scan_references_of,
     scan_references_request,
 )
@@ -68,6 +73,7 @@ __all__ = [
     "Scan",
     "ScanError",
     "compile_plans",
+    "reference_matrix",
     "references",
     "references_of",
     "references_request",
@@ -179,6 +185,20 @@ def references_of(
     a request `design/1` of `sbmlsim_core.sampling.design` takes.
     """
     return scan_references_of(_numbers(request), model, output)
+
+
+def reference_matrix(
+    request: Mapping[str, Any],
+    simulations: Sequence[Mapping[str, Any]],
+    model: LoadedModel,
+) -> npt.NDArray[np.float64]:
+    """Evaluate independent starts with common changes, units, seed and targets.
+
+    Supply the simulation definitions separately from the references/1 request.
+    Rows follow the input order. Columns are magnitudes in model units, one per
+    distinct target in first-seen order. A failing point has a zero-based index.
+    """
+    return scan_reference_matrix(_numbers(request), _numbers(list(simulations)), model)
 
 
 def references(

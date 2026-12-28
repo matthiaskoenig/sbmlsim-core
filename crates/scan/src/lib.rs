@@ -130,7 +130,8 @@ pub use planning::{
     reduced_parts, scan_points,
 };
 pub use references::{
-    REFERENCES_CONTRACT, Reference, ReferencesRequest, references_of, references_request,
+    REFERENCES_CONTRACT, Reference, ReferencePlan, ReferencesRequest, references_of,
+    references_request,
 };
 pub use request::{
     ChangeDefinition, DimensionDefinition, DimensionKind, Dose, Num, Observable, OnError, Ordered,

@@ -160,6 +160,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scan::compile_plans, m)?)?;
     m.add("REFERENCES_CONTRACT", sbmlsim_scan::REFERENCES_CONTRACT)?;
     m.add_function(wrap_pyfunction!(scan::scan_references_request, m)?)?;
+    m.add_function(wrap_pyfunction!(scan::scan_reference_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(scan::scan_references_of, m)?)?;
     #[cfg(feature = "burn")]
     m.add_class::<burn::BurnNetwork>()?;

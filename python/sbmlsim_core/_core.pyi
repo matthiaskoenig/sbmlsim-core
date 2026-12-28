@@ -2368,6 +2368,13 @@ def sampling_draw_profile(
 ) -> numpy.typing.NDArray[numpy.float64]:
     """The draws of a piecewise linear density at probabilities (since 0.46.0)."""
 
+def scan_reference_matrix(
+    request: Mapping[str, Any],
+    simulations: Sequence[Mapping[str, Any]],
+    model: LoadedModel,
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The time-zero magnitudes in model units for a batch of simulations."""
+
 def scan_references_request(
     request: Mapping[str, Any], model: CompiledModel | LoadedModel | Mapping[str, Any]
 ) -> dict[str, Any]:
