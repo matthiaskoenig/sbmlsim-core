@@ -48,6 +48,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo fmt --check
+      # the crate of crates.io builds from what crates.io has: its own sources and published
+      # dependencies, which the job `crates` of publish.yml publishes at a release
+      - name: The SBML reader packages for crates.io
+        run: cargo publish -p sbmlsim-sbml --dry-run
       # (the Cranelift of the JIT target is in it, without wasmtime and its translation of
       # WebAssembly)
       - name: The Python runtime has no WebAssembly execution engine
