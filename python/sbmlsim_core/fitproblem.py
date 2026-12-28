@@ -91,10 +91,10 @@ __all__ = [
     "metrics",
     "plans",
     "posterior",
-    "sample",
     "predictive_check",
     "problem",
     "profile",
+    "sample",
     "starts",
 ]
 
@@ -908,8 +908,8 @@ def sample(
     reports (`nuts`). `settings` are the settings of `sample/1` (`method`, `samples`, `seed`,
     `max_seconds`, and the block of the method: `proposal`, `tempering`, `ensemble` or
     `nuts`); `starts` are the points the chains start from, the values of the parameters in
-    their units, the parameter set without. The method `nuts` reads the gradient of the
-    forward sensitivities of the engine.
+    their units, the parameter set without. The method `nuts`, the No-U-Turn sampler, reads
+    the gradient of the forward sensitivities of the engine, the chains of a step one batch.
     """
     request = {
         "parameter_set": _parameter_set(parameter_set, sid),

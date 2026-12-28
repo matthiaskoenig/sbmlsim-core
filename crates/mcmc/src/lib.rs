@@ -23,12 +23,10 @@
 //!   with the stretch move of emcee, its walkers split into two halves, each half one batch;
 //!   the walkers start in a small box around the start.
 //!
-//! - [`Method::Nuts`]: the No-U-Turn sampler of Hoffman and Gelman 2014 as
-//!   [nuts-rs](https://github.com/pymc-devs/nuts-rs) runs it (the sampler of nutpie and PyMC),
-//!   for a host which has the gradient of its log density: `nuts::sample_nuts` of the feature
-//!   `nuts`, which calls the host for the density and the gradient of one point at a time. It
-//!   is no sampler of asks and tells and not built for wasm, and its chains are the same for a
-//!   seed on one machine only, since nuts-rs takes the vector operations of its CPU.
+//! - [`Method::Nuts`]: the No-U-Turn sampler of Hoffman and Gelman 2014 with the multinomial
+//!   sampling of Betancourt 2017 and the adaptation of Stan, for a host which has the gradient
+//!   of its log density: [`nuts::NutsSampler`] asks for the log densities and the gradients
+//!   of a batch of points, the next leapfrog step of every chain.
 //!
 //! [`diagnostics`] gives the burn-in by the sequential Geweke test of pyPESTO, the integrated
 //! autocorrelation time and the effective sample size of the chains of the posterior.
@@ -48,7 +46,6 @@ pub mod diagnostics;
 mod ensemble;
 mod error;
 mod metropolis;
-#[cfg(feature = "nuts")]
 pub mod nuts;
 mod sampler;
 pub mod settings;

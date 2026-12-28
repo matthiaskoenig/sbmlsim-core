@@ -4,9 +4,10 @@
 //! their bits hold natively and under wasmtime), and whose stop answers the iterations it
 //! completed.
 
+use sbmlsim_mcmc::nuts::{Gradient, sample_nuts};
 use sbmlsim_mcmc::{
-    Ask, Chains, EnsembleSettings, LogDensity, Method, ProposalSettings, SampleSettings, Sampler,
-    TemperingSettings, sample,
+    Ask, Chains, EnsembleSettings, LogDensity, MassMatrix, Method, NutsSettings, ProposalSettings,
+    SampleSettings, Sampler, TemperingSettings, sample,
 };
 
 /// The mean and the covariance of the correlated normal target.
@@ -544,4 +545,67 @@ fn the_walkers_drawn_where_the_density_is_none_are_drawn_again() {
         message.contains("the walker 1 of the ensemble") && message.contains("start 0"),
         "{message}"
     );
+}
+
+/// The log density of the correlated normal target and its gradient.
+fn normal_gradients(points: &[Vec<f64>]) -> Result<Vec<Option<Gradient>>, ()> {
+    let det = COVARIANCE[0][0] * COVARIANCE[1][1] - COVARIANCE[0][1] * COVARIANCE[1][0];
+    Ok(points
+        .iter()
+        .map(|x| {
+            let dx = [x[0] - MEAN[0], x[1] - MEAN[1]];
+            Some(Gradient {
+                density: LogDensity::of(normal(x)),
+                gradient: vec![
+                    -(COVARIANCE[1][1] * dx[0] - COVARIANCE[0][1] * dx[1]) / det,
+                    -(COVARIANCE[0][0] * dx[1] - COVARIANCE[1][0] * dx[0]) / det,
+                ],
+            })
+        })
+        .collect())
+}
+
+#[test]
+fn the_no_u_turn_sampler_gives_the_same_bits_on_every_target() {
+    // the hashes hold natively and under wasmtime, in a box of a finite, a half open and an
+    // open side, whose map takes the logarithms and exponentials of libm
+    let expected = [
+        (MassMatrix::Diagonal, 6_447_169_135_507_698_185u64),
+        (MassMatrix::Dense, 5_258_587_038_297_605_311u64),
+    ];
+    let mut found = Vec::new();
+    for (mass_matrix, _) in expected {
+        let settings = SampleSettings {
+            method: Method::Nuts,
+            samples: 300,
+            seed: 7,
+            nuts: Some(NutsSettings {
+                mass_matrix,
+                tune: 200,
+                ..NutsSettings::default()
+            }),
+            ..SampleSettings::default()
+        };
+        let run = |settings: &SampleSettings| {
+            sample_nuts(
+                settings,
+                &[-20.0, f64::NEG_INFINITY],
+                &[20.0, 30.0],
+                &[vec![0.5, 0.5]],
+                normal_gradients,
+                || false,
+            )
+            .unwrap()
+        };
+        let (a, b) = (run(&settings), run(&settings));
+        assert_eq!(a, b, "{mass_matrix:?}");
+        assert_normal(&a, "nuts");
+        let other = run(&SampleSettings {
+            seed: 8,
+            ..settings.clone()
+        });
+        assert_ne!(hash(&a), hash(&other), "{mass_matrix:?}");
+        found.push((mass_matrix, hash(&a)));
+    }
+    assert_eq!(found, expected);
 }

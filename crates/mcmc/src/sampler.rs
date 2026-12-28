@@ -183,9 +183,9 @@ impl Sampler {
         }
         if settings.method.gradient() {
             return Err(McmcError::Invalid(format!(
-                "the method {} reads the gradient of the log density, which a sampler of asks \
-                 and tells does not carry: a host which has the gradient samples with \
-                 `nuts::sample_nuts`",
+                "the method {} reads the gradient of the log density, which the sampler of the \
+                 densities does not ask for: a host which has the gradient samples with \
+                 `nuts::NutsSampler`",
                 settings.method.name()
             )));
         }

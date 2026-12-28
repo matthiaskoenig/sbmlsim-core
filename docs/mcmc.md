@@ -113,23 +113,23 @@ The chains start at `starts` or at the parameter set. A point whose simulations 
 
 ### The No-U-Turn sampler
 
-`method="nuts"` samples with the No-U-Turn sampler ([Hoffman and Gelman 2014](references.md#hoffman2014)) of [nuts-rs](https://github.com/pymc-devs/nuts-rs), the sampler of nutpie and PyMC, which adapts its step size and its mass matrix in the first `tune` iterations of every chain. It reads the gradient of the log density, `-J'r / sigma2` of the jacobian of the forward sensitivities of the residuals of the data plus the gradient of the log prior, so it follows a posterior of many or correlated parameters where a random walk does not, at the price of the sensitivities of every point. The settings are the block `nuts`:
+`method="nuts"` samples with the No-U-Turn sampler ([Hoffman and Gelman 2014](references.md#hoffman2014)) of `sbmlsim-mcmc`: Hamiltonian Monte Carlo whose trajectories end where they turn back, with the multinomial sampling and the termination criterion of [Betancourt 2017](references.md#betancourt2017) and the adaptation of Stan ([Carpenter et al. 2017](references.md#carpenter2017)) in the first `tune` iterations of every chain, the step size by dual averaging and the mass matrix from the draws of windows of doubling length. It reads the gradient of the log density, `-J'r / sigma2` of the jacobian of the forward sensitivities of the residuals of the data plus the gradient of the log prior, so it follows a posterior of many or correlated parameters where a random walk does not, at the price of the sensitivities of every point. The settings are the block `nuts`:
 
 | setting | default | what it is |
 |---|---|---|
 | `chains` | 4 | the chains, each adapted on its own, started at one start or each at its own |
-| `tune` | 400 | the iterations of the adaptation before the samples of a chain, which are no samples |
-| `max_depth` | 6 | the depth of the tree of an iteration, which takes fewer than `2^max_depth` gradients |
+| `tune` | 500 | the iterations of the adaptation before the samples of a chain, which are no samples; fewer than 20 adapt the step size alone |
+| `max_depth` | 8 | the depth of the tree of an iteration, which takes fewer than `2^max_depth` gradients |
 | `target_accept` | 0.8 | the acceptance rate the step size adapts to |
-| `mass_matrix` | `diagonal` | `diagonal`, a scale per parameter, or `low_rank`, which adds the leading directions of the covariance of the draws for correlated parameters |
+| `mass_matrix` | `diagonal` | `diagonal`, the variance of every parameter, or `dense`, the covariance of the draws, for correlated parameters |
 
-nuts-rs samples an unbounded space, so a parameter of two finite bounds is sampled by the logit of its place between them (one finite bound: the logarithm of its distance from it) with the derivative of that map in the density; the samples are the ones of the density in the box. The answer has `nuts`: the iterations `tuned`, and per chain the `divergences` (samples whose trajectory diverged; more than a few say the sampler does not follow the posterior there, raise `target_accept`), the `step_size` and the `gradients` evaluated.
+The sampler samples an unbounded space, so a parameter of two finite bounds is sampled by the logit of its place between them (one finite bound: the logarithm of its distance from it) with the derivative of that map in the density; the samples are the ones of the density in the box. The answer has `nuts`: the iterations `tuned`, and per chain the `divergences` (samples whose trajectory diverged; more than a few say the sampler does not follow the posterior there, raise `target_accept`), the `step_size` and the `gradients` evaluated. The `acceptance` of a chain is the mean acceptance rate of the leapfrog steps of its samples.
 
-The sampler differs from the others in three ways:
+**One batch per step.** The tree of an iteration is built a leapfrog step at a time ([Phan et al. 2019](references.md#phan2019)), so a batch of the sampler is the next step of every chain: the residuals of its points are one batch of the engine and their sensitivities another, and the chains are simulated next to each other on its threads. The chains advance independently, so one whose trajectories are shorter completes earlier, and a sampling which is stopped has the samples of the iterations all chains completed.
 
-- **Native only.** It needs the forward sensitivities of the problem, which a page has not, and is refused (kind `unsupported`) for a problem whose curves carry none, naming why. The sampling of a PEtab problem (`sample/1`), which asks and tells densities without their gradient, refuses the method. A point whose sensitivities fail to integrate is a divergence.
-- **One point at a time.** nuts-rs calls for the density and the gradient of a point inside the draw of a chain, so the chains run in turn, an iteration of each, and the threads of the engine run the simulations of the conditions of the point.
-- **The same chains on one machine.** nuts-rs takes the vector operations of the CPU it runs on and the functions of its C library, so a seed gives the same chains on one machine and other samples of the same posterior on another.
+**The same chains everywhere.** The draws are the streams of sbmlsim-core and every function is the one of libm, as for the other samplers, so a seed gives the same chains on any number of threads, and for a log density of the same bits on every target (the tests hold the hashes of chains natively and under wasmtime).
+
+**It needs the sensitivities.** The sampler is refused (kind `unsupported`) for a problem whose curves carry no forward sensitivities, naming why, and for a host which simulates the conditions itself (a page), whose tables carry none. The sampling of a PEtab problem (`sample/1`), which asks and tells densities without their gradient, refuses the method. A point whose simulations or sensitivities fail to integrate is a divergence.
 
 ## In Rust
 
@@ -149,6 +149,8 @@ while let Ask::Evaluate(points) = sampler.ask() {
 }
 let chains = sampler.chains(); // the samples, the acceptance and the diagnostics
 ```
+
+A host which has the gradient of its log density samples with the No-U-Turn sampler the same way: `NutsSampler` of `sbmlsim_mcmc::nuts` asks for a batch of points and is told `Some(Gradient { density, gradient })` of every one, `None` where there is none.
 
 `sampler.stop()` ends a sampling at its next ask with the samples so far, and `sbmlsim_mcmc::diagnostics` has the Geweke test, the autocorrelation times and the effective sample sizes for chains of any origin.
 

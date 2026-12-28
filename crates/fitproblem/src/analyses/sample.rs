@@ -18,15 +18,18 @@
 //! Jacobian of its scale. A point outside of the bounds is rejected without a simulation, and
 //! so is a point whose simulations fail.
 //!
-//! **The gradient.** The sampler `nuts` (the No-U-Turn sampler of nuts-rs, feature `native`)
-//! reads the gradient of the log density, `-J'r / sigma2` of the jacobian of the forward
-//! sensitivities of the residuals of the data plus the gradient of the log prior (central
-//! differences of its density), so it needs a source which has the sensitivities of the
-//! problem, and is refused where there are none. It evaluates one point at a time, the
-//! simulations of its conditions next to each other.
+//! **The gradient.** The sampler `nuts` (the No-U-Turn sampler of `sbmlsim-mcmc`) reads the
+//! gradient of the log density, `-J'r / sigma2` of the jacobian of the forward sensitivities
+//! of the residuals of the data plus the gradient of the log prior (central differences of its
+//! density), so it needs a source which has the sensitivities of the problem, and is refused
+//! where there are none (a host which simulates the conditions itself, as a page does). A
+//! batch of it is the next leapfrog step of every chain: the residuals of its points are one
+//! call of the source and their sensitivities another, so the chains are simulated next to
+//! each other.
 
 use serde::{Deserialize, Serialize};
 
+use sbmlsim_mcmc::nuts::{Gradient, NutsSampler};
 use sbmlsim_mcmc::{Ask, Chains, LogDensity, Method, SampleSettings, Sampler};
 
 use super::{Analyses, Miss, ParameterSet, Source};
@@ -261,11 +264,24 @@ pub fn posterior_sample(
         _ => false,
     };
     let (chains, resolved) = if settings.method == Method::Nuts {
-        let chains = gradient_chains(
-            analyses, source, &target, &lower, &upper, &starts, settings, &z, began,
-        )?;
-        let resolved = settings.resolved(z.len()).map_err(refused)?;
-        (chains, resolved)
+        // the sensitivities of the problem, asked once at the parameter set: a source without
+        // them refuses the sampler, while a point whose sensitivities fail later is rejected
+        if let Err(Miss::Failed(error)) = analyses.sensitivity_jacobian(source, &z) {
+            return Err(Miss::Failed(FitProblemError::unsupported(format!(
+                "'{id}': the sampler nuts reads the gradient of the forward sensitivities of \
+                 the engine, which the problem has not: {}.",
+                error.message
+            ))));
+        }
+        let mut sampler = NutsSampler::new(settings, &lower, &upper, &starts).map_err(refused)?;
+        while let Ask::Evaluate(points) = sampler.ask() {
+            let answers = target.gradients(source, &points, &lower, &upper)?;
+            sampler.tell(&answers).map_err(refused)?;
+            if passed(source) || source.stopped() {
+                sampler.stop();
+            }
+        }
+        (sampler.chains(), sampler.settings().clone())
     } else {
         let mut sampler = Sampler::new(settings, &lower, &upper, &starts).map_err(refused)?;
         while let Ask::Evaluate(points) = sampler.ask() {
@@ -312,10 +328,8 @@ pub fn posterior_sample(
 
 /// The step of the central differences of the log prior, relative to the larger of the
 /// parameter on its scale and 1.
-#[cfg(feature = "native")]
 pub const PRIOR_GRADIENT_STEP: f64 = 1e-6;
 
-#[cfg(feature = "native")]
 impl Target<'_> {
     /// The gradient of the log prior at a point of the search space, zeros without priors:
     /// central differences of the step [`PRIOR_GRADIENT_STEP`], a stencil which would leave
@@ -338,109 +352,49 @@ impl Target<'_> {
             .collect()
     }
 
-    /// The log density of a point of the search space and its gradient, `None` for a point
-    /// whose simulations or sensitivities fail.
-    fn gradient(
+    /// The log densities of points of the search space and their gradients, `None` for a
+    /// point whose simulations or sensitivities fail: the residuals of the points one call of
+    /// the source, and the sensitivities of the ones which have a density another.
+    fn gradients(
         &self,
         source: &mut dyn Source,
-        x: &[f64],
+        points: &[Vec<f64>],
         lower: &[f64],
         upper: &[f64],
-    ) -> Result<Option<sbmlsim_mcmc::nuts::Gradient>, Miss> {
+    ) -> Result<Vec<Option<Gradient>>, Miss> {
         let analyses = self.analyses;
-        let point = x.to_vec();
-        let rows = analyses
-            .residual_vectors(source, std::slice::from_ref(&point))?
-            .remove(0);
-        let density = self.density(x, &rows);
-        if !density.is_finite() {
-            return Ok(None);
-        }
-        let jacobian = match analyses.sensitivity_jacobian(source, x) {
-            Ok(jacobian) => jacobian,
-            Err(Miss::Pending) => return Err(Miss::Pending),
-            // the sensitivities of this point failed to integrate
-            Err(Miss::Failed(_)) => return Ok(None),
-        };
-        let k = x.len();
+        let rows = analyses.residual_vectors(source, points)?;
+        let densities: Vec<LogDensity> = points
+            .iter()
+            .zip(&rows)
+            .map(|(x, rows)| self.density(x, rows))
+            .collect();
+        let finite: Vec<usize> = (0..points.len())
+            .filter(|&at| densities[at].is_finite())
+            .collect();
+        let asked: Vec<Vec<f64>> = finite.iter().map(|&at| points[at].clone()).collect();
+        let jacobians = analyses.sensitivity_jacobians(source, &asked)?;
         let data = analyses.length() - analyses.prior_rows();
-        let mut gradient = self.prior_gradient(x, lower, upper);
-        for (j, g) in gradient.iter_mut().enumerate() {
-            let data_gradient =
-                sbmlsim_stats::numpy::numpy_sum(data, |i| rows.values[i] * jacobian[i * k + j]);
-            *g -= data_gradient / self.sigma2;
-        }
-        Ok(Some(sbmlsim_mcmc::nuts::Gradient { density, gradient }))
-    }
-}
-
-/// The chains of the No-U-Turn sampler of a document, see the module.
-#[cfg(feature = "native")]
-#[allow(clippy::too_many_arguments)]
-fn gradient_chains(
-    analyses: &Analyses,
-    source: &mut dyn Source,
-    target: &Target<'_>,
-    lower: &[f64],
-    upper: &[f64],
-    starts: &[Vec<f64>],
-    settings: &SampleSettings,
-    z: &[f64],
-    began: Option<f64>,
-) -> Result<Chains, Miss> {
-    use sbmlsim_mcmc::nuts::{NutsFailure, sample_nuts};
-    let id = &analyses.document().id;
-    // the sensitivities of the problem, asked once at the parameter set: a source without
-    // them refuses the sampler, while a point whose sensitivities fail later is rejected
-    if let Err(Miss::Failed(error)) = analyses.sensitivity_jacobian(source, z) {
-        return Err(Miss::Failed(FitProblemError::unsupported(format!(
-            "'{id}': the sampler nuts reads the gradient of the forward sensitivities of the \
-             engine, which the problem has not: {}.",
-            error.message
-        ))));
-    }
-    let source = std::cell::RefCell::new(source);
-    let passed = || {
-        let source = source.borrow();
-        source.stopped()
-            || match (settings.max_seconds, began, source.seconds()) {
-                (Some(limit), Some(began), Some(now)) => now - began >= limit,
-                _ => false,
+        let mut answers = vec![None; points.len()];
+        for (&at, jacobian) in finite.iter().zip(jacobians) {
+            // the sensitivities of this point failed to integrate
+            let Some(jacobian) = jacobian else {
+                continue;
+            };
+            let x = &points[at];
+            let k = x.len();
+            let mut gradient = self.prior_gradient(x, lower, upper);
+            for (j, g) in gradient.iter_mut().enumerate() {
+                let data_gradient = sbmlsim_stats::numpy::numpy_sum(data, |i| {
+                    rows[at].values[i] * jacobian[i * k + j]
+                });
+                *g -= data_gradient / self.sigma2;
             }
-    };
-    sample_nuts(
-        settings,
-        lower,
-        upper,
-        starts,
-        |x| target.gradient(&mut **source.borrow_mut(), x, lower, upper),
-        passed,
-    )
-    .map_err(|failure| match failure {
-        NutsFailure::Invalid(error) => {
-            Miss::Failed(FitProblemError::analysis(format!("'{id}': {error}")))
+            answers[at] = Some(Gradient {
+                density: densities[at],
+                gradient,
+            });
         }
-        NutsFailure::Host(miss) => miss,
-    })
-}
-
-/// The No-U-Turn sampler needs the native engine.
-#[cfg(not(feature = "native"))]
-#[allow(clippy::too_many_arguments)]
-fn gradient_chains(
-    analyses: &Analyses,
-    _source: &mut dyn Source,
-    _target: &Target<'_>,
-    _lower: &[f64],
-    _upper: &[f64],
-    _starts: &[Vec<f64>],
-    _settings: &SampleSettings,
-    _z: &[f64],
-    _began: Option<f64>,
-) -> Result<Chains, Miss> {
-    Err(Miss::Failed(FitProblemError::unsupported(format!(
-        "'{}': the sampler nuts reads the gradient of the forward sensitivities of the native \
-         engine, which this host has not.",
-        analyses.document().id
-    ))))
+        Ok(answers)
+    }
 }

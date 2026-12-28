@@ -31,9 +31,9 @@ pub enum Method {
     /// The affine-invariant ensemble sampler of Goodman and Weare 2010 with the stretch move,
     /// as emcee runs it.
     Ensemble,
-    /// The No-U-Turn sampler of Hoffman and Gelman 2014 as nuts-rs runs it, with its
-    /// adaptation of the step size and of the mass matrix: a sampler of the gradient of the
-    /// log density ([`crate::nuts::sample_nuts`], feature `nuts`).
+    /// The No-U-Turn sampler of Hoffman and Gelman 2014 with the multinomial sampling of
+    /// Betancourt 2017 and the adaptation of the step size and of the mass matrix of Stan: a
+    /// sampler of the gradient of the log density ([`crate::nuts::NutsSampler`]).
     Nuts,
 }
 
@@ -84,8 +84,8 @@ impl Method {
         )
     }
 
-    /// Whether the method reads the gradient of the log density, which the sampler of asks
-    /// and tells ([`crate::Sampler`]) does not carry.
+    /// Whether the method reads the gradient of the log density, which the sampler of the
+    /// densities ([`crate::Sampler`]) does not carry: [`crate::nuts::NutsSampler`] asks for it.
     #[must_use]
     pub fn gradient(self) -> bool {
         self == Method::Nuts
@@ -143,19 +143,18 @@ pub enum MassMatrix {
     /// A scale per parameter.
     #[default]
     Diagonal,
-    /// A scale per parameter and the directions of the largest and smallest eigenvalues of
-    /// the covariance of the draws, for a posterior of correlated parameters.
-    LowRank,
+    /// The covariance of the draws, for a posterior of correlated parameters.
+    Dense,
 }
 
-/// The settings of the No-U-Turn sampler, the ones of nuts-rs.
+/// The settings of the No-U-Turn sampler.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NutsSettings {
     /// The number of the chains, each adapted on its own.
     pub chains: usize,
     /// The iterations of the adaptation of the step size and the mass matrix before the
-    /// samples of a chain, which are no samples.
+    /// samples of a chain, which are no samples. Fewer than 20 adapt the step size alone.
     pub tune: usize,
     /// The depth of the tree of an iteration, which takes fewer than `2^max_depth` gradients.
     pub max_depth: u64,
@@ -169,8 +168,8 @@ impl Default for NutsSettings {
     fn default() -> Self {
         NutsSettings {
             chains: CHAINS,
-            tune: 400,
-            max_depth: 6,
+            tune: 500,
+            max_depth: 8,
             target_accept: 0.8,
             mass_matrix: MassMatrix::Diagonal,
         }

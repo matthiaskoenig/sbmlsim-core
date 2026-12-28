@@ -330,6 +330,28 @@ impl Source for Engines {
             .map_err(|e| Miss::Failed(FitProblemError::analysis(e.to_string())))
     }
 
+    fn sensitivities_many(&mut self, points: &[Vec<f64>]) -> Result<Vec<Option<Vec<f64>>>, Miss> {
+        if !self.sensitivities {
+            return Ok(vec![None; points.len()]);
+        }
+        let (threads, observe) = (self.threads, self.observe.clone());
+        let problem = self
+            .sensitive
+            .problem(threads, observe.as_ref(), &self.deriving)?;
+        if problem.refused_jacobian().is_some() {
+            return Ok(vec![None; points.len()]);
+        }
+        // the conditions of all points one batch; a batch which an error of the engine ends
+        // is taken a point at a time, so only the point of the error has no jacobian
+        Ok(match problem.jacobians(points) {
+            Ok(jacobians) => jacobians.into_iter().map(Some).collect(),
+            Err(_) => points
+                .iter()
+                .map(|point| problem.jacobian(point).ok())
+                .collect(),
+        })
+    }
+
     fn seconds(&self) -> Option<f64> {
         Some(self.began.elapsed().as_secs_f64())
     }

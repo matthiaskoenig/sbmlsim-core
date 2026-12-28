@@ -272,7 +272,7 @@ fn the_sampler_of_the_gradient_needs_the_sensitivities_of_the_problem() {
     assert_eq!(sample.chains.iterations, 40);
     assert!(statistics.step_size.iter().all(|step| *step > 0.0));
     assert!(sample.chains.evaluations as u64 >= statistics.gradients.iter().sum::<u64>());
-    assert_eq!(sample.settings.nuts.as_ref().unwrap().max_depth, 6);
+    assert_eq!(sample.settings.nuts.as_ref().unwrap().max_depth, 8);
     // the density of a sample is the cost of its point
     let chain = &sample.chains.chains[1];
     assert!(chain.log_posterior.iter().all(|v| v.is_finite()));
