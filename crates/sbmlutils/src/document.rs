@@ -64,6 +64,12 @@ impl Document {
         crate::decode::project_root(self.root(), true, true)
     }
 
+    /// Decode factory fields from the retained tree directly into the host.
+    pub fn factory_into<P: crate::decode::Projection>(&self, out: P) -> Result<P::Value> {
+        validate::core_namespace(self.root())?;
+        crate::decode::project_into(self.root(), true, true, out)
+    }
+
     /// Consume the snapshot and release its tree without copying the XML.
     pub fn into_xml(self) -> String {
         self.0.into_owner()

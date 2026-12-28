@@ -3,10 +3,53 @@
 use crate::{Error, Result, extensions, parse_xml, valid_sid};
 use roxmltree::Node;
 use sbmlsim_sbml::math::MATHML_NS;
-use serde_json::{Map, Value};
+use serde::Serialize;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-type Object = Map<String, Value>;
+/// Build host values directly while walking the checked tree. A host may consume
+/// each complete list item immediately unless packages still need its fields.
+pub trait Projection {
+    type Value;
+    fn scalar(&self, value: impl Serialize) -> Result<Self::Value>;
+    fn object(&self, fields: Vec<(&str, Self::Value)>) -> Result<Self::Value>;
+    fn array(&self, items: Vec<Self::Value>) -> Result<Self::Value>;
+    fn add_lists(&self, extensions: &mut Self::Value, lists: Self::Value) -> Result<()>;
+
+    fn item(&self, _tag: &str, value: Self::Value) -> Result<Self::Value> {
+        Ok(value)
+    }
+
+    fn formula(&self, mathml: &str, text: String) -> Result<Self::Value> {
+        self.object(vec![
+            ("mathml", self.scalar(mathml)?),
+            ("formula", self.scalar(text)?),
+        ])
+    }
+}
+
+struct Json;
+
+impl Projection for Json {
+    type Value = Value;
+    fn scalar(&self, value: impl Serialize) -> Result<Value> {
+        serde_json::to_value(value).map_err(|e| Error::Invalid(e.to_string()))
+    }
+    fn object(&self, fields: Vec<(&str, Value)>) -> Result<Value> {
+        Ok(Value::Object(
+            fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        ))
+    }
+    fn array(&self, items: Vec<Value>) -> Result<Value> {
+        Ok(Value::Array(items))
+    }
+    fn add_lists(&self, extensions: &mut Value, lists: Value) -> Result<()> {
+        extensions["lists"] = lists;
+        Ok(())
+    }
+}
+
+type Fields<'a, P> = Vec<(&'a str, <P as Projection>::Value)>;
 
 fn unsupported(context: &str) -> Error {
     Error::Unsupported(format!("cannot project {context} without loss"))
@@ -80,18 +123,27 @@ fn fields(tag: &str, version: u8) -> (&'static [&'static str], &'static [&'stati
     }
 }
 
-fn key(name: &str) -> String {
-    if name == "metaid" {
-        return "meta_id".into();
+// All accepted attributes come from the closed vocabulary in fields().
+fn key(name: &str) -> &str {
+    match name {
+        "metaid" => "meta_id",
+        "sboTerm" => "sbo_term",
+        "timeUnits" => "time_units",
+        "lengthUnits" => "length_units",
+        "areaUnits" => "area_units",
+        "volumeUnits" => "volume_units",
+        "extentUnits" => "extent_units",
+        "substanceUnits" => "substance_units",
+        "conversionFactor" => "conversion_factor",
+        "spatialDimensions" => "spatial_dimensions",
+        "boundaryCondition" => "boundary_condition",
+        "hasOnlySubstanceUnits" => "has_only_substance_units",
+        "initialAmount" => "initial_amount",
+        "initialConcentration" => "initial_concentration",
+        "initialValue" => "initial_value",
+        "useValuesFromTriggerTime" => "use_values_from_trigger_time",
+        _ => name,
     }
-    let mut result = String::with_capacity(name.len());
-    for c in name.chars() {
-        if c.is_ascii_uppercase() {
-            result.push('_');
-        }
-        result.push(c.to_ascii_lowercase());
-    }
-    result
 }
 
 pub(crate) const UNIT_KINDS: &[&str] = &[
@@ -130,10 +182,10 @@ pub(crate) const UNIT_KINDS: &[&str] = &[
     "weber",
 ];
 
-fn attribute(name: &str, value: &str) -> Result<Value> {
+fn attribute<P: Projection>(out: &P, name: &str, value: &str) -> Result<P::Value> {
     let bad = || unsupported(name);
-    Ok(match name {
-        "name" if !value.is_empty() => Value::from(value),
+    match name {
+        "name" if !value.is_empty() => out.scalar(value),
         // XML IDs also allow dots and hyphens after the first character.
         "metaid"
             if value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -141,20 +193,20 @@ fn attribute(name: &str, value: &str) -> Result<Value> {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')) =>
         {
-            Value::from(value)
+            out.scalar(value)
         }
         "kind" => {
             if !UNIT_KINDS.contains(&value) {
                 return Err(bad());
             }
-            Value::from(value)
+            out.scalar(value)
         }
         "sboTerm" => {
             let digits = value
                 .strip_prefix("SBO:")
                 .filter(|s| s.len() == 7 && s.bytes().all(|b| b.is_ascii_digit()))
                 .ok_or_else(bad)?;
-            Value::from(digits.parse::<u32>().map_err(|_| bad())?)
+            out.scalar(digits.parse::<u32>().map_err(|_| bad())?)
         }
         "constant"
         | "boundaryCondition"
@@ -164,11 +216,11 @@ fn attribute(name: &str, value: &str) -> Result<Value> {
         | "useValuesFromTriggerTime"
         | "initialValue"
         | "persistent" => match value {
-            "true" | "1" => Value::Bool(true),
-            "false" | "0" => Value::Bool(false),
-            _ => return Err(bad()),
+            "true" | "1" => out.scalar(true),
+            "false" | "0" => out.scalar(false),
+            _ => Err(bad()),
         },
-        "scale" => Value::from(value.parse::<i32>().map_err(|_| bad())?),
+        "scale" => out.scalar(value.parse::<i32>().map_err(|_| bad())?),
         "value"
         | "initialAmount"
         | "initialConcentration"
@@ -181,11 +233,11 @@ fn attribute(name: &str, value: &str) -> Result<Value> {
             if !number.is_finite() {
                 return Err(bad());
             }
-            Value::from(number)
+            out.scalar(number)
         }
-        _ if valid_sid(value) => Value::from(value),
-        _ => return Err(bad()),
-    })
+        _ if valid_sid(value) => out.scalar(value),
+        _ => Err(bad()),
+    }
 }
 
 pub(crate) fn lists(tag: &str) -> &'static [(&'static str, &'static str, &'static str)] {
@@ -207,7 +259,8 @@ pub(crate) fn lists(tag: &str) -> &'static [(&'static str, &'static str, &'stati
     }
 }
 
-struct Decoder<'a> {
+struct Decoder<'a, P> {
+    out: P,
     xml: &'a str,
     version: u8,
     packages: Option<extensions::Packages>,
@@ -218,8 +271,8 @@ struct Decoder<'a> {
     unit_ids: HashSet<&'a str>,
 }
 
-impl<'a> Decoder<'a> {
-    fn attributes(&mut self, node: Node<'a, '_>) -> Result<Object> {
+impl<'a, P: Projection> Decoder<'a, P> {
+    fn attributes(&mut self, node: Node<'a, '_>) -> Result<Fields<'a, P>> {
         let tag = node.tag_name().name();
         let (required, optional) = match tag {
             "sbml" => (&["level", "version"][..], &[][..]),
@@ -233,20 +286,17 @@ impl<'a> Decoder<'a> {
         let metadata = tag != "unit" || self.packages.is_some();
         let named =
             required.contains(&"id") || optional.contains(&"id") || metadata && self.version == 2;
-        let mut obj = Object::new();
+        let mut obj = Vec::with_capacity(node.attributes().len() + lists(tag).len() + 2);
         if let Some(packages) = &self.packages {
             let ext = extensions::read(self.xml, node, self.core, packages, 0)?;
             if !ext.is_empty() {
                 if !metadata {
                     return Err(unsupported("unit factor metadata"));
                 }
-                obj.insert(
-                    "extensions".into(),
-                    serde_json::to_value(ext).map_err(|e| Error::Invalid(e.to_string()))?,
-                );
+                obj.push(("extensions", self.out.scalar(ext)?));
             }
             if tag == "speciesReference" && !node.has_attribute("stoichiometry") {
-                obj.insert("stoichiometry".into(), Value::Null);
+                obj.push(("stoichiometry", self.out.scalar(())?));
             }
         }
         for attr in node.attributes() {
@@ -284,45 +334,26 @@ impl<'a> Decoder<'a> {
                 )
                 && matches!(raw, "INF" | "-INF" | "NaN")
             {
-                Value::from(raw)
+                self.out.scalar(raw)?
             } else {
-                attribute(name, raw)?
+                attribute(&self.out, name, raw)?
             };
-            if name == "fast" && (self.packages.is_none() || value == false) {
-                if value != false {
+            if name == "fast" {
+                if matches!(raw, "false" | "0") {
+                    continue;
+                }
+                if self.packages.is_none() {
                     return Err(unsupported("fast reaction"));
                 }
-            } else {
-                obj.insert(key(name), value);
             }
+            obj.push((key(name), value));
         }
         if required.iter().any(|name| {
             !node.has_attribute(*name)
                 && !(self.packages.is_some() && tag == "model" && *name == "id")
-        }) || (obj.contains_key("initial_amount") && obj.contains_key("initial_concentration"))
+        }) || (node.has_attribute("initialAmount") && node.has_attribute("initialConcentration"))
         {
             return Err(unsupported(tag));
-        }
-        // These child objects are merged into their parent. Isolate metadata
-        // before merging so a nested identifier cannot overwrite its parent's.
-        if matches!(
-            tag,
-            "unit" | "kineticLaw" | "trigger" | "delay" | "priority"
-        ) {
-            let nested: Object = ["id", "name", "meta_id", "sbo_term", "extensions"]
-                .into_iter()
-                .filter_map(|field| obj.remove(field).map(|value| (field.to_owned(), value)))
-                .collect();
-            if !nested.is_empty() {
-                obj.insert(
-                    if tag == "unit" {
-                        "metadata".into()
-                    } else {
-                        format!("{}_metadata", key(tag))
-                    },
-                    Value::Object(nested),
-                );
-            }
         }
         Ok(obj)
     }
@@ -452,7 +483,7 @@ impl<'a> Decoder<'a> {
             })
     }
 
-    fn math(&self, math: Node, function: bool) -> Result<Value> {
+    fn math(&self, math: Node, function: bool) -> Result<P::Value> {
         let mut expressions = math.children().filter(Node::is_element);
         let first = expressions
             .next()
@@ -473,19 +504,15 @@ impl<'a> Decoder<'a> {
         if self.packages.is_none() && matches!(raw, std::borrow::Cow::Owned(_)) {
             return Err(unsupported("inherited MathML namespace"));
         }
-        let raw = Value::String(raw.into_owned());
         if self.factory
             && let Ok(text) = crate::formula::infix_node(math)
         {
-            let mut fields = Object::new();
-            fields.insert("mathml".into(), raw);
-            fields.insert("formula".into(), Value::String(text));
-            return Ok(Value::Object(fields));
+            return self.out.formula(&raw, text);
         }
-        Ok(raw)
+        self.out.scalar(raw)
     }
 
-    fn list(&mut self, list: Option<Node<'a, '_>>, item: &str) -> Result<Value> {
+    fn list(&mut self, list: Option<Node<'a, '_>>, item: &str) -> Result<Vec<P::Value>> {
         let mut values = Vec::new();
         if let Some(list) = list {
             if self.packages.is_none() && list.attributes().len() != 0
@@ -527,16 +554,22 @@ impl<'a> Decoder<'a> {
                 {
                     return Err(unsupported("duplicate list target"));
                 }
-                values.push(Value::Object(self.object(node)?));
+                let fields = self.object(node)?;
+                let value = self.out.object(fields)?;
+                values.push(if self.packages.as_ref().is_some_and(|p| p.is_empty()) {
+                    self.out.item(tag, value)?
+                } else {
+                    value
+                });
             }
             if values.is_empty() && (self.packages.is_none() || self.version != 2) {
                 return Err(unsupported("empty list"));
             }
         }
-        Ok(Value::Array(values))
+        Ok(values)
     }
 
-    fn object(&mut self, node: Node<'a, '_>) -> Result<Object> {
+    fn object(&mut self, node: Node<'a, '_>) -> Result<Fields<'a, P>> {
         let tag = node.tag_name().name();
         let mut obj = self.attributes(node)?;
         let mut children = HashMap::new();
@@ -557,7 +590,7 @@ impl<'a> Decoder<'a> {
                 return Err(unsupported(name));
             }
         }
-        let mut list_metadata = Object::new();
+        let mut list_metadata = Vec::new();
         for &(name, item, field) in lists(tag) {
             let list = children.remove(name);
             if tag == "unitDefinition" && list.is_none() {
@@ -569,51 +602,68 @@ impl<'a> Decoder<'a> {
             {
                 let info = self.attributes(list)?;
                 // An explicit empty list in L3V2 must survive rebuilding.
-                if !info.is_empty() || values.as_array().is_some_and(Vec::is_empty) {
-                    list_metadata.insert(name.into(), Value::Object(info));
+                if !info.is_empty() || values.is_empty() {
+                    list_metadata.push((name, self.out.object(info)?));
                 }
             }
-            obj.insert(field.into(), values);
+            obj.push((field, self.out.array(values)?));
         }
         if !list_metadata.is_empty() {
-            let ext = if tag == "kineticLaw" {
-                &mut obj
-                    .entry("kinetic_law_metadata")
-                    .or_insert_with(|| serde_json::json!({}))["extensions"]
+            let ext = if let Some(i) = obj.iter().position(|(key, _)| *key == "extensions") {
+                &mut obj[i].1
             } else {
-                obj.entry("extensions")
-                    .or_insert_with(|| serde_json::json!({}))
+                obj.push(("extensions", self.out.object(Vec::new())?));
+                &mut obj.last_mut().unwrap().1
             };
-            ext["lists"] = Value::Object(list_metadata);
+            self.out.add_lists(ext, self.out.object(list_metadata)?)?;
+        }
+        // Keep metadata on merged children separate from their parent's fields.
+        let nested = match tag {
+            "unit" => Some("metadata"),
+            "kineticLaw" => Some("kinetic_law_metadata"),
+            "trigger" => Some("trigger_metadata"),
+            "delay" => Some("delay_metadata"),
+            "priority" => Some("priority_metadata"),
+            _ => None,
+        };
+        if let Some(key) = nested {
+            let metadata: Vec<_> = obj
+                .extract_if(.., |(k, _)| {
+                    matches!(*k, "id" | "name" | "meta_id" | "sbo_term" | "extensions")
+                })
+                .collect();
+            if !metadata.is_empty() {
+                obj.push((key, self.out.object(metadata)?));
+            }
         }
         match tag {
             "model" => {
-                obj.insert("version".into(), self.version.into());
+                obj.push(("version", self.out.scalar(self.version)?));
             }
             "reaction" => {
                 if let Some(law) = children.remove("kineticLaw") {
                     obj.extend(self.object(law)?);
                 } else {
-                    obj.insert("local_parameters".into(), Value::Array(vec![]));
+                    obj.push(("local_parameters", self.out.array(Vec::new())?));
                 }
             }
             "event" => {
+                let mut empty = Vec::new();
                 for part in ["trigger", "delay", "priority"] {
                     if let Some(child) = children.remove(part) {
                         let mut nested = self.object(child)?;
-                        if let Some(math) = nested.remove("math") {
-                            obj.insert(part.into(), math);
+                        if let Some(i) = nested.iter().position(|(key, _)| *key == "math") {
+                            obj.push((part, nested.swap_remove(i).1));
                         } else {
-                            obj.entry("empty_math")
-                                .or_insert_with(|| Value::Array(Vec::new()))
-                                .as_array_mut()
-                                .unwrap()
-                                .push(part.into());
+                            empty.push(self.out.scalar(part)?);
                         }
                         obj.extend(nested);
                     } else if part == "trigger" && (self.version == 1 || self.packages.is_none()) {
                         return Err(unsupported("event without trigger"));
                     }
+                }
+                if !empty.is_empty() {
+                    obj.push(("empty_math", self.out.array(empty)?));
                 }
             }
             "initialAssignment" | "assignmentRule" | "rateRule" | "algebraicRule"
@@ -624,10 +674,10 @@ impl<'a> Decoder<'a> {
                     && !children.contains_key("math") =>
             {
                 if tag == "kineticLaw" {
-                    obj.insert("empty_kinetic_law".into(), true.into());
+                    obj.push(("empty_kinetic_law", self.out.scalar(true)?));
                 }
                 if let Some(kind) = tag.strip_suffix("Rule") {
-                    obj.insert("kind".into(), kind.into());
+                    obj.push(("kind", self.out.scalar(kind)?));
                 }
             }
             "functionDefinition" | "initialAssignment" | "assignmentRule" | "rateRule"
@@ -636,12 +686,12 @@ impl<'a> Decoder<'a> {
                 let math = children
                     .remove("math")
                     .ok_or_else(|| unsupported("missing math"))?;
-                obj.insert("math".into(), self.math(math, tag == "functionDefinition")?);
+                obj.push(("math", self.math(math, tag == "functionDefinition")?));
                 if tag == "functionDefinition" {
-                    obj.insert("arguments".into(), Value::Array(vec![]));
+                    obj.push(("arguments", self.out.array(Vec::new())?));
                 }
                 if let Some(kind) = tag.strip_suffix("Rule") {
-                    obj.insert("kind".into(), kind.into());
+                    obj.push(("kind", self.out.scalar(kind)?));
                 }
             }
             _ => {}
@@ -677,6 +727,29 @@ fn project(xml: &str, extended: bool, factory: bool) -> Result<Value> {
 }
 
 pub(crate) fn project_root(root: Node, extended: bool, factory: bool) -> Result<Value> {
+    project_into(root, extended, factory, Json)
+}
+
+/// A short-lived parse borrowing its XML from the host. Parsing can run
+/// without the host interpreter, even when constructing items requires it.
+pub struct FactorySource<'a>(roxmltree::Document<'a>);
+
+impl<'a> FactorySource<'a> {
+    pub fn parse(xml: &'a str) -> Result<Self> {
+        parse_xml(xml).map(Self)
+    }
+
+    pub fn project<P: Projection>(&self, out: P) -> Result<P::Value> {
+        project_into(self.0.root_element(), true, true, out)
+    }
+}
+
+pub(crate) fn project_into<P: Projection>(
+    root: Node,
+    extended: bool,
+    factory: bool,
+    out: P,
+) -> Result<P::Value> {
     let doc = root.document();
     let xml = doc.input_text();
     let (version, core) = match root.attribute("version") {
@@ -721,6 +794,7 @@ pub(crate) fn project_root(root: Node, extended: bool, factory: bool) -> Result<
         return Err(unsupported("multiple models or unexpected elements"));
     }
     let mut decoder = Decoder {
+        out,
         xml,
         version,
         packages,
@@ -734,7 +808,7 @@ pub(crate) fn project_root(root: Node, extended: bool, factory: bool) -> Result<
     if extended {
         let metadata = decoder.attributes(root)?;
         if !metadata.is_empty() {
-            definition.insert("document".into(), Value::Object(metadata));
+            definition.push(("document", decoder.out.object(metadata)?));
         }
         if let Some(packages) = decoder.packages
             && !packages.is_empty()
@@ -748,12 +822,12 @@ pub(crate) fn project_root(root: Node, extended: bool, factory: bool) -> Result<
                     Some("false" | "0")
                 )
             {
-                definition.insert("qual_optional".into(), true.into());
+                definition.push(("qual_optional", decoder.out.scalar(true)?));
             }
-            definition.insert("packages".into(), serde_json::json!(packages));
+            definition.push(("packages", decoder.out.scalar(packages)?));
         }
     }
-    Ok(Value::Object(definition))
+    decoder.out.object(definition)
 }
 
 /// Project an FBC v1 model into the v2 definitions used by the mutable factory.

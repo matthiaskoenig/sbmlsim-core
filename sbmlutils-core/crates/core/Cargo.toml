@@ -8,9 +8,10 @@ description = "Portable SBML authoring, editing and validation API"
 publish.workspace = true
 
 [features]
-pyo3 = ["dep:pyo3", "dep:pythonize"]
+pyo3 = ["dep:pyo3", "dep:pythonize", "dep:serde"]
 
 [dependencies]
+serde = { version = "1", optional = true }
 pythonize = { version = "0.30", optional = true }
 serde_json.workspace = true
 sbmlsim-utils.workspace = true

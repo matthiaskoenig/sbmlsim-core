@@ -2,10 +2,12 @@
 use crate::{self as core, Error};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString};
+use pyo3::types::{PyBytes, PyDict};
 use std::collections::HashMap;
 
 mod comp;
+mod input;
+mod output;
 
 fn failure(error: Error) -> PyErr {
     PyValueError::new_err(error.to_string())
@@ -30,78 +32,6 @@ fn validation_options(
     Ok(options)
 }
 
-// Preserve the JSON schema's distinction between booleans and numbers. Direct
-// extraction into a Rust bool would accept any truthy Python object. For other
-// Python types (e.g. tuples), defer to the established JSON encoder.
-fn model_value(
-    value: &Bound<'_, PyAny>,
-    depth: u8,
-    budget: &mut usize,
-) -> PyResult<Option<serde_json::Value>> {
-    use serde_json::{Map, Number, Value};
-    if depth == 0 {
-        return Err(PyValueError::new_err("model exceeds nesting limit"));
-    }
-    // Bound the compact JSON size conservatively (one separator, up to 24
-    // characters per number and up to six per escaped byte). Near the cap
-    // fall back to the encoder to measure the exact size before accepting.
-    if *budget < 25 {
-        return Ok(None);
-    }
-    *budget -= 25;
-    let result = if value.is_none() {
-        Value::Null
-    } else if let Ok(s) = value.cast_exact::<PyString>() {
-        let s = s.to_str()?;
-        let Some(left) = budget.checked_sub(s.len().saturating_mul(6)) else {
-            return Ok(None);
-        };
-        *budget = left;
-        Value::String(s.to_owned())
-    } else if let Ok(b) = value.cast_exact::<PyBool>() {
-        Value::Bool(b.is_true())
-    } else if let Ok(i) = value.cast_exact::<PyInt>() {
-        if let Ok(n) = i.extract::<i64>() {
-            Value::from(n)
-        } else {
-            return Ok(None);
-        }
-    } else if let Ok(f) = value.cast_exact::<PyFloat>() {
-        Value::Number(Number::from_f64(f.value()).ok_or_else(|| {
-            PyValueError::new_err("use explicit SBML strings for nonfinite values")
-        })?)
-    } else if let Ok(d) = value.cast_exact::<PyDict>() {
-        let mut map = Map::new();
-        for (k, v) in d {
-            let Ok(key) = k.cast_exact::<PyString>() else {
-                return Ok(None);
-            };
-            let key = key.to_str()?;
-            let Some(left) = budget.checked_sub(key.len().saturating_mul(6) + 3) else {
-                return Ok(None);
-            };
-            *budget = left;
-            let Some(v) = model_value(&v, depth - 1, budget)? else {
-                return Ok(None);
-            };
-            map.insert(key.to_owned(), v);
-        }
-        Value::Object(map)
-    } else if let Ok(seq) = value.cast_exact::<PyList>() {
-        let mut list = Vec::with_capacity(seq.len().min(16384));
-        for v in seq {
-            let Some(v) = model_value(&v, depth - 1, budget)? else {
-                return Ok(None);
-            };
-            list.push(v);
-        }
-        Value::Array(list)
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(result))
-}
-
 /// An immutable SBML snapshot. Edits produce a new document.
 #[pyclass(name = "Document", frozen)]
 struct PyDocument(core::Document);
@@ -122,17 +52,10 @@ impl PyDocument {
     /// Convert a typed factory definition without an intermediate JSON string.
     #[staticmethod]
     fn from_model(py: Python<'_>, model: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let mut budget = core::MAX_INPUT;
-        let document = if let Some(value) = model_value(model, 128, &mut budget)? {
-            py.detach(move || {
-                let definition = serde_json::from_value(value).map_err(core::request_error)?;
-                core::Document::from_model(&definition)
-            })
-        } else {
-            let data = encode(model)?;
-            py.detach(|| core::Document::from_model(&core::parse_model(data.as_bytes())?))
-        };
-        document.map(Self).map_err(failure)
+        let definition = input::model(model)?;
+        py.detach(|| core::Document::from_model(&definition))
+            .map(Self)
+            .map_err(failure)
     }
 
     #[getter]
@@ -147,9 +70,14 @@ impl PyDocument {
     }
 
     /// Project the same tree into the Python factory's input format.
-    fn decode_factory<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let value = py.detach(|| self.0.decode_factory()).map_err(failure)?;
-        pythonize::pythonize(py, &value).map_err(Into::into)
+    #[pyo3(signature = (constructors=None))]
+    fn decode_factory<'py>(
+        &self,
+        py: Python<'py>,
+        constructors: Option<Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let out = output::Output::new(py, constructors);
+        out.finish(self.0.factory_into(&out))
     }
 
     fn edit(&self, py: Python<'_>, edits: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -194,13 +122,20 @@ impl PyDocument {
 }
 
 /// Decode factory formulas alongside their original MathML.
-#[pyfunction]
-fn decode_factory<'py>(py: Python<'py>, source: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+/// Optional constructors consume completed Core list items and formulas.
+/// Package models keep list items as mappings for the package adapters.
+#[pyfunction(signature = (source, constructors=None))]
+fn decode_factory<'py>(
+    py: Python<'py>,
+    source: &Bound<'_, PyAny>,
+    constructors: Option<Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyAny>> {
     let text = xml(source)?;
-    let value = py
-        .detach(|| core::decode::factory_document(text))
+    let parsed = py
+        .detach(|| core::decode::FactorySource::parse(text))
         .map_err(failure)?;
-    pythonize::pythonize(py, &value).map_err(Into::into)
+    let out = output::Output::new(py, constructors);
+    out.finish(parsed.project(&out))
 }
 
 // Keep the Python JSON contract, including rejecting NaN and infinity before
@@ -458,6 +393,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDocument>()?;
     comp::register(module)?;
     module.add_function(wrap_pyfunction!(decode_factory, module)?)?;
+    module.add("FACTORY_TRANSFER", true)?;
     module.add("VALIDATION_OPTIONS", true)?;
     module.add("VALIDATION_EXTENDED_REPORT", true)?;
     module.add("VALIDATION_PACKAGE_CORE_IDS", true)?;

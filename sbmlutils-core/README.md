@@ -39,7 +39,7 @@ fast = core.validate(changed, options={"units_consistency": False})
 assert report["complete"] is False
 ```
 
-The Python module accepts UTF-8 bytes or strings for XML. Native work runs with the interpreter detached. It raises `ValueError` on rejected inputs. The portable engine never calls libSBML. Validate the returned XML on the host before trusting model semantics, units or package references.
+The Python module accepts UTF-8 bytes or strings for XML. XML parsing and serialization run with the interpreter detached. Converting Python fields and calling Python constructors require the interpreter. It raises `ValueError` on rejected inputs. The portable engine never calls libSBML. Validate the returned XML on the host before trusting model semantics, units or package references.
 
 To reuse the parse tree, create a `Document` from XML or a model dictionary. Only the new snapshot sees the edit. The original XML stays available as `source.xml`. For comp, supply external XML explicitly in the `sources` argument to `validate` and `flatten`.
 
@@ -51,6 +51,23 @@ assert changed.decode()["parameters"][0]["value"] == 3
 ```
 
 `Document.validate()` enables specification checks by default. Pass `options={"specification": False}` for the shared Core checks. The stateless `core.validate` retains its existing default.
+
+### Factory transfer
+
+When `FACTORY_TRANSFER` is true, `build` and `Document.from_model` also accept an iterator of pairs. Start with `("model", header)`, then yield a collection name and one row in the same schema as the dictionary interface. The writer consumes each row immediately. The iterator must finish successfully before the writer returns XML.
+
+```python
+def records():
+    yield "model", {"id": "m"}
+    for index in range(1000):
+        yield "parameters", {"id": f"k{index}", "value": index}
+
+snapshot = core.Document.from_model(records())
+values = snapshot.decode_factory(constructors={"parameter": lambda row: row["value"]})
+assert values["parameters"][17] == 17
+```
+
+`decode_factory` and `Document.decode_factory` accept an optional mapping of SBML element names to constructors. Each receives a completed list item as a dictionary. The special `math` constructor receives the original MathML and formula text. Package documents keep list items as dictionaries so their owners can receive extensions. Constructors may run before a later element fails validation, so avoid external side effects. Leave out `constructors` to obtain the ordinary factory projection.
 
 ## Rust
 
