@@ -101,6 +101,8 @@ pub struct Engines {
     began: Instant,
     /// Whether the source answers the forward sensitivities.
     sensitivities: bool,
+    /// The flag of the host which stops an analysis ([`Source::stopped`]).
+    stop: Option<sbmlsim_fit::Stop>,
 }
 
 impl Engines {
@@ -146,7 +148,14 @@ impl Engines {
             },
             began: Instant::now(),
             sensitivities: true,
+            stop: None,
         }
+    }
+
+    /// Sets the flag whose stop ends a sampling of the posterior with the samples it has
+    /// ([`Source::stopped`]), `None` for no flag.
+    pub fn stopping(&mut self, stop: Option<sbmlsim_fit::Stop>) {
+        self.stop = stop;
     }
 
     /// The source with the function of the host which derives the values of the groups of the
@@ -321,7 +330,33 @@ impl Source for Engines {
             .map_err(|e| Miss::Failed(FitProblemError::analysis(e.to_string())))
     }
 
+    fn sensitivities_many(&mut self, points: &[Vec<f64>]) -> Result<Vec<Option<Vec<f64>>>, Miss> {
+        if !self.sensitivities {
+            return Ok(vec![None; points.len()]);
+        }
+        let (threads, observe) = (self.threads, self.observe.clone());
+        let problem = self
+            .sensitive
+            .problem(threads, observe.as_ref(), &self.deriving)?;
+        if problem.refused_jacobian().is_some() {
+            return Ok(vec![None; points.len()]);
+        }
+        // the conditions of all points one batch; a batch which an error of the engine ends
+        // is taken a point at a time, so only the point of the error has no jacobian
+        Ok(match problem.jacobians(points) {
+            Ok(jacobians) => jacobians.into_iter().map(Some).collect(),
+            Err(_) => points
+                .iter()
+                .map(|point| problem.jacobian(point).ok())
+                .collect(),
+        })
+    }
+
     fn seconds(&self) -> Option<f64> {
         Some(self.began.elapsed().as_secs_f64())
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(sbmlsim_fit::Stop::stopped)
     }
 }

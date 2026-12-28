@@ -13,6 +13,8 @@
 //! - [`profile_likelihood`]: the adaptive walk of the profile likelihood of parameters, the
 //!   other parameters fitted again at every point by the trust region of a fit, with the
 //!   confidence intervals and the classification of sbmlsim;
+//! - [`posterior_sample`]: the samples of the posterior by Markov chain Monte Carlo, the
+//!   samplers of `sbmlsim-mcmc` on the cost of the problem;
 //! - [`predictive_check`]: the subjects of a variability, the virtual groups of the data and
 //!   the bands and the coverage of a visual predictive check.
 //!
@@ -36,6 +38,7 @@ mod posterior;
 mod predictive;
 mod profile;
 mod run;
+mod sample;
 mod seeds;
 
 pub use asking::{AnalysisAsk, AnalysisAsking, Told};
@@ -51,6 +54,7 @@ pub use profile::{
     Identifiability, IdentifiabilityResult, ParameterProfile, ProfileSettings, profile_likelihood,
 };
 pub use run::{AnalysisAnswer, AnalysisRequest, PredictiveRequest, ProfileRequest, run_analyses};
+pub use sample::{PosteriorSample, SampleOptions, posterior_sample};
 pub use seeds::seed_sequence_u64;
 
 use sbmlsim_fit::{FitError, FitRequest, NoiseKind, Scale};
@@ -128,10 +132,35 @@ pub trait Source {
     /// none), whose message names why; [`Miss::Pending`] as [`Source::residuals`].
     fn sensitivities(&mut self, point: &[f64]) -> Result<Vec<f64>, Miss>;
 
+    /// [`Source::sensitivities`] at several points, one jacobian per point in their order,
+    /// `None` for a point whose sensitivities fail: the points of one call are independent,
+    /// so a host evaluates them together, and the jacobian of a point is the one of the point
+    /// alone. A source which has no sensitivities at all answers `None` for every point.
+    ///
+    /// # Errors
+    ///
+    /// [`Miss::Pending`] as [`Source::residuals`].
+    fn sensitivities_many(&mut self, points: &[Vec<f64>]) -> Result<Vec<Option<Vec<f64>>>, Miss> {
+        points
+            .iter()
+            .map(|point| match self.sensitivities(point) {
+                Ok(jacobian) => Ok(Some(jacobian)),
+                Err(Miss::Failed(_)) => Ok(None),
+                Err(Miss::Pending) => Err(Miss::Pending),
+            })
+            .collect()
+    }
+
     /// The seconds since the analysis began, which a timeout of a profile reads; `None` for a
     /// host without a clock, which refuses a timeout.
     fn seconds(&self) -> Option<f64> {
         None
+    }
+
+    /// Whether the host asked the analysis to stop, which a sampling of the posterior reads
+    /// after every batch and ends with the samples of the iterations it completed.
+    fn stopped(&self) -> bool {
+        false
     }
 }
 
@@ -652,9 +681,33 @@ impl Analyses {
         source: &mut dyn Source,
         x: &[f64],
     ) -> Result<Vec<f64>, Miss> {
+        let jacobian = source.sensitivities(&self.engine_point(x))?;
+        self.placed_jacobian(&jacobian)
+    }
+
+    /// [`Analyses::sensitivity_jacobian`] at several points, one call of the source: `None`
+    /// for a point whose sensitivities fail.
+    pub(crate) fn sensitivity_jacobians(
+        &self,
+        source: &mut dyn Source,
+        points: &[Vec<f64>],
+    ) -> Result<Vec<Option<Vec<f64>>>, Miss> {
+        if points.is_empty() {
+            return Ok(Vec::new());
+        }
+        let engine: Vec<Vec<f64>> = points.iter().map(|x| self.engine_point(x)).collect();
+        source
+            .sensitivities_many(&engine)?
+            .into_iter()
+            .map(|jacobian| jacobian.map(|j| self.placed_jacobian(&j)).transpose())
+            .collect()
+    }
+
+    /// The rows of the data of a jacobian of the request of the cost in the order of the
+    /// residuals of the problem, its columns in the search space of the problem.
+    fn placed_jacobian(&self, jacobian: &[f64]) -> Result<Vec<f64>, Miss> {
         let k = self.document.parameters.len();
         let rows = self.cost.rows.len();
-        let jacobian = source.sensitivities(&self.engine_point(x))?;
         let data = self.length - self.prior_rows();
         if jacobian.len() != rows * k {
             return Err(Miss::Failed(FitProblemError::analysis(format!(

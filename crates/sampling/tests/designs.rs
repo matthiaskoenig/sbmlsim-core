@@ -806,6 +806,37 @@ fn the_draws_of_the_designs_of_a_fit_have_the_mean_and_the_covariance_of_their_n
     );
     let mean = c[1].iter().sum::<f64>() / n;
     assert!((mean - 2.0).abs() < 4.0 * (0.04 / n).sqrt(), "{mean}");
+    // sample_parameters: the samples of the host, thinned evenly, in the units of the model
+    let sample = |n: usize| {
+        design(&datum(&json!({
+            "method": "sample_parameters",
+            "options": {
+                "n": n, "opid": "op", "sid": "best", "method": "nuts",
+                "objective": "posterior", "pids": ["p1", "p2"], "scales": ["LOG10", "LINEAR"],
+                "values": [10.0, 2.0], "units": ["mM", null], "defaults": ["k1", "p2"],
+                "draws": [[0.0, 1.0], [1.0, 2.0], [2.0, 3.0], [3.0, 4.0], [4.0, 5.0], [5.0, 6.0]],
+            },
+        })))
+    };
+    let output = sample(6).unwrap();
+    assert_eq!(
+        columns(&output),
+        vec![
+            vec![1.0, 10.0, 100.0, 1e3, 1e4, 1e5],
+            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        ]
+    );
+    assert_eq!(output.values[0].0, "k1");
+    assert_eq!(output.values[0].1.unit.as_deref(), Some("mM"));
+    let record = output.record.to_json();
+    assert_eq!(record["method"], "sample_parameters");
+    assert_eq!(record["options"]["samples"], 6);
+    assert_eq!(columns(&sample(3).unwrap())[1], vec![2.0, 4.0, 6.0]);
+    assert_eq!(columns(&sample(1).unwrap())[1], vec![4.0]);
+    assert_eq!(
+        sample(7).unwrap_err().message,
+        "The posterior of 'op' has 6 samples, fewer than the 7 points of the design."
+    );
     // profile_parameters: the draws follow the profile density, the median at the optimum of a
     // symmetric profile
     let mut profile = case_named("profile_parameters_closed");
@@ -865,7 +896,8 @@ fn an_unknown_field_or_method_is_refused() {
     assert_eq!(
         error.message,
         "The method of a design is one of local, random, lhs, sobol, fast, morris, population, \
-         fit_parameters, profile_parameters, posterior_parameters, fit_repeats, not 'nope'."
+         fit_parameters, profile_parameters, posterior_parameters, sample_parameters, fit_repeats, \
+         not 'nope'."
     );
     let error = design(&datum(&json!({"method": "lhs", "speed": 1}))).unwrap_err();
     assert_eq!(error.kind.name(), "TypeError");

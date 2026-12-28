@@ -9,6 +9,9 @@
 //! - `posterior_parameters`: the multivariate normal of the Laplace approximation of the posterior
 //!   in the space of the `parameter_scale`;
 //! - `fit_repeats`: the best parameter sets of the repeats of a fit.
+//! - `sample_parameters`: samples of the posterior of a fit by Markov chain Monte Carlo, thinned
+//!   evenly to the points of the design (the joint posterior as the chains sampled it, with no
+//!   distribution fitted to it).
 //!
 //! The host reads the numbers of the records of a fit (the information, its variance and its
 //! rank, the profiles, the posterior, the parameter sets) and gives them in the options of the
@@ -31,6 +34,9 @@
 //!   parameter: `pid`, `values`, `costs`, `converged`, `index_optimum`, `ci_lower`, `ci_upper`,
 //!   `bounds` (`[lower, upper]` of its `FitParameter`, `null` without one), `scale`, `unit`,
 //!   `value` (its fitted value, `null` without one) and `target` (its default target).
+//! - `sample_parameters`: `n`, `opid`, `sid`, `method`, `objective`, `pids`, `scales`, `values`,
+//!   `units`, `defaults`, `targets` and `draws` (the samples, a row of the parameters each, in
+//!   the space of the scales).
 //! - `fit_repeats`: `size`, `sets` (the parameter sets of the fit, the best first, each `sid`,
 //!   `cost` and `values` by pid in the units of the first set), `units` (by pid), `defaults` (the
 //!   default target by pid) and `targets`.
@@ -537,6 +543,95 @@ pub(crate) fn posterior_parameters(request: &mut Request) -> Result<DesignOutput
         coordinates: Vec::new(),
         record: record(
             "posterior_parameters",
+            Vec::new(),
+            record_options,
+            parameters.references(&names),
+        ),
+        warnings: Vec::new(),
+    })
+}
+
+/// `sample_parameters`: `n` of the samples of the posterior of a fit, the rows of `draws` in the
+/// space of the scales, in the units of the model. The points are the samples at the middles
+/// of `n` equal parts of the rows, `floor((2 i + 1) N / (2 n))`, so a design of every sample is
+/// the samples in their order and a smaller one thins them evenly; the design draws nothing and
+/// takes no seed. The host gives the samples it keeps (after the burn-in, the chains one after
+/// another or interleaved).
+pub(crate) fn sample_parameters(request: &mut Request) -> Result<DesignOutput> {
+    request.refuse(&["targets", "distributions", "correlation", "seed"])?;
+    let method = request.method;
+    let options = &mut request.options;
+    let n = count(options.required("n")?, "n")?;
+    let opid = kept(options, "opid");
+    let sid = kept(options, "sid");
+    let sampler = kept(options, "method");
+    let objective = kept(options, "objective");
+    let parameters = Parameters::read(options)?;
+    let k = parameters.pids.len();
+    let defaults = strings(options, "defaults")?;
+    let overrides = overrides(options)?;
+    let rows = match options.required("draws")? {
+        Datum::List(rows) => rows,
+        other => {
+            return Err(option_error(
+                method,
+                "draws",
+                "a list of the samples, a row of the parameters each",
+                other,
+            ));
+        }
+    };
+    let mut draws = Vec::with_capacity(rows.len() * k);
+    for row in rows {
+        let row = numbers_of(row, method, "draws")?;
+        if row.len() != k {
+            return Err(SamplingError::value(format!(
+                "A sample of the design '{method}' has a value per parameter, {k} of {}, not {}.",
+                python_str_list(&parameters.pids),
+                row.len()
+            )));
+        }
+        draws.extend(row);
+    }
+    let total = rows.len();
+    options.finish()?;
+    let names = targets_of(&parameters.pids, &defaults, &overrides)?;
+    if n > total {
+        return Err(SamplingError::value(format!(
+            "The posterior of '{}' has {total} samples, fewer than the {n} points of the design.",
+            text_of(&opid)
+        )));
+    }
+    let mut points = Vec::with_capacity(n * k);
+    for i in 0..n {
+        let row = ((2 * i as u128 + 1) * total as u128 / (2 * n as u128)) as usize;
+        points.extend_from_slice(&draws[row * k..(row + 1) * k]);
+    }
+    let (columns, bad) = from_scales(&points, n, &parameters.scales, &parameters.pids);
+    if !bad.is_empty() {
+        return Err(SamplingError::value(format!(
+            "The samples of the parameters {} of the posterior of '{}' are not finite in the \
+             units of the model.",
+            python_str_list(&bad),
+            text_of(&opid)
+        )));
+    }
+    let record_options = vec![
+        ("n".into(), Datum::Int(n as i128)),
+        ("samples".into(), Datum::Int(total as i128)),
+        ("opid".into(), opid),
+        ("sid".into(), sid),
+        ("method".into(), sampler),
+        ("objective".into(), objective),
+        ("pids".into(), parameters.pid_list()),
+        ("scales".into(), parameters.scale_list()),
+    ];
+    Ok(DesignOutput {
+        values: parameters.quantities(&names, columns),
+        labels: None,
+        coordinates: Vec::new(),
+        record: record(
+            "sample_parameters",
             Vec::new(),
             record_options,
             parameters.references(&names),

@@ -793,6 +793,7 @@ impl PetabProblemPy {
             proposal: optional_python(proposal, "proposal")?,
             tempering: optional_python(tempering, "tempering")?,
             ensemble: optional_python(ensemble, "ensemble")?,
+            nuts: None,
         };
         let answer = py
             .detach(|| self.executor.sample(&starts, &settings))
@@ -1135,6 +1136,7 @@ fn sample_dict(
         PyArray1::from_vec(py, found.autocorrelation.clone()),
     )?;
     diagnostics.set_item("ess", PyArray1::from_vec(py, found.ess.clone()))?;
+    diagnostics.set_item("rhat", PyArray1::from_vec(py, found.rhat.clone()))?;
     out.set_item("diagnostics", diagnostics)?;
     out.set_item("settings", to_python(py, &answer.settings)?)?;
     out.set_item("seconds", answer.seconds)?;

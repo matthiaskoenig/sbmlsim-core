@@ -158,6 +158,7 @@ fn answers() -> String {
                 .unwrap();
         }
         let request = AnalysisRequest {
+            sample: None,
             parameter_set: Some(ParameterSet {
                 sid: "plain".to_string(),
                 values: Ordered(values.iter().map(|(k, v)| ((*k).to_string(), *v)).collect()),

@@ -6224,7 +6224,7 @@ var sbmlsimCore = (() => {
      *   logPosterior: Float64Array, logPrior: Float64Array, beta: number, acceptance: number}[],
      *   swapRates: Float64Array, iterations: number, evaluations: number, stopped: boolean,
      *   diagnostics: {burnIn: number, burnIns: number[], converged: boolean,
-     *   autocorrelation: Float64Array, ess: Float64Array}, settings: object, seconds: number}>}
+     *   autocorrelation: Float64Array, ess: Float64Array, rhat: Float64Array}, settings: object, seconds: number}>}
      *   the samples of every chain (of a parallel tempering from the posterior up, `beta` 1
      *   first), in the space of the sampling (`x`) and in the units of the model (`values`), a
      *   row per sample, the start first; the rates of the swaps of neighbouring temperatures;
@@ -6666,7 +6666,8 @@ var sbmlsimCore = (() => {
         burnIns: diagnostics.burn_ins,
         converged: diagnostics.converged,
         autocorrelation: numbers(diagnostics.autocorrelation),
-        ess: numbers(diagnostics.ess)
+        ess: numbers(diagnostics.ess),
+        rhat: numbers(diagnostics.rhat)
       },
       settings: sampleSettingsValue(done.settings),
       seconds
@@ -7229,7 +7230,8 @@ var sbmlsimCore = (() => {
         burn_ins: diagnostics.burnIns,
         converged: diagnostics.converged,
         autocorrelation: doubles(diagnostics.autocorrelation),
-        ess: doubles(diagnostics.ess)
+        ess: doubles(diagnostics.ess),
+        rhat: doubles(diagnostics.rhat ?? [])
       },
       values: sample.chains.map((chain) => chain.values.map(doubles)),
       settings: snakeValue(sample.settings, /* @__PURE__ */ new Set(["method", "betaInit"])),
@@ -7584,7 +7586,7 @@ var sbmlsimCore = (() => {
     }
     return record;
   }
-  var SEEDLESS = /* @__PURE__ */ new Set(["local", "fit_repeats"]);
+  var SEEDLESS = /* @__PURE__ */ new Set(["local", "fit_repeats", "sample_parameters"]);
   function text(name, value, what) {
     if (typeof value !== "string") throw new TypeError(`${name}(): ${what} is a string`);
     return value;

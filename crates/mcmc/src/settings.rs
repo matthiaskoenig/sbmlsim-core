@@ -31,15 +31,20 @@ pub enum Method {
     /// The affine-invariant ensemble sampler of Goodman and Weare 2010 with the stretch move,
     /// as emcee runs it.
     Ensemble,
+    /// The No-U-Turn sampler of Hoffman and Gelman 2014 with the multinomial sampling of
+    /// Betancourt 2017 and the adaptation of the step size and of the mass matrix of Stan: a
+    /// sampler of the gradient of the log density ([`crate::nuts::NutsSampler`]).
+    Nuts,
 }
 
 impl Method {
     /// The names of the methods, as a request writes them.
-    pub const NAMES: [&'static str; 4] = [
+    pub const NAMES: [&'static str; 5] = [
         "adaptive_metropolis",
         "parallel_tempering",
         "adaptive_parallel_tempering",
         "ensemble",
+        "nuts",
     ];
 
     /// The name of the method, as a request writes it.
@@ -50,6 +55,7 @@ impl Method {
             Method::ParallelTempering => Self::NAMES[1],
             Method::AdaptiveParallelTempering => Self::NAMES[2],
             Method::Ensemble => Self::NAMES[3],
+            Method::Nuts => Self::NAMES[4],
         }
     }
 
@@ -61,6 +67,7 @@ impl Method {
             Method::ParallelTempering,
             Method::AdaptiveParallelTempering,
             Method::Ensemble,
+            Method::Nuts,
         ]
         .into_iter()
         .find(|method| method.name() == name)
@@ -69,7 +76,19 @@ impl Method {
     /// Whether the method runs adaptive Metropolis chains, alone or tempered.
     #[must_use]
     pub fn metropolis(self) -> bool {
-        self != Method::Ensemble
+        matches!(
+            self,
+            Method::AdaptiveMetropolis
+                | Method::ParallelTempering
+                | Method::AdaptiveParallelTempering
+        )
+    }
+
+    /// Whether the method reads the gradient of the log density, which the sampler of the
+    /// densities ([`crate::Sampler`]) does not carry: [`crate::nuts::NutsSampler`] asks for it.
+    #[must_use]
+    pub fn gradient(self) -> bool {
+        self == Method::Nuts
     }
 
     /// Whether the method tempers its chains.
@@ -112,6 +131,71 @@ pub struct SampleSettings {
     /// The walkers of an ensemble.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ensemble: Option<EnsembleSettings>,
+    /// The chains and the adaptation of the No-U-Turn sampler.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nuts: Option<NutsSettings>,
+}
+
+/// The mass matrix the No-U-Turn sampler adapts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MassMatrix {
+    /// The variance of every parameter, for a posterior of very many parameters.
+    Diagonal,
+    /// The covariance of the draws, which follows the correlations of the parameters of a
+    /// model: the default.
+    #[default]
+    Dense,
+}
+
+/// The settings of the No-U-Turn sampler.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NutsSettings {
+    /// The number of the chains, each adapted on its own.
+    pub chains: usize,
+    /// The iterations of the adaptation of the step size and the mass matrix before the
+    /// samples of a chain, which are no samples. Fewer than 20 adapt the step size alone.
+    pub tune: usize,
+    /// The depth of the tree of an iteration, which takes fewer than `2^max_depth` gradients.
+    pub max_depth: u64,
+    /// The acceptance rate the step size adapts to.
+    pub target_accept: f64,
+    /// The mass matrix.
+    pub mass_matrix: MassMatrix,
+}
+
+impl Default for NutsSettings {
+    fn default() -> Self {
+        NutsSettings {
+            chains: CHAINS,
+            tune: 500,
+            max_depth: 8,
+            target_accept: 0.8,
+            mass_matrix: MassMatrix::Dense,
+        }
+    }
+}
+
+impl NutsSettings {
+    fn check(&self) -> Result<()> {
+        if self.chains == 0 {
+            return Err(invalid("chains is 0, not a positive number"));
+        }
+        if self.max_depth == 0 || self.max_depth > 20 {
+            return Err(invalid(format!(
+                "max_depth is {}, not a number in [1, 20]",
+                self.max_depth
+            )));
+        }
+        within(
+            "target_accept",
+            self.target_accept,
+            0.0,
+            1.0,
+            (false, false),
+        )
+    }
 }
 
 impl Default for SampleSettings {
@@ -125,6 +209,7 @@ impl Default for SampleSettings {
             proposal: None,
             tempering: None,
             ensemble: None,
+            nuts: None,
         }
     }
 }
@@ -307,7 +392,17 @@ impl SampleSettings {
                 "the method {name} has no walkers: ensemble is for the method ensemble"
             )));
         }
+        if method != Method::Nuts && self.nuts.is_some() {
+            return Err(invalid(format!(
+                "the method {name} adapts no step size: nuts is for the method nuts"
+            )));
+        }
         let mut resolved = self.clone();
+        if method == Method::Nuts {
+            let nuts = self.nuts.clone().unwrap_or_default();
+            nuts.check()?;
+            resolved.nuts = Some(nuts);
+        }
         if method.metropolis() {
             let proposal = self.proposal.clone().unwrap_or_default();
             proposal.check(dimension)?;

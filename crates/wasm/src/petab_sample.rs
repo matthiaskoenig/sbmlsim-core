@@ -69,6 +69,7 @@ fn answer_json(answer: &SampleAnswer) -> Value {
             "converged": diagnostics.converged,
             "autocorrelation": numbers(&diagnostics.autocorrelation),
             "ess": numbers(&diagnostics.ess),
+            "rhat": numbers(&diagnostics.rhat),
         },
         "settings": answer.settings,
         "seconds": number(answer.seconds),

@@ -152,7 +152,7 @@ function recordOf(json) {
 }
 
 /** The methods of a design which draw no points and take no seed. */
-const SEEDLESS = new Set(["local", "fit_repeats"]);
+const SEEDLESS = new Set(["local", "fit_repeats", "sample_parameters"]);
 
 /** A text argument. */
 function text(name, value, what) {

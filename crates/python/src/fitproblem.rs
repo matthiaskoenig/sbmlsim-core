@@ -746,9 +746,13 @@ impl DocumentProblemPy {
                     "The request of the analyses: {error}"
                 )))
             })?;
-        let answer = py
-            .detach(|| self.problem.analyses(&request, fitted.as_deref()))
-            .map_err(fitproblem_error)?;
+        // on a thread of its own, so an interrupt of python stops a sampling of the posterior
+        // after its batch
+        let problem = &self.problem;
+        let answer = crate::runtime::reported(py, None, |stop, _| {
+            problem.analyses_stopping(&request, fitted.as_deref(), Some(stop))
+        })?
+        .map_err(fitproblem_error)?;
         serde_json::to_string(&answer)
             .map_err(|error| PyRuntimeError::new_err(format!("the answer as JSON: {error}")))
     }

@@ -101,6 +101,41 @@ fn the_jacobian_of_the_sensitivities_is_the_one_of_the_residuals() {
 }
 
 #[test]
+fn the_jacobians_of_several_points_are_the_ones_of_each_point_in_one_batch() {
+    for (choice, simulations) in [
+        (JacobianChoice::Sensitivities, 3),
+        (JacobianChoice::DifferenceQuotient, 9),
+    ] {
+        let mut definition = sensitive(Scale::Log10);
+        definition.jacobian = choice;
+        let problem = Problem::new(definition, model(), 2).unwrap();
+        let x = problem.start();
+        let points: Vec<Vec<f64>> = [0.0, 0.1, -0.2]
+            .iter()
+            .map(|shift| x.iter().map(|v| v + shift).collect())
+            .collect();
+        let alone: Vec<Vec<f64>> = points
+            .iter()
+            .map(|point| problem.jacobian(point).unwrap())
+            .collect();
+
+        let before = problem.simulations();
+        let together = problem.jacobians(&points).unwrap();
+
+        assert_eq!(problem.simulations() - before, simulations, "{choice:?}");
+        let bits = |jacobians: &[Vec<f64>]| -> Vec<Vec<u64>> {
+            jacobians
+                .iter()
+                .map(|jacobian| jacobian.iter().map(|v| v.to_bits()).collect())
+                .collect()
+        };
+        assert_eq!(bits(&together), bits(&alone), "{choice:?}");
+        assert_ne!(together[0], together[1]);
+        assert!(problem.jacobians(&[]).unwrap().is_empty());
+    }
+}
+
+#[test]
 fn the_jacobian_of_the_differences_is_the_one_of_the_residuals_as_well() {
     // the finite differences of sbmlsim, which step by 1e-3 of the parameter: the same
     // jacobian to about that step

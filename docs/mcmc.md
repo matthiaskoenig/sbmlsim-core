@@ -1,10 +1,10 @@
 # Posterior sampling
 
-This page covers the sampling of the posterior of a [PEtab](petab.md) problem by Markov chain Monte Carlo (`sample/1`): the adaptive Metropolis algorithm, parallel tempering and the affine-invariant ensemble sampler, their diagnostics, and how a page runs them on a pool of workers.
+This page covers the sampling of the posterior of a [PEtab](petab.md) problem by Markov chain Monte Carlo (`sample/1`): the adaptive Metropolis algorithm, parallel tempering and the affine-invariant ensemble sampler, their diagnostics, and how a page runs them on a pool of workers; and the sampling of [the posterior of a document](#the-posterior-of-a-document) of a fit of sbmlsim, with the No-U-Turn sampler on the gradient of the engine.
 
 | Rust crate | Python | JavaScript |
 |---|---|---|
-| `sbmlsim-mcmc` (the samplers), `sbmlsim-petab` (`Executor::sample`) | `petab.Problem.sample` | `problem.sample` of `sbmlsim-core/petab` |
+| `sbmlsim-mcmc` (the samplers), `sbmlsim-petab` (`Executor::sample`), `sbmlsim-fitproblem` (`analyses::posterior_sample`) | `petab.Problem.sample`, `fitproblem.sample` | `problem.sample` of `sbmlsim-core/petab` |
 
 The samplers are the ones of [pyPESTO](https://pypesto.readthedocs.io) ([Schälte et al. 2023](references.md#schalte2023); `AdaptiveMetropolisSampler`, `ParallelTemperingSampler`, `AdaptiveParallelTemperingSampler`) and of [emcee](https://emcee.readthedocs.io) ([Foreman-Mackey et al. 2013](references.md#foremanmackey2013); `EnsembleSampler` with the stretch move), written in Rust and driven ask/tell: a sampler asks for the log densities of a batch of points and is told them. Every batch is one batch of the engine, so the simulations of a batch run next to each other on every thread, natively and on the workers of a page.
 
@@ -78,14 +78,60 @@ The answer echoes the inverse temperatures as `betas`. The proposals of every te
 | `parameters`, `scales`, `lower`, `upper` | the columns of a sample, their scales and the bounds of the space |
 | `swap_rates` | the rate of the accepted swaps of every pair of neighbouring temperatures |
 | `iterations`, `evaluations`, `stopped` | the iterations completed, the points evaluated, and whether the sampling was stopped before its end |
-| `diagnostics` | `burn_in`, `burn_ins`, `converged`, `autocorrelation` and `ess` of the chains of the posterior |
+| `diagnostics` | `burn_in`, `burn_ins`, `converged`, `autocorrelation`, `ess` and `rhat` of the chains of the posterior |
 | `settings`, `seconds` | the settings with the defaults of the method, and the time |
 
 A stopped sampling answers the samples of the iterations it completed, the same as the first iterations of the sampling which was not stopped.
 
 The samples of the posterior after the burn-in are an ensemble whose [prediction bands](petab.md#prediction-bands-of-an-ensemble) show the uncertainty of the predictions: `petab.ensemble_from_sample(answer, burn_in=, thin=)` in python and `ensembleFromSample(answer, { burnIn, thin })` in JavaScript give its members, the `values` of the chains of the posterior.
 
-**Diagnostics.** The chains of the posterior are every chain but those of a temperature above 1. The burn-in of a chain is the sequential Geweke test ([Geweke 1992](references.md#geweke1992)) of pyPESTO (`burn_in_by_sequential_geweke`, [Ballnus et al. 2017](references.md#ballnus2017)): the chain without its first `i n / 20` samples is tested for equal means of its first tenth and its last half, the p-values of the parameters combined by Bonferroni, and the burn-in is the first start Holm's procedure of the level `2 (1 - Phi(zscore))` does not reject. The `burn_in` is the largest of the chains; a chain which passes no start is not `converged`. After the burn-in, `autocorrelation` is the integrated autocorrelation time of every parameter with the automatic window of Sokal ([Sokal 1997](references.md#sokal1997)) as emcee estimates it (`c = 5`, of the mean autocorrelation function of the chains), and `ess` the samples of all chains after the burn-in divided by it.
+**Diagnostics.** The chains of the posterior are every chain but those of a temperature above 1. The burn-in of a chain is the sequential Geweke test ([Geweke 1992](references.md#geweke1992)) of pyPESTO (`burn_in_by_sequential_geweke`, [Ballnus et al. 2017](references.md#ballnus2017)): the chain without its first `i n / 20` samples is tested for equal means of its first tenth and its last half, the p-values of the parameters combined by Bonferroni, and the burn-in is the first start Holm's procedure of the level `2 (1 - Phi(zscore))` does not reject. The `burn_in` is the largest of the chains; a chain which passes no start is not `converged`. After the burn-in, `autocorrelation` is the integrated autocorrelation time of every parameter with the automatic window of Sokal ([Sokal 1997](references.md#sokal1997)) as emcee estimates it (`c = 5`, of the mean autocorrelation function of the chains), and `ess` the samples of all chains after the burn-in divided by it. `rhat` is the rank-normalized split R-hat of every parameter ([Vehtari et al. 2021](references.md#vehtari2021)): every chain after the burn-in is split into its halves, the values of all halves are replaced by the normal scores of their ranks, and R-hat compares the variance between the halves with the variance within them, for the values and for their absolute deviations from the median, of which it is the larger. Chains which sample one distribution have an R-hat near 1 (below 1.01), also the halves of a single chain; a parameter no chain moves has none (`NaN`).
+
+## The posterior of a document
+
+The analysis `sample` of a [document `fitproblem/1`](fitproblem.md#the-analyses-of-a-document) samples the posterior of a fit of sbmlsim with the same samplers, in the space its optimizer searches (the values of the parameters on their scales, between their bounds), and answers `posteriorsample/1`:
+
+```python
+from sbmlsim_core import fitproblem
+
+sample = fitproblem.sample(
+    document, {"model": sbml}, {"k": 0.2}, method="ensemble", samples=2000, seed=1
+)
+sample["chains"][0]["x"]  # the samples of a chain, a row per sample, on the scales
+sample["diagnostics"]["rhat"]  # near 1 for chains of one distribution
+```
+
+**The target** is `exp(-cost / sigma2)` of the cost the fit minimizes, which the [Laplace approximation](fitproblem.md#the-analyses-of-a-document) expands at the parameter set, so the two describe one posterior:
+
+| objective | the density | `sigma2` |
+|---|---|---|
+| `posterior` | the likelihood of the noise models times the priors | 1 |
+| `likelihood` | the likelihood, a parameter uniform between its bounds on its scale | 1 |
+| `least_squares` | the normal likelihood of the weighted residuals | `2 cost / (n - k)` at the parameter set, the variance of the Fisher information, held while the chains move |
+
+The chains start at `starts` or at the parameter set. A point whose simulations fail is rejected, and a parameter of equal bounds is refused. Every batch of a sampler is one batch of the engine, so the answer is the same on any number of threads. A sampling of `max_seconds` or one the host stops (an interrupt of python) ends after its batch with the samples of the iterations it completed (`stopped`). The analysis runs in the native hosts (Rust and Python); a page samples a PEtab problem with `problem.sample`.
+
+### The No-U-Turn sampler
+
+`method="nuts"` samples with the No-U-Turn sampler ([Hoffman and Gelman 2014](references.md#hoffman2014)) of `sbmlsim-mcmc`: Hamiltonian Monte Carlo whose trajectories end where they turn back, with the multinomial sampling and the termination criterion of [Betancourt 2017](references.md#betancourt2017) and the adaptation of Stan ([Carpenter et al. 2017](references.md#carpenter2017)) in the first `tune` iterations of every chain, the step size by dual averaging and the mass matrix from the draws of windows of doubling length. It reads the gradient of the log density, `-J'r / sigma2` of the jacobian of the forward sensitivities of the residuals of the data plus the gradient of the log prior, so it follows a posterior of many or correlated parameters where a random walk does not, at the price of the sensitivities of every point. The settings are the block `nuts`:
+
+| setting | default | what it is |
+|---|---|---|
+| `chains` | 4 | the chains, each adapted on its own, started at one start or each at its own |
+| `tune` | 500 | the iterations of the adaptation before the samples of a chain, which are no samples; fewer than 20 adapt the step size alone |
+| `max_depth` | 8 | the depth of the tree of an iteration, which takes fewer than `2^max_depth` gradients |
+| `target_accept` | 0.8 | the acceptance rate the step size adapts to |
+| `mass_matrix` | `dense` | `dense`, the covariance of the draws, which follows the correlations of the parameters of a model, or `diagonal`, the variance of every parameter, for a posterior of very many parameters |
+
+The sampler samples an unbounded space, so a parameter of two finite bounds is sampled by the logit of its place between them (one finite bound: the logarithm of its distance from it) with the derivative of that map in the density; the samples are the ones of the density in the box. The answer has `nuts`: the iterations `tuned`, and per chain the `divergences` (samples whose trajectory diverged; more than a few say the sampler does not follow the posterior there, raise `target_accept`), the `step_size` and the `gradients` evaluated. The `acceptance` of a chain is the mean acceptance rate of the leapfrog steps of its samples.
+
+**It starts at the Laplace approximation.** The mass matrix of every chain starts at the covariance of the [Laplace approximation](fitproblem.md#the-analyses-of-a-document) of the parameter set, so the first step sizes are already the ones of the scales and the correlations of the posterior and the adaptation refines them with the draws; a parameter set which has no such approximation (a direction neither the data nor the priors constrain) starts at the unit matrix. On a posterior of two parameters of a correlation of -0.98 this is a quarter of the gradients of an iteration and three times the effective samples.
+
+**One batch per step.** The tree of an iteration is built a leapfrog step at a time ([Phan et al. 2019](references.md#phan2019)), so a batch of the sampler is the next step of every chain: the residuals of its points are one batch of the engine and their sensitivities another, and the chains are simulated next to each other on its threads. The chains advance independently, so one whose trajectories are shorter completes earlier, and a sampling which is stopped has the samples of the iterations all chains completed.
+
+**The same chains everywhere.** The draws are the streams of sbmlsim-core and every function is the one of libm, as for the other samplers, so a seed gives the same chains on any number of threads, and for a log density of the same bits on every target (the tests hold the hashes of chains natively and under wasmtime).
+
+**It needs the sensitivities.** The sampler is refused (kind `unsupported`) for a problem whose curves carry no forward sensitivities, naming why, and for a host which simulates the conditions itself (a page), whose tables carry none. The sampling of a PEtab problem (`sample/1`), which asks and tells densities without their gradient, refuses the method. A point whose simulations or sensitivities fail to integrate is a divergence.
 
 ## In Rust
 
@@ -105,6 +151,8 @@ while let Ask::Evaluate(points) = sampler.ask() {
 }
 let chains = sampler.chains(); // the samples, the acceptance and the diagnostics
 ```
+
+A host which has the gradient of its log density samples with the No-U-Turn sampler the same way: `NutsSampler` of `sbmlsim_mcmc::nuts` asks for a batch of points and is told `Some(Gradient { density, gradient })` of every one, `None` where there is none.
 
 `sampler.stop()` ends a sampling at its next ask with the samples so far, and `sbmlsim_mcmc::diagnostics` has the Geweke test, the autocorrelation times and the effective sample sizes for chains of any origin.
 

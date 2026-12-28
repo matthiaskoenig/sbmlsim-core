@@ -2463,6 +2463,17 @@ struct Shot<'a> {
     values: &'a [f64],
 }
 
+/// The jacobian of a point out of the forward sensitivities, its residuals where they were asked
+/// for, and the conditions whose blocks are the differences of their simulations, see
+/// [`Problem::jacobian_of_sensitivities`].
+#[cfg(feature = "native")]
+type SensitivityJacobian = (Vec<f64>, Option<PointResiduals>, usize);
+
+/// The outcome of the sensitivities of a condition: the block of its jacobian, its residuals
+/// where they are read, and whether the block is finite.
+#[cfg(feature = "native")]
+type SensitivityOutcome = sbmlsim_batch::Outcome<(Vec<f64>, Option<Vec<f64>>, bool)>;
+
 /// The block of the jacobian of a condition whose sensitivities failed, out of the differences
 /// of its simulations, and its output at the point, see [`Problem::fallback_blocks`].
 #[cfg(feature = "native")]
@@ -4542,6 +4553,37 @@ impl Problem {
         self.optimizer_jacobian(x)
     }
 
+    /// [`Problem::jacobian`] at several points of the search space, one jacobian per point in
+    /// the order of the points: the conditions of the points of a jacobian of the forward
+    /// sensitivities are one batch of the engine, so the points are simulated next to each
+    /// other, as [`Problem::residuals_many`] simulates the ones of its residuals. The jacobian
+    /// of a point is the one of [`Problem::jacobian`] whatever the other points and the
+    /// threads are. The jacobians of the differences of a problem without sensitivities are
+    /// taken one point after the other, each a batch of its own.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::jacobian`].
+    #[cfg(feature = "native")]
+    pub fn jacobians(&self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        if let Some(message) = &self.refused_jacobian {
+            return Err(FitError::Request(message.clone()));
+        }
+        if self.jacobian == JacobianChoice::Sensitivities {
+            let points: Vec<&[f64]> = points.iter().map(Vec::as_slice).collect();
+            Ok(self
+                .jacobians_of_sensitivities(&points, false)?
+                .into_iter()
+                .map(|(jacobian, _, _)| jacobian)
+                .collect())
+        } else {
+            points
+                .iter()
+                .map(|x| Ok(self.jacobian_of_differences(x)?.0))
+                .collect()
+        }
+    }
+
     /// Why the problem has no jacobian of the engine, `None` for a problem which has one.
     #[must_use]
     pub fn refused_jacobian(&self) -> Option<&str> {
@@ -4635,9 +4677,101 @@ impl Problem {
         x: &[f64],
         with_residuals: bool,
     ) -> Result<(Vec<f64>, Option<PointResiduals>, usize), FitError> {
+        Ok(self
+            .jacobians_of_sensitivities(&[x], with_residuals)?
+            .remove(0))
+    }
+
+    /// [`Problem::jacobian_of_sensitivities`] at several points of the search space: the
+    /// conditions of all points are one batch of the engine, so the points are simulated next
+    /// to each other, and the jacobian of a point is the one of the point alone whatever the
+    /// other points and the threads are.
+    #[cfg(feature = "native")]
+    fn jacobians_of_sensitivities(
+        &self,
+        points: &[&[f64]],
+        with_residuals: bool,
+    ) -> Result<Vec<SensitivityJacobian>, FitError> {
         let k = self.free.len();
-        let values = self.values(x);
-        let factors = self.sensitivity_factors(x);
+        let values: Vec<Vec<f64>> = points.iter().map(|x| self.values(x)).collect();
+        let factors: Vec<Vec<Option<(usize, f64)>>> =
+            points.iter().map(|x| self.sensitivity_factors(x)).collect();
+        let (values, factors) = (&values, &factors);
+        // every condition of every point, with the point it is of
+        let shots: Vec<(Shot<'_>, usize)> = (0..points.len())
+            .flat_map(|at| {
+                self.points
+                    .iter()
+                    .enumerate()
+                    .map(move |(condition, point)| {
+                        let shot = Shot {
+                            point,
+                            condition,
+                            values: &values[at],
+                        };
+                        (shot, at)
+                    })
+            })
+            .collect();
+        self.simulations
+            .fetch_add(shots.len() as u64, Ordering::Relaxed);
+        let mut outcomes = self
+            .workers()?
+            .map_at(
+                &shots,
+                |(shot, _)| shot.point.model,
+                |instance, (shot, at)| {
+                    let Some(prepared) = &shot.point.sensitive else {
+                        return Err(EngineError::Internal(
+                            "a condition of the fit carries no sensitivities".to_string(),
+                        ));
+                    };
+                    let values = shot.point.values(shot.values, &[]);
+                    let table = instance.simulate_prepared(prepared, &values)?;
+                    let block = shot.point.block(
+                        &table,
+                        &shot.point.links(&factors[*at], shot.values),
+                        k,
+                    )?;
+                    // the residuals of the curves before the loss, whose derivative the rows
+                    // of a fit of a loss are multiplied by, the ones an inner problem is
+                    // profiled from, the residuals a caller asked for, and the ones of a block
+                    // which is not finite, which tell whether its sensitivities failed
+                    let finite = block.iter().all(|value| value.is_finite());
+                    let output =
+                        if self.loss.is_some() || self.inner.is_some() || with_residuals || !finite
+                        {
+                            Some(shot.point.residuals(&table)?)
+                        } else {
+                            None
+                        };
+                    Ok((block, output, finite))
+                },
+            )
+            .into_iter();
+        let conditions = self.points.len();
+        points
+            .iter()
+            .enumerate()
+            .map(|(at, x)| {
+                let outcomes: Vec<_> = outcomes.by_ref().take(conditions).collect();
+                self.jacobian_of_outcomes(x, &values[at], &factors[at], outcomes, with_residuals)
+            })
+            .collect()
+    }
+
+    /// The jacobian of a point out of the outcomes of the sensitivities of its conditions,
+    /// see [`Problem::jacobian_of_sensitivities`].
+    #[cfg(feature = "native")]
+    fn jacobian_of_outcomes(
+        &self,
+        x: &[f64],
+        values: &[f64],
+        factors: &[Option<(usize, f64)>],
+        outcomes: Vec<SensitivityOutcome>,
+        with_residuals: bool,
+    ) -> Result<SensitivityJacobian, FitError> {
+        let k = self.free.len();
         let shots: Vec<Shot<'_>> = self
             .points
             .iter()
@@ -4645,43 +4779,13 @@ impl Problem {
             .map(|(condition, point)| Shot {
                 point,
                 condition,
-                values: &values,
+                values,
             })
             .collect();
-        self.simulations
-            .fetch_add(shots.len() as u64, Ordering::Relaxed);
-        let outcomes = self.workers()?.map_at(
-            &shots,
-            |shot| shot.point.model,
-            |instance, shot| {
-                let Some(prepared) = &shot.point.sensitive else {
-                    return Err(EngineError::Internal(
-                        "a condition of the fit carries no sensitivities".to_string(),
-                    ));
-                };
-                let values = shot.point.values(shot.values, &[]);
-                let table = instance.simulate_prepared(prepared, &values)?;
-                let block =
-                    shot.point
-                        .block(&table, &shot.point.links(&factors, shot.values), k)?;
-                // the residuals of the curves before the loss, whose derivative the rows of a
-                // fit of a loss are multiplied by, the ones an inner problem is profiled from,
-                // the residuals a caller asked for, and the ones of a block which is not
-                // finite, which tell whether its sensitivities failed
-                let finite = block.iter().all(|value| value.is_finite());
-                let output =
-                    if self.loss.is_some() || self.inner.is_some() || with_residuals || !finite {
-                        Some(shot.point.residuals(&table)?)
-                    } else {
-                        None
-                    };
-                Ok((block, output, finite))
-            },
-        );
         let mut jacobian = vec![0.0; self.n_residuals * k];
         let at = self.priors_at();
         self.priors
-            .write_block(&mut jacobian[at * k..], &values, &factors, k);
+            .write_block(&mut jacobian[at * k..], values, factors, k);
         let mut blocks = Vec::with_capacity(shots.len());
         let mut outputs = Vec::with_capacity(shots.len());
         let mut failed = Vec::new();
@@ -4739,7 +4843,7 @@ impl Problem {
                 .map(|(shot, _)| Shot {
                     point: shot.point,
                     condition: shot.condition,
-                    values: &values,
+                    values,
                 })
                 .collect();
             if !missing.is_empty() {
@@ -4749,12 +4853,12 @@ impl Problem {
             }
             // the total derivatives of the rows of the inner measurements, from the rows
             // before the inner problem; a fit with an inner problem has no loss
-            let raw = self.residuals_of(&values, &complete);
+            let raw = self.residuals_of(values, &complete);
             solution = (!inner.failed(&complete)).then(|| inner.solve(&raw));
             inner.profile_jacobian(solution.as_ref(), &mut jacobian, k);
         }
         if self.loss.is_some() {
-            self.apply_loss_derivative(&mut jacobian, &self.residuals_of(&values, &outputs), k);
+            self.apply_loss_derivative(&mut jacobian, &self.residuals_of(values, &outputs), k);
         }
         let residuals = if with_residuals {
             // the outputs of the conditions which failed are `None`, whose rows are
@@ -4762,10 +4866,8 @@ impl Problem {
             let failed = outputs.iter().any(Option::is_none);
             // the rows of the inner measurements are the ones of `raw` above where none of
             // their conditions failed, so the optimum solved there is the one of these
-            let mut residuals = self
-                .unfinished(&[(values.as_slice(), outputs.as_slice())])?
-                .remove(0);
-            self.finish_solved(&values, &mut residuals, &outputs, solution.as_ref());
+            let mut residuals = self.unfinished(&[(values, outputs.as_slice())])?.remove(0);
+            self.finish_solved(values, &mut residuals, &outputs, solution.as_ref());
             Some((residuals, failed))
         } else {
             None

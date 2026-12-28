@@ -11,7 +11,7 @@ This page covers `fitproblem/1.2` (sbmlsim's `sbmlsim.fit.problem_contract.fit_p
 | the problem of a document | `DocumentProblem::new` | `fitproblem.document_problem(document, models, observe=, derive=)` | |
 | the fit of a document | `native::fit_document` | `fitproblem.fit(document, models, seed=, identifiability=)` | `fit(document, models, { compiler, simulate, seed, identifiability })` of `fit.mjs` |
 | the analyses of a document | `analyses::run_analyses` | `fitproblem.analyses(document, models, request)` | `analyses(document, models, request, { compiler, simulate })` of `fit.mjs` |
-| one analysis | `fisher_information`, `posterior_laplace`, `fit_metrics`, `profile_likelihood`, `predictive_check` | `fitproblem.fisher`, `posterior`, `metrics`, `profile`, `predictive_check` | `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck` |
+| one analysis | `fisher_information`, `posterior_laplace`, `fit_metrics`, `profile_likelihood`, `predictive_check`, `posterior_sample` | `fitproblem.fisher`, `posterior`, `metrics`, `profile`, `predictive_check`, `sample` | `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck` |
 | error | `FitProblemError` | `sbmlsim_core.FitProblemError` | `FitProblemError` |
 
 For every case of `testdata/fit` the requests are sbmlsim's bit for bit and the residuals within 4 units in the last place; see also [Gaps](#gaps).
@@ -221,6 +221,7 @@ check = fitproblem.predictive_check(
 | metrics | `metrics: true` | the `FitMetrics` tables `datapoints`, `mappings`, `summary` (`{columns, rows}`) of all data; AIC and BIC of a perfect fit `-inf`, R² of fewer than two points `NaN` |
 | profiles | `profile`: `settings` (the fields of `ProfileSettings`), `pids` (default every parameter) | `IdentifiabilityResult.to_dict()` without duration and problem parameters: sbmlsim's adaptive walk, intervals at `cost + chi2.ppf(alpha, df) / 2`, the classification; `profiles_of` is `"engine"` |
 | predictive check | `predictive_check`: `parameters` (the vectors, of every parameter of the problem; default the parameter set, which is the first vector where a request has none), `variability`, `options` (`n_subjects`, `seed` (the bindings draw one if absent), `indices`, `quantiles`, `groups`, `design`, `studies`) | the table `points` of the bands and counts of every data point, `coverage` and `coverage_by_mapping` |
+| samples of the posterior | `sample`: `starts` (the points the chains start from, in the units of the parameters; default the parameter set), `settings` (the settings of [`sample/1`](mcmc.md): `method`, `samples`, `seed`, `max_seconds` and the block of the method) | `posteriorsample/1`: the chains in the space of the search with their `diagnostics` (`burn_in`, `ess`, `rhat`), `sigma2`, and `nuts` for the method `nuts`, see [the posterior of a document](mcmc.md#the-posterior-of-a-document) |
 
 
 ### Variability of a predictive check

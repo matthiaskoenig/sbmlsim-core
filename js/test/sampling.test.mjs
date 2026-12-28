@@ -121,7 +121,7 @@ test("the constants are those of python", async () => {
   assert.equal(sampling.DESIGN_CONTRACT, "design/1");
   assert.equal(sampling.GENERATOR, "sbmlsim-core");
   assert.deepEqual(sampling.CUBE_METHODS, ["sobol", "fast", "morris", "random", "lhs"]);
-  assert.equal(sampling.METHODS.length, 11);
+  assert.equal(sampling.METHODS.length, 12);
   assert.equal(sampling.MAX_REDRAWS, 100);
   assert.equal(sampling.TAIL_RISE, 8);
   assert.equal(sampling.TAIL_POINTS, 20);

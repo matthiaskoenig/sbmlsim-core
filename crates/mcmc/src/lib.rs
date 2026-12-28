@@ -23,6 +23,11 @@
 //!   with the stretch move of emcee, its walkers split into two halves, each half one batch;
 //!   the walkers start in a small box around the start.
 //!
+//! - [`Method::Nuts`]: the No-U-Turn sampler of Hoffman and Gelman 2014 with the multinomial
+//!   sampling of Betancourt 2017 and the adaptation of Stan, for a host which has the gradient
+//!   of its log density: [`nuts::NutsSampler`] asks for the log densities and the gradients
+//!   of a batch of points, the next leapfrog step of every chain.
+//!
 //! [`diagnostics`] gives the burn-in by the sequential Geweke test of pyPESTO, the integrated
 //! autocorrelation time and the effective sample size of the chains of the posterior.
 //!
@@ -41,14 +46,15 @@ pub mod diagnostics;
 mod ensemble;
 mod error;
 mod metropolis;
+pub mod nuts;
 mod sampler;
 pub mod settings;
 
 pub use chain::LogDensity;
 pub use diagnostics::Diagnostics;
 pub use error::{McmcError, Result};
-pub use sampler::{Ask, Chain, Chains, Sampler, sample};
+pub use sampler::{Ask, Chain, Chains, NutsStatistics, Sampler, sample};
 pub use settings::{
-    BetaInit, Covariance, EnsembleSettings, Method, ProposalSettings, SAMPLE_CONTRACT,
-    SampleSettings, TemperingSettings,
+    BetaInit, Covariance, EnsembleSettings, MassMatrix, Method, NutsSettings, ProposalSettings,
+    SAMPLE_CONTRACT, SampleSettings, TemperingSettings,
 };

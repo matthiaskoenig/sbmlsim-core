@@ -1135,6 +1135,21 @@ impl DocumentProblem {
         request: &AnalysisRequest,
         fitted: Option<&[f64]>,
     ) -> Result<AnalysisAnswer, FitProblemError> {
+        self.analyses_stopping(request, fitted, None)
+    }
+
+    /// [`DocumentProblem::analyses`] with the flag of the host, whose stop ends a sampling of
+    /// the posterior after its batch with the samples of the iterations it completed.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocumentProblem::analyses`].
+    pub fn analyses_stopping(
+        &self,
+        request: &AnalysisRequest,
+        fitted: Option<&[f64]>,
+        stop: Option<&sbmlsim_fit::Stop>,
+    ) -> Result<AnalysisAnswer, FitProblemError> {
         let set = fitted.map(|values| ParameterSet::of_fitted(self.document(), values));
         let mut analyses = self.analyses.clone();
         if let Some(predictive) = &request.predictive_check {
@@ -1151,10 +1166,14 @@ impl DocumentProblem {
                 self.observe.clone(),
                 self.derive.clone(),
             );
+            engines.stopping(stop.cloned());
             return run_analyses(&analyses, &mut engines, request, set.as_ref()).map_err(failed);
         }
         let mut engines = locked(&self.engines);
-        run_analyses(&analyses, &mut *engines, request, set.as_ref()).map_err(failed)
+        engines.stopping(stop.cloned());
+        let answer = run_analyses(&analyses, &mut *engines, request, set.as_ref());
+        engines.stopping(None);
+        answer.map_err(failed)
     }
 
     /// Fits the document from the starts of `options` on the problem of the cost of the handle,

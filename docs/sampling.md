@@ -104,6 +104,7 @@ sampling.unit_cube(answer["record"], 2)  # the points of the unit cube again, (1
 | `fit_parameters` | `n`, `opid`, `sid`, `alpha`, `pids`, `scales`, `values`, `units`, `defaults`, `targets`, `information`, `sigma2`, `rank`, `n_data`, `scaled` | normal of the Fisher covariance in scale space, in the `rank` directions `J'J` constrains (variance `sigma2 / eigenvalue`) |
 | `profile_parameters` | `n`, `opid`, `alpha`, `sid`, `targets`, `profiles` | each parameter from its profile likelihood `exp(-(cost - cost_min))`, linear in scale space; closed sides get a quadratic tail (`TAIL_RISE`, `TAIL_POINTS`), open sides run to the bound (`profile_density`, `draw_profile`) |
 | `posterior_parameters` | `n`, `opid`, `sid`, `method`, `objective`, `pids`, `scales`, `values`, `units`, `defaults`, `targets`, `covariance` | multivariate normal of the Laplace posterior in scale space |
+| `sample_parameters` | `n`, `opid`, `sid`, `method`, `objective`, `pids`, `scales`, `values`, `units`, `defaults`, `targets`, `draws` | `n` of the samples of the posterior of a fit by [Markov chain Monte Carlo](mcmc.md#the-posterior-of-a-document), the rows `draws` in scale space thinned evenly (`floor((2 i + 1) N / (2 n))`): the joint posterior as it was sampled, no seed |
 | `fit_repeats` | `size`, `sets`, `units`, `defaults`, `targets` | the best `size` parameter sets of the fit repeats, labelled by id |
 
 ### Designs of a fit
