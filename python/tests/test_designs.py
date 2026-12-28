@@ -415,3 +415,25 @@ def test_a_relative_design_of_the_references_of_the_engine_gives_the_values_of_s
         assert_values(answer["values"][target]["values"], expected, 4, target)
     # the unit of the model, which pint writes otherwise in the record of sbmlsim
     assert answer["values"]["ke"]["unit"] is not None
+
+
+def test_reference_matrix_preserves_defaults_units_and_input_order() -> None:
+    model = sbmlsim_core.Runtime().load_compiled(
+        sbmlsim_core.compile_sbml((MODELS / "pk.xml").read_text(encoding="utf-8"))
+    )
+    request = {
+        "contract": scan.REFERENCES_CONTRACT,
+        "targets": ["V", "V"],
+        "changes": {"V": {"value": 3.0, "unit": "pot"}},
+        "units": {"pot": "2 * litre"},
+    }
+    default = {"type": "Simulation", "start": 0.0, "end": 1.0, "time_unit": "min"}
+    changed = {**default, "preinit_changes": {"V": {"value": 7.0, "unit": "pot"}}}
+    rows = scan.reference_matrix(request, [default, changed, default], model)
+    numpy.testing.assert_array_equal(rows, [[6.0], [14.0], [6.0]])
+    assert rows.flags.c_contiguous
+    assert scan.reference_matrix(request, [], model).shape == (0, 1)
+    invalid = {**default, "preinit_changes": {"no_such_target": 1.0}}
+    with pytest.raises(sbmlsim_core.ScanError) as failed:
+        scan.reference_matrix(request, [changed, invalid], model)
+    assert failed.value.point == 1

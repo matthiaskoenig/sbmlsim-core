@@ -14,8 +14,10 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
-use numpy::ndarray::{ArrayD, IxDyn};
-use numpy::{PyArray1, PyArrayDyn, PyArrayMethods, PyReadonlyArray1, PyUntypedArrayMethods};
+use numpy::ndarray::{Array2, ArrayD, IxDyn};
+use numpy::{
+    PyArray1, PyArray2, PyArrayDyn, PyArrayMethods, PyReadonlyArray1, PyUntypedArrayMethods,
+};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
@@ -28,7 +30,7 @@ use sbmlsim_scan::{
 };
 
 use crate::compile::CompiledModel;
-use crate::errors::{PointError, scan_error};
+use crate::errors::{LoadError, PointError, scan_error, simulation_error};
 use crate::runtime::LoadedModel;
 use crate::simulate::{BatchExecutor, SimulationOutput};
 
@@ -633,6 +635,60 @@ pub(crate) fn scan_references_request<'py>(
         sbmlsim_scan::references_request(&request, &description).map_err(scan_error)?;
     pythonize::pythonize(py, &simulation)
         .map_err(|error| PyRuntimeError::new_err(format!("the request as a dict: {error}")))
+}
+
+/// Evaluate time-zero requests in order using one isolated, reusable model instance.
+/// No Python objects or borrowed input buffers are accessed while the GIL is released.
+#[pyfunction]
+pub(crate) fn scan_reference_matrix<'py>(
+    py: Python<'py>,
+    request: &Bound<'py, PyAny>,
+    simulations: &Bound<'py, PyAny>,
+    model: &LoadedModel,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let request = references_request_of(request)?;
+    if request.simulation.is_some() {
+        return Err(PyValueError::new_err("pass the simulations separately"));
+    }
+    let rows: Vec<sbmlsim_scan::SimulationDefinition> = pythonize::depythonize(simulations)
+        .map_err(|error| PyValueError::new_err(format!("invalid simulations: {error}")))?;
+    let loaded = &model.model;
+    let matrix = py.detach(|| -> PyResult<_> {
+        let plan =
+            sbmlsim_scan::ReferencePlan::new(&request, loaded.description()).map_err(scan_error)?;
+        let width = plan.columns().len();
+        let mut matrix = Array2::zeros((rows.len(), width - 1));
+        if rows.is_empty() {
+            return Ok(matrix);
+        }
+        let mut instance = loaded
+            .instantiate_native()
+            .map_err(|error| LoadError::new_err(format!("{error:#}")))?;
+        for (i, simulation) in rows.iter().enumerate() {
+            let input = plan.simulation(Some(simulation)).map_err(|error| {
+                scan_error(ScanError::point(i, format!("reference row {i}: {error}")))
+            })?;
+            let result = instance.simulate(&input).map_err(|error| {
+                let err = simulation_error(error);
+                Python::attach(|py| {
+                    let _ = err.value(py).setattr("point", i);
+                });
+                err
+            })?;
+            if result.n_rows == 0 || result.columns != plan.columns() || result.values.len() < width
+            {
+                return Err(scan_error(ScanError::point(
+                    i,
+                    "unexpected reference output",
+                )));
+            }
+            for (dest, value) in matrix.row_mut(i).iter_mut().zip(&result.values[1..width]) {
+                *dest = *value;
+            }
+        }
+        Ok(matrix)
+    })?;
+    Ok(PyArray2::from_owned_array(py, matrix))
 }
 
 /// The references of the targets of a request of `references/1` from the `SimulationOutput` of

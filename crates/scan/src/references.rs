@@ -115,51 +115,97 @@ pub fn references_request(
     request: &ReferencesRequest,
     description: &ModelDescription,
 ) -> Result<SimulationRequest, ScanError> {
-    if request.contract != REFERENCES_CONTRACT {
-        return Err(ScanError::request(format!(
-            "The contract of the request is '{}', not '{REFERENCES_CONTRACT}'.",
-            request.contract
-        )));
+    ReferencePlan::new(request, description)?.simulation(request.simulation.as_ref())
+}
+
+/// Common model, unit definitions and output order for independently initialized states.
+pub struct ReferencePlan<'a> {
+    request: &'a ReferencesRequest,
+    model: ModelInfo,
+    columns: Vec<String>,
+}
+
+impl<'a> ReferencePlan<'a> {
+    /// Validate a shared reference request once for all simulations.
+    ///
+    /// # Errors
+    /// An invalid contract, unit table, model or output selection.
+    pub fn new(
+        request: &'a ReferencesRequest,
+        description: &ModelDescription,
+    ) -> Result<Self, ScanError> {
+        if request.contract != REFERENCES_CONTRACT {
+            return Err(ScanError::request(format!(
+                "The contract of the request is '{}', not '{REFERENCES_CONTRACT}'.",
+                request.contract
+            )));
+        }
+        let mut model = ModelInfo::new(description)?;
+        model.define_units(&request.units)?;
+        let targets = targets_of(request);
+        if let Some(target) = targets
+            .iter()
+            .find(|t| !model.has_selection(t) || *t == "time")
+        {
+            return Err(ScanError::request(format!(
+                "'{target}' is no target of the model."
+            )));
+        }
+        Ok(Self {
+            request,
+            model,
+            columns: output_columns(&targets),
+        })
     }
-    let mut model = ModelInfo::new(description)?;
-    model.define_units(&request.units)?;
-    let simulation = request
-        .simulation
-        .clone()
-        .unwrap_or_else(default_simulation)
+
+    /// The output columns in engine order, including time.
+    pub fn columns(&self) -> &[String] {
+        &self.columns
+    }
+
+    /// Prepare one independent time-zero simulation with the common model changes.
+    ///
+    /// # Errors
+    /// The simulation cannot be compiled or an initial assignment is invalid.
+    pub fn simulation(
+        &self,
+        simulation: Option<&SimulationDefinition>,
+    ) -> Result<SimulationRequest, ScanError> {
+        let request = self.request;
+        let model = &self.model;
+        let default;
+        let simulation = match simulation {
+            Some(simulation) => simulation,
+            None => {
+                default = default_simulation();
+                &default
+            }
+        }
         .with_preinit_defaults(&request.changes);
-    let plan = compile_simulation(&simulation, &model)?;
-    let targets = targets_of(request);
-    if let Some(target) = targets
-        .iter()
-        .find(|t| !model.has_selection(t) || *t == "time")
-    {
-        return Err(ScanError::request(format!(
-            "'{target}' is no target of the model."
-        )));
+        let plan = compile_simulation(&simulation, model)?;
+        // the pre-initialization of the plan and of its steady state, in this order, as sbmlsim's
+        // `preinit_targets` initializes the model with them
+        let assignments: Vec<Assignment> = preinit_targets(&plan).into_iter().cloned().collect();
+        let plain = plain_values(&preinit_targets(&plan));
+        Ok(SimulationRequest {
+            contract: SIMULATION_CONTRACT.to_string(),
+            start: 0.0,
+            end: 1.0,
+            output: Output::Times(vec![0.0]),
+            preinit: preinit_values(&assignments, &plain, model)?,
+            changes: Vec::new(),
+            steady_state: None,
+            steady_state_after: None,
+            before_events: false,
+            selections: self.columns.clone(),
+            settings: request.settings.clone().unwrap_or_default(),
+            seed: request.seed,
+            sensitivities: Vec::new(),
+            linear_sensitivities: Vec::new(),
+            local_errors: false,
+            root_guard: None,
+        })
     }
-    // the pre-initialization of the plan and of its steady state, in this order, as sbmlsim's
-    // `preinit_targets` initializes the model with them
-    let assignments: Vec<Assignment> = preinit_targets(&plan).into_iter().cloned().collect();
-    let plain = plain_values(&preinit_targets(&plan));
-    Ok(SimulationRequest {
-        contract: SIMULATION_CONTRACT.to_string(),
-        start: 0.0,
-        end: 1.0,
-        output: Output::Times(vec![0.0]),
-        preinit: preinit_values(&assignments, &plain, &model)?,
-        changes: Vec::new(),
-        steady_state: None,
-        steady_state_after: None,
-        before_events: false,
-        selections: output_columns(&targets),
-        settings: request.settings.clone().unwrap_or_default(),
-        seed: request.seed,
-        sensitivities: Vec::new(),
-        linear_sensitivities: Vec::new(),
-        local_errors: false,
-        root_guard: None,
-    })
 }
 
 /// The references of the targets of a request from the output of its request
