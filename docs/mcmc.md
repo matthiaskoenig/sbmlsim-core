@@ -127,7 +127,7 @@ nuts-rs samples an unbounded space, so a parameter of two finite bounds is sampl
 
 The sampler differs from the others in three ways:
 
-- **Native only.** It needs the forward sensitivities of the problem, which a page has not, and is refused (kind `unsupported`) for a problem whose curves carry none, naming why. A point whose sensitivities fail to integrate is a divergence.
+- **Native only.** It needs the forward sensitivities of the problem, which a page has not, and is refused (kind `unsupported`) for a problem whose curves carry none, naming why. The sampling of a PEtab problem (`sample/1`), which asks and tells densities without their gradient, refuses the method. A point whose sensitivities fail to integrate is a divergence.
 - **One point at a time.** nuts-rs calls for the density and the gradient of a point inside the draw of a chain, so the chains run in turn, an iteration of each, and the threads of the engine run the simulations of the conditions of the point.
 - **The same chains on one machine.** nuts-rs takes the vector operations of the CPU it runs on and the functions of its C library, so a seed gives the same chains on one machine and other samples of the same posterior on another.
 

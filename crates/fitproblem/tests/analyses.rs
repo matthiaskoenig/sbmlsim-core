@@ -495,6 +495,7 @@ fn every_analysis(name: &str, threads: usize) -> Value {
         );
     }
     let request = AnalysisRequest {
+        sample: None,
         parameter_set: Some(s.set.clone()),
         fisher: Some(FisherOptions::default()),
         posterior: Some(PosteriorOptions::default()),
@@ -776,6 +777,7 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
             s.analyses.clone()
         };
         let request = AnalysisRequest {
+            sample: None,
             parameter_set: Some(s.set.clone()),
             // the analysis requests ordinary tables
             fisher: Some(FisherOptions {
@@ -1145,6 +1147,7 @@ fn a_failed_evaluation_of_a_page_is_the_one_of_the_engine() {
     use sbmlsim_fitproblem::analyses::{AnalysisAsking, AnalysisRequest, ProfileRequest};
     let s = failing(0.2);
     let request = AnalysisRequest {
+        sample: None,
         parameter_set: Some(s.set.clone()),
         profile: Some(ProfileRequest {
             settings: ProfileSettings {

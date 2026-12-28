@@ -793,6 +793,7 @@ impl PetabProblemPy {
             proposal: optional_python(proposal, "proposal")?,
             tempering: optional_python(tempering, "tempering")?,
             ensemble: optional_python(ensemble, "ensemble")?,
+            nuts: None,
         };
         let answer = py
             .detach(|| self.executor.sample(&starts, &settings))
