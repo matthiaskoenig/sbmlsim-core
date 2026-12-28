@@ -83,7 +83,8 @@ impl AnalysisRequest {
     /// Checks what a request asks for before an analysis runs, which a fit of a document does
     /// before its first start: the settings of the profiles and their parameters, the arguments
     /// of the optimizer of their points, an evaluation which the metrics and a predictive check
-    /// read, and a variability the analyses were prepared for.
+    /// read, a variability the analyses were prepared for, and the settings of the sampler of
+    /// the posterior.
     ///
     /// # Errors
     ///
@@ -112,6 +113,14 @@ impl AnalysisRequest {
         }
         if self.metrics || self.predictive_check.is_some() {
             analyses.evaluation()?;
+        }
+        if let Some(sample) = &self.sample {
+            sample
+                .settings
+                .resolved(document.parameters.len())
+                .map_err(|error| {
+                    FitProblemError::analysis(format!("'{}': {error}", document.id))
+                })?;
         }
         if let Some(check) = &self.predictive_check {
             let prepared = analyses

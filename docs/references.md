@@ -96,6 +96,7 @@ The samplers and diagnostics of [Posterior sampling](mcmc.md).
 - <a id="geweke1992"></a>Geweke J. Evaluating the Accuracy of Sampling-Based Approaches to the Calculation of Posterior Moments. In: *Bayesian Statistics 4*. Oxford University Press, 169-193 (1992). [doi:10.1093/oso/9780198522669.003.0010](https://doi.org/10.1093/oso/9780198522669.003.0010)
 - <a id="sokal1997"></a>Sokal A. Monte Carlo Methods in Statistical Mechanics: Foundations and New Algorithms. In: *Functional Integration*. NATO ASI Series. Springer, Boston, 131-192 (1997). [doi:10.1007/978-1-4899-0319-8_6](https://doi.org/10.1007/978-1-4899-0319-8_6)
 - <a id="vehtari2021"></a>Vehtari A, Gelman A, Simpson D, Carpenter B, Bürkner PC. Rank-Normalization, Folding, and Localization: An Improved R-hat for Assessing Convergence of MCMC (with Discussion). *Bayesian Analysis* 16(2), 667-718 (2021). [doi:10.1214/20-BA1221](https://doi.org/10.1214/20-BA1221)
+- <a id="hoffman2014"></a>Hoffman MD, Gelman A. The No-U-Turn Sampler: Adaptively Setting Path Lengths in Hamiltonian Monte Carlo. *Journal of Machine Learning Research* 15(47), 1593-1623 (2014). [jmlr.org/papers/v15/hoffman14a.html](https://jmlr.org/papers/v15/hoffman14a.html)
 - <a id="brockwell2006"></a>Brockwell AE. Parallel Markov chain Monte Carlo Simulation by Pre-Fetching. *Journal of Computational and Graphical Statistics* 15(1), 246-261 (2006). [doi:10.1198/106186006x100579](https://doi.org/10.1198/106186006x100579)
 
 ## Sensitivity analysis

@@ -55,7 +55,7 @@ from __future__ import annotations
 import json
 import math
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import sbmlsim_core
@@ -91,6 +91,7 @@ __all__ = [
     "metrics",
     "plans",
     "posterior",
+    "sample",
     "predictive_check",
     "problem",
     "profile",
@@ -544,7 +545,7 @@ def analyses(
     `{"parameter_set": {"sid", "values": {pid: value}}, "fisher": {...}, "posterior": {...},
     "metrics": True, "profile": {"settings": {...}, "pids": [...]}, "predictive_check":
     {"parameters", "variability", "options"}}`, see the page Fit problems of the documentation.
-    Returns `{"fisher", "posterior", "metrics", "profile", "predictive_check"}` of the ones
+    Returns `{"fisher", "posterior", "metrics", "profile", "predictive_check", "sample"}` of the ones
     asked for, shaped as sbmlsim 0.57's `to_dict()` and tables: an infinity is the float, a
     `NaN` of a table `None`. Raises `FitProblemError` for what the analyses refuse.
 
@@ -884,6 +885,45 @@ def posterior(
         observe=observe,
         draw_seed=draw_seed,
     )["posterior"]
+
+
+def sample(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    parameter_set: Mapping[str, float],
+    *,
+    sid: str = "parameter_set",
+    starts: Sequence[Sequence[float]] = (),
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
+    **settings: Any,
+) -> dict[str, Any]:
+    """The samples of the posterior at a parameter set by Markov chain Monte Carlo.
+
+    The answer `posteriorsample/1`: the chains in the space the optimizer searches (`chains`,
+    each with `x`, `log_posterior`, `log_prior`, `beta` and `acceptance`), their
+    `diagnostics` (`burn_in`, `ess`, `rhat`), and for the method `nuts` what the sampler
+    reports (`nuts`). `settings` are the settings of `sample/1` (`method`, `samples`, `seed`,
+    `max_seconds`, and the block of the method: `proposal`, `tempering`, `ensemble` or
+    `nuts`); `starts` are the points the chains start from, the values of the parameters in
+    their units, the parameter set without. The method `nuts` reads the gradient of the
+    forward sensitivities of the engine.
+    """
+    request = {
+        "parameter_set": _parameter_set(parameter_set, sid),
+        "sample": {"starts": [list(start) for start in starts], "settings": settings},
+    }
+    return analyses(
+        document,
+        models,
+        request,
+        runtime=runtime,
+        threads=threads,
+        observe=observe,
+        draw_seed=draw_seed,
+    )["sample"]
 
 
 def metrics(

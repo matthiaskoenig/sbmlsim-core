@@ -276,7 +276,7 @@ pub fn posterior_sample(
                 .map(|(x, rows)| target.density(x, rows))
                 .collect();
             sampler.tell(&densities).map_err(refused)?;
-            if passed(source) {
+            if passed(source) || source.stopped() {
                 sampler.stop();
             }
         }
@@ -400,9 +400,13 @@ fn gradient_chains(
         ))));
     }
     let source = std::cell::RefCell::new(source);
-    let passed = || match (settings.max_seconds, began, source.borrow().seconds()) {
-        (Some(limit), Some(began), Some(now)) => now - began >= limit,
-        _ => false,
+    let passed = || {
+        let source = source.borrow();
+        source.stopped()
+            || match (settings.max_seconds, began, source.seconds()) {
+                (Some(limit), Some(began), Some(now)) => now - began >= limit,
+                _ => false,
+            }
     };
     sample_nuts(
         settings,

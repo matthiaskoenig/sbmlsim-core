@@ -739,6 +739,49 @@ def test_the_analyses_are_the_ones_of_sbmlsim(name: str) -> None:
     assert posterior == answer["posterior"]
 
 
+@pytest.mark.parametrize("method", ["ensemble", "nuts"])
+def test_the_samples_of_the_posterior_of_a_document(method: str) -> None:
+    record = _record("posterior_correlated")
+    document = record["problem"]["problem"]
+    values = {
+        p["id"]: record["analyses"]["parameter_set"][p["id"]]
+        for p in document["parameters"]
+    }
+    settings: dict[str, Any] = {"method": method, "samples": 300, "seed": 4}
+    if method == "nuts":
+        settings["nuts"] = {"chains": 2, "tune": 200}
+    sample = fitproblem.sample(
+        document, _models(record), values, sid="recorded", threads=2, **settings
+    )
+    assert sample["contract"] == "posteriorsample/1"
+    assert sample["pids"] == list(values)
+    assert sample["sid"] == "recorded" and sample["sigma2"] == 1.0
+    chains = sample["chains"]
+    assert len(chains) == (2 if method == "nuts" else 2 * len(values) + 2)
+    x = np.array([chain["x"] for chain in chains])
+    assert x.shape == (len(chains), 301, len(values))
+    # the chains start at the parameter set (linear scales) and stay inside the bounds
+    assert x[0, 0].tolist() == list(values.values())
+    assert np.all(x >= sample["lower_bounds"]) and np.all(x <= sample["upper_bounds"])
+    diagnostics = sample["diagnostics"]
+    assert len(diagnostics["rhat"]) == len(values)
+    assert all(rhat < 1.2 for rhat in diagnostics["rhat"])
+    laplace = fitproblem.posterior(document, _models(record), values, sid="recorded")
+    sd = np.sqrt(np.diag(laplace["covariance"]))
+    spread = x[:, 100:].reshape(-1, len(values)).std(axis=0)
+    assert np.all(np.abs(spread / sd - 1) < 0.4)
+    if method == "nuts":
+        assert sample["nuts"]["tuned"] == 200
+        assert sample["settings"]["nuts"]["mass_matrix"] == "diagonal"
+    else:
+        assert "nuts" not in sample
+    # the settings of another method are refused naming it
+    with pytest.raises(fitproblem.FitProblemError, match="nuts is for the method nuts"):
+        fitproblem.sample(
+            document, _models(record), values, method="ensemble", nuts={"chains": 2}
+        )
+
+
 def test_the_predictive_checks_are_the_ones_of_sbmlsim() -> None:
     checks = json.loads((FIXTURES / "analyses" / "predictive_check.json").read_text())[
         "checks"

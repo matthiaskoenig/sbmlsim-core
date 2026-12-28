@@ -137,6 +137,12 @@ pub trait Source {
     fn seconds(&self) -> Option<f64> {
         None
     }
+
+    /// Whether the host asked the analysis to stop, which a sampling of the posterior reads
+    /// after every batch and ends with the samples of the iterations it completed.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 /// The residuals of a point of a request and whether the integration of a condition of the point

@@ -101,6 +101,8 @@ pub struct Engines {
     began: Instant,
     /// Whether the source answers the forward sensitivities.
     sensitivities: bool,
+    /// The flag of the host which stops an analysis ([`Source::stopped`]).
+    stop: Option<sbmlsim_fit::Stop>,
 }
 
 impl Engines {
@@ -146,7 +148,14 @@ impl Engines {
             },
             began: Instant::now(),
             sensitivities: true,
+            stop: None,
         }
+    }
+
+    /// Sets the flag whose stop ends a sampling of the posterior with the samples it has
+    /// ([`Source::stopped`]), `None` for no flag.
+    pub fn stopping(&mut self, stop: Option<sbmlsim_fit::Stop>) {
+        self.stop = stop;
     }
 
     /// The source with the function of the host which derives the values of the groups of the
@@ -323,5 +332,9 @@ impl Source for Engines {
 
     fn seconds(&self) -> Option<f64> {
         Some(self.began.elapsed().as_secs_f64())
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(sbmlsim_fit::Stop::stopped)
     }
 }
