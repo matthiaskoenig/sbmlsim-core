@@ -10,7 +10,8 @@
 //! # The request
 //!
 //! - `method`: `local`, `random`, `lhs`, `sobol`, `fast`, `morris`, `population`,
-//!   `fit_parameters`, `profile_parameters`, `posterior_parameters` or `fit_repeats` ([`METHODS`]).
+//!   `fit_parameters`, `profile_parameters`, `posterior_parameters`, `sample_parameters` or
+//!   `fit_repeats` ([`METHODS`]).
 //! - `targets`: the targets of a `local` design, a list.
 //! - `distributions`: target to the dictionary of its distribution (`to_dict` of sbmlsim) of
 //!   `random`, `lhs`, `sobol`, `fast` and `morris`, the covariates of a `population`.
@@ -65,7 +66,7 @@ pub const DESIGN_CONTRACT: &str = "design/1";
 pub const GENERATOR: &str = "sbmlsim-core";
 
 /// The methods of a design, in the order of sbmlsim's documentation.
-pub const METHODS: [&str; 11] = [
+pub const METHODS: [&str; 12] = [
     "local",
     "random",
     "lhs",
@@ -76,6 +77,7 @@ pub const METHODS: [&str; 11] = [
     "fit_parameters",
     "profile_parameters",
     "posterior_parameters",
+    "sample_parameters",
     "fit_repeats",
 ];
 
@@ -414,6 +416,7 @@ fn design_in_units(request: &Datum) -> Result<DesignOutput> {
         "fit_parameters" => crate::fit::fit_parameters(&mut request),
         "profile_parameters" => crate::fit::profile_parameters(&mut request),
         "posterior_parameters" => crate::fit::posterior_parameters(&mut request),
+        "sample_parameters" => crate::fit::sample_parameters(&mut request),
         _ => crate::fit::fit_repeats(&mut request),
     }
 }
@@ -424,6 +427,7 @@ fn default_id(method: &str) -> &str {
         "fit_parameters" => "fit",
         "profile_parameters" => "profile",
         "posterior_parameters" => "posterior",
+        "sample_parameters" => "sample",
         "fit_repeats" => "repeats",
         other => other,
     }

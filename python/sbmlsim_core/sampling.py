@@ -7,7 +7,8 @@ field a distribution does not have, an `OverflowError` of an `exp` past the larg
 
 - the designs of a scan, the contract `design/1`: `design(request)` gives the values of every
   target of a design (`local`, `random`, `lhs`, `sobol`, `fast`, `morris`, `population`,
-  `fit_parameters`, `profile_parameters`, `posterior_parameters`, `fit_repeats`, `METHODS`),
+  `fit_parameters`, `profile_parameters`, `posterior_parameters`, `sample_parameters`,
+  `fit_repeats`, `METHODS`),
   the labels of its points, the coordinates of a population, the record (sbmlsim's
   `Design.to_dict()` with `generator`, `GENERATOR`) and the warnings sbmlsim logs.
   `unit_cube(record, d)` recreates the points of the unit cube of a recorded design of
@@ -263,6 +264,7 @@ def design(request: Mapping[str, Any]) -> dict[str, Any]:
         not in (
             "local",
             "fit_repeats",
+            "sample_parameters",
         )
     ):
         plain["seed"] = secrets.randbits(64)
