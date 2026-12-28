@@ -773,7 +773,7 @@ plot.render(profilesPlot(profiles));
 
 ```js
 const sampled = await problem.sample(fit.x, {
-  method: "parallelTempering",        // SAMPLE_METHODS: adaptiveMetropolis, parallelTempering, adaptiveParallelTempering, ensemble
+  method: "parallelTempering",        // SAMPLE_METHODS: adaptiveMetropolis, parallelTempering, adaptiveParallelTempering, ensemble, nuts
   samples: 5000, seed: 1,
   proposal: { cov0: 1e-3 },           // the adaptive proposal of the Metropolis chains
   tempering: { chains: 4, betaInit: "exponentialDecay" },
@@ -791,12 +791,17 @@ sampled.diagnostics;                  // burnIn, converged, autocorrelation, ess
 | `proposal` | `decayConstant`, `thresholdSample`, `regFactor`, `cov0` (a number or a matrix), `targetAcceptanceRate` |
 | `tempering` | `chains`, `betas`, `betaInit` (`"betaDecay"`, `"exponentialDecay"`), `alpha`, `maxTemp`, `exponent`, `eta`, `nu`, `temperLogPosterior` |
 | `ensemble` | `walkers`, `stretch`, `ball` |
+| `nuts` | `chains`, `tune`, `maxDepth`, `targetAccept`, `massMatrix` (`"dense"`, `"diagonal"`) of the No-U-Turn sampler |
 | `onProgress` | called after every batch with `iterations`, `evaluations`, `seconds`, and the `acceptance`, the point `x` and the `logPosterior` of every chain |
 | `signal` | stops the sampling at its next batch; the answer has the samples of the iterations it completed and `stopped` |
 
-A batch is the points a sampler moves at once, one per chain of a Metropolis sampler or a tempering and half of the walkers of an ensemble, so a pool helps a sampling only as far as its batches fill it: give the adaptive Metropolis sampler several starts, a tempering several `chains`, and an ensemble at least twice as many `walkers` as the pool has workers (see [using the pool](mcmc.md#in-a-page)).
+A batch is the points a sampler moves at once, one per chain of a Metropolis sampler, a tempering or the No-U-Turn sampler and half of the walkers of an ensemble, so a pool helps a sampling only as far as its batches fill it: give the adaptive Metropolis sampler several starts, a tempering several `chains`, and an ensemble at least twice as many `walkers` as the pool has workers (see [using the pool](mcmc.md#in-a-page)).
 
-The answer has the `chains` (each with `x` and `values`, a `Float64Array` per sample, `logPosterior`, `logPrior`, `beta` and `acceptance`), `swapRates`, `iterations`, `evaluations`, `stopped`, `diagnostics`, the `settings` with their defaults and `seconds`. A page samples the chains of `sbmlsim-core petab --sample request.json --browser`, which simulates on `engine.wasm` as well, to the bit.
+The answer has the `chains` (each with `x` and `values`, a `Float64Array` per sample, `logPosterior`, `logPrior`, `beta` and `acceptance`), `swapRates`, `iterations`, `evaluations`, `stopped`, `diagnostics`, the `settings` with their defaults and `seconds`.
+
+`method: "nuts"` samples with the [No-U-Turn sampler](mcmc.md#the-samplers) on the gradient of the log posterior: the simulations of its batches (the next leapfrog step of every chain) carry the forward sensitivities of the estimated parameters, which the engine of the problem integrates on the loader and on the workers of a pool alike, with the analytic `df/dp` for a problem opened with `parameterJacobian`. Its answer also has `nuts`: the iterations `tuned`, and per chain the `divergences`, the `stepSize` and the `gradients`.
+
+A page samples the chains of `sbmlsim-core petab --sample request.json --browser`, which simulates on `engine.wasm` as well, to the bit.
 
 ### The prediction bands of an ensemble
 

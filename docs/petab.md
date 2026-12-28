@@ -421,7 +421,7 @@ The summary of the observation of a page runs on one thread in `compiler.wasm`, 
 
 ## Sampling the posterior
 
-`problem.sample(x)` (python), `problem.sample(x, options)` (JavaScript) and `Executor::sample` (Rust) sample the posterior of a problem by Markov chain Monte Carlo from a point, usually the best fit: the adaptive Metropolis algorithm, parallel tempering and the affine-invariant ensemble sampler of pyPESTO and emcee, in the space of the fit and within the bounds, every batch of points one batch of the engine. The command line samples with `sbmlsim-core petab problem.yaml --sample request.json`. See [Posterior sampling](mcmc.md).
+`problem.sample(x)` (python), `problem.sample(x, options)` (JavaScript) and `Executor::sample` (Rust) sample the posterior of a problem by Markov chain Monte Carlo from a point, usually the best fit: the adaptive Metropolis algorithm, parallel tempering and the affine-invariant ensemble sampler of pyPESTO and emcee, and the No-U-Turn sampler (`method="nuts"`) on the gradient of the log posterior out of the forward sensitivities of the engine, in the space of the fit and within the bounds, every batch of points one batch of the engine. The command line samples with `sbmlsim-core petab problem.yaml --sample request.json`. See [Posterior sampling](mcmc.md).
 
 ```python
 fit = problem.fit()
