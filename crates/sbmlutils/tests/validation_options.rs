@@ -142,3 +142,24 @@ fn local_values_are_checked_independently_of_dimensions() {
         [80501]
     );
 }
+
+#[test]
+fn units_resolve_repeated_references_without_math_checks() {
+    let model = r#"<listOfParameters>
+        <parameter id="result" constant="false" units="second"/>
+        <parameter id="duration" constant="true" units="second" value="2"/>
+        </listOfParameters>
+        <listOfRules><assignmentRule variable="result">
+        <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><plus/><ci> duration </ci><ci>duration</ci></apply></math>
+        </assignmentRule></listOfRules>"#;
+    let options = ValidationOptions {
+        general_consistency: false,
+        mathml_consistency: false,
+        ..ValidationOptions::full()
+    };
+    assert!(codes(model, options).is_empty());
+    assert_eq!(
+        codes(&model.replacen("second", "metre", 1), options),
+        [10513]
+    );
+}

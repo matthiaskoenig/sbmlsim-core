@@ -1,5 +1,10 @@
 //! Strict dimensional and scale checks for Core expressions. See UNITS.md.
-use super::{Report, numeric::number_parts, packages::distributions, symbols::attr};
+use super::{
+    Report,
+    numeric::number_parts,
+    packages::distributions,
+    symbols::{Id, Names, attr},
+};
 use crate::{decode::UNIT_KINDS, valid_sid};
 use roxmltree::Node;
 use std::cell::Cell;
@@ -365,9 +370,16 @@ pub(super) fn replacement_units<'a>(
     let mut scratch = Report::new(options);
     let defs = definitions(model, &mut scratch);
     let defaults = model_units(model, &defs, &mut scratch);
-    symbols(model, &defs, &defaults, 0, &mut scratch)
+    let table = symbols(model, &defs, &defaults, Names::default(), &mut scratch);
+    table
+        .names
         .into_iter()
-        .filter_map(|(id, s)| s.dim.map(|dim| (id, dim)))
+        .filter_map(|(name, id)| {
+            table.values[id.index()]
+                .as_ref()?
+                .dim
+                .map(|dim| (name, dim))
+        })
         .collect()
 }
 
@@ -378,16 +390,45 @@ struct Symbol {
     kind: u32,
     missing: bool,
 }
-type Symbols<'a> = HashMap<&'a str, Symbol>;
+type Locals<'a> = HashMap<&'a str, Symbol>;
+
+struct Globals<'a> {
+    names: Names<'a>,
+    values: Vec<Option<Symbol>>,
+}
+
+impl<'a> Globals<'a> {
+    fn insert(&mut self, node: Node, name: &'a str, symbol: Symbol) {
+        // Comp replacement checks can run independently of Core validation.
+        let id = self
+            .names
+            .cached(node)
+            .unwrap_or_else(|| self.names.intern(name));
+        if id.index() >= self.values.len() {
+            self.values.resize_with(id.index() + 1, || None);
+        }
+        self.values[id.index()] = Some(symbol);
+    }
+
+    fn get(&self, id: Id) -> Option<&Symbol> {
+        self.values[id.index()].as_ref()
+    }
+
+    fn resolve(&self, n: Node, name: &str) -> Option<Id> {
+        self.names.cached(n).or_else(|| self.names.lookup(name))
+    }
+}
 
 fn symbols<'a>(
     model: Node<'a, '_>,
     defs: &Units,
     u: &ModelUnits,
-    capacity: usize,
+    names: Names<'a>,
     report: &mut Report,
-) -> Symbols<'a> {
-    let mut symbols = HashMap::with_capacity(capacity);
+) -> Globals<'a> {
+    let mut values = Vec::new();
+    values.resize_with(names.len(), || None);
+    let mut symbols = Globals { names, values };
     let mut missing_sizes = HashSet::new();
     for c in list(model, "listOfCompartments", "compartment") {
         let spatial = attr(c, "spatialDimensions").and_then(|s| s.parse::<f64>().ok());
@@ -456,6 +497,7 @@ fn symbols<'a>(
         };
         if let Some(id) = attr(c, "id") {
             symbols.insert(
+                c,
                 id,
                 Symbol {
                     literal: None,
@@ -481,15 +523,17 @@ fn symbols<'a>(
         };
         let missing_amount =
             attr(s, "substanceUnits").is_none() && attr(model, "substanceUnits").is_none();
+        let compartment = attr(s, "compartment")
+            .and_then(|name| symbols.names.lookup(name))
+            .and_then(|id| symbols.get(id));
         let missing_size = matches!(attr(s, "hasOnlySubstanceUnits"), Some("false" | "0"))
             && attr(s, "compartment").is_some_and(|id| missing_sizes.contains(id));
-        if (report.options.specification
-            && (amount.is_none()
-                || attr(s, "compartment").is_none_or(|id| !symbols.contains_key(id))))
+        if (report.options.specification && (amount.is_none() || compartment.is_none()))
             || missing_amount
             || missing_size
             || (!report.options.general_consistency
-                && attr(s, "compartment").is_some_and(|c| !symbols.contains_key(c)))
+                && attr(s, "compartment").is_some()
+                && compartment.is_none())
         {
             report.error(s, 99508, "Cannot check units of species");
         }
@@ -502,13 +546,12 @@ fn symbols<'a>(
         }
         let dim = match attr(s, "hasOnlySubstanceUnits") {
             Some("true" | "1") => amount,
-            Some("false" | "0") => {
-                amount.and_then(|a| a.combine(symbols.get(attr(s, "compartment")?)?.dim?, -1))
-            }
+            Some("false" | "0") => amount.and_then(|a| a.combine(compartment?.dim?, -1)),
             _ => None,
         };
         if let Some(id) = attr(s, "id") {
             symbols.insert(
+                s,
                 id,
                 Symbol {
                     literal: None,
@@ -542,6 +585,7 @@ fn symbols<'a>(
         }
         if let Some(id) = attr(p, "id") {
             symbols.insert(
+                p,
                 id,
                 Symbol {
                     literal: (dim.is_some_and(|d| d.same_dimension(ONE))
@@ -567,6 +611,7 @@ fn symbols<'a>(
         )) {
             if let Some(id) = attr(reference, "id") {
                 symbols.insert(
+                    reference,
                     id,
                     Symbol {
                         literal: (report.options.specification
@@ -582,6 +627,7 @@ fn symbols<'a>(
         }
         if let Some(id) = attr(r, "id") {
             symbols.insert(
+                r,
                 id,
                 Symbol {
                     literal: None,
@@ -602,9 +648,12 @@ fn symbols<'a>(
             .filter(|n| n.has_tag_name((MATH, "ci")))
             && let Some(literal) = ci
                 .text()
-                .and_then(|text| symbols.get(text.trim()))
+                .and_then(|text| symbols.resolve(ci, text.trim()))
+                .and_then(|id| symbols.get(id))
                 .and_then(|s| s.literal)
-            && let Some(symbol) = attr(rule, "variable").and_then(|id| symbols.get_mut(id))
+            && let Some(symbol) = attr(rule, "variable")
+                .and_then(|name| symbols.resolve(rule, name))
+                .and_then(|id| symbols.values[id.index()].as_mut())
             && symbol.kind == 4
         {
             symbol.literal = Some(literal);
@@ -626,16 +675,16 @@ struct Alias<'a> {
 
 struct Expressions<'a> {
     defs: &'a Units<'a>,
-    symbols: &'a Symbols<'a>,
+    symbols: &'a Globals<'a>,
     time: Option<Dim>,
     namespace: &'a str,
     missing_time: bool,
     unknown_is_missing: bool,
     check_declarations: bool,
     empty_parameters: HashSet<&'a str>,
-    functions: HashMap<&'a str, Lambda<'a>>,
+    functions: HashMap<Id, Lambda<'a>>,
     specification: bool,
-    aliases: HashMap<&'a str, Alias<'a>>,
+    aliases: HashMap<Id, Alias<'a>>,
     unresolved: Cell<bool>,
     remaining: Cell<usize>,
     exceeded: Cell<bool>,
@@ -669,7 +718,7 @@ impl<'a> Expressions<'a> {
             } else {
                 attr(rule, "variable")
             };
-            if let Some(id) = id
+            if let Some(id) = id.and_then(|name| self.symbols.resolve(rule, name))
                 && let Some(value) = rule
                     .children()
                     .find(|n| n.has_tag_name((MATH, "math")))
@@ -688,7 +737,9 @@ impl<'a> Expressions<'a> {
 
     fn index_functions(&mut self, model: Node<'a, 'a>) {
         for f in list(model, "listOfFunctionDefinitions", "functionDefinition") {
-            let Some(id) = attr(f, "id") else { continue };
+            let Some(id) = attr(f, "id").and_then(|name| self.symbols.resolve(f, name)) else {
+                continue;
+            };
             let Some(lambda) = f
                 .children()
                 .find(|n| n.has_tag_name((MATH, "math")))
@@ -738,11 +789,13 @@ impl<'a> Expressions<'a> {
         &self,
         op: Node,
         mut evaluate: impl FnMut(Node) -> Symbol,
-    ) -> Option<(Node<'a, 'a>, Symbols<'a>)> {
-        let function = self.functions.get(op.text()?.trim())?;
+    ) -> Option<(Node<'a, 'a>, Locals<'a>)> {
+        let function = self
+            .functions
+            .get(&self.symbols.resolve(op, op.text()?.trim())?)?;
         self.charge(function.bytes)?;
         let mut args = op.next_siblings().skip(1).filter(Node::is_element);
-        let mut bound = Symbols::new();
+        let mut bound = Locals::new();
         for &name in &function.arguments {
             bound.insert(name, evaluate(args.next()?));
         }
@@ -752,13 +805,13 @@ impl<'a> Expressions<'a> {
         Some((function.body, bound))
     }
 
-    fn literal(&self, n: Node, locals: &Symbols) -> Option<f64> {
+    fn literal(&self, n: Node, locals: &Locals) -> Option<f64> {
         self.constant(n, locals, 0)
     }
 
     // Evaluate only the numeric subset needed by powers and root degrees.
     // Never use a kinetic-law local while resolving a model-level alias.
-    fn constant(&self, n: Node, locals: &Symbols, depth: u8) -> Option<f64> {
+    fn constant(&self, n: Node, locals: &Locals, depth: u8) -> Option<f64> {
         if depth >= 48 || n.tag_name().namespace() != Some(MATH) {
             return None;
         }
@@ -767,16 +820,19 @@ impl<'a> Expressions<'a> {
                 let name = n.text()?.trim();
                 if let Some(local) = locals.get(name) {
                     local.literal?
-                } else if let Some(alias) = self.aliases.get(name) {
-                    if let Some(value) = alias.resolved.get() {
-                        return Some(value);
-                    }
-                    self.charge(alias.value.range().len())?;
-                    let value = self.constant(alias.value, &Symbols::new(), depth + 1)?;
-                    alias.resolved.set(Some(value));
-                    value
                 } else {
-                    self.symbols.get(name)?.literal?
+                    let id = self.symbols.resolve(n, name)?;
+                    if let Some(alias) = self.aliases.get(&id) {
+                        if let Some(value) = alias.resolved.get() {
+                            return Some(value);
+                        }
+                        self.charge(alias.value.range().len())?;
+                        let value = self.constant(alias.value, &Locals::new(), depth + 1)?;
+                        alias.resolved.set(Some(value));
+                        value
+                    } else {
+                        self.symbols.get(id)?.literal?
+                    }
                 }
             }
             "cn" => {
@@ -806,7 +862,7 @@ impl<'a> Expressions<'a> {
         value.is_finite().then_some(value)
     }
 
-    fn arithmetic(&self, n: Node, locals: &Symbols, depth: u8) -> Option<f64> {
+    fn arithmetic(&self, n: Node, locals: &Locals, depth: u8) -> Option<f64> {
         let mut args = n.children().filter(Node::is_element);
         let op = args.next()?;
         if op.tag_name().namespace() != Some(MATH) {
@@ -862,7 +918,7 @@ impl<'a> Expressions<'a> {
     fn dimension(
         &self,
         n: Node,
-        locals: &Symbols,
+        locals: &Locals,
         report: &mut Report,
         depth: u8,
         target: Option<(Node, u32)>,
@@ -877,7 +933,7 @@ impl<'a> Expressions<'a> {
                 if let Some(local) = locals.get(name) {
                     return local.dim;
                 }
-                self.symbols.get(name)?.dim
+                self.symbols.get(self.symbols.resolve(n, name)?)?.dim
             }
             "cn" => {
                 let name = cn_units(n)?;
@@ -1201,13 +1257,13 @@ impl<'a> Expressions<'a> {
     // The condition of a piece and a literal degree or exponent do not
     // contribute to the value's dimensions. A missing declaration elsewhere
     // is reported once per formula, independently of dimensional inference.
-    fn undeclared(&self, n: Node, locals: &Symbols, depth: u8) -> bool {
+    fn undeclared(&self, n: Node, locals: &Locals, depth: u8) -> bool {
         self.factor_undeclared(n, locals, depth, false)
     }
 
     // libSBML carries one undeclared flag through nested products and quotients.
     // A numeric literal with known units clears the flag, even in a denominator.
-    fn factor_undeclared(&self, n: Node, locals: &Symbols, depth: u8, prior: bool) -> bool {
+    fn factor_undeclared(&self, n: Node, locals: &Locals, depth: u8, prior: bool) -> bool {
         if depth >= 48 || n.tag_name().namespace() != Some(MATH) {
             return prior;
         }
@@ -1232,7 +1288,7 @@ impl<'a> Expressions<'a> {
                 let name = n.text().unwrap_or_default().trim();
                 locals
                     .get(name)
-                    .or_else(|| self.symbols.get(name))
+                    .or_else(|| self.symbols.get(self.symbols.resolve(n, name)?))
                     .map_or(self.unknown_is_missing, |s| s.missing)
             }
             "cn" => n.attribute((self.namespace, "units")).is_none(),
@@ -1289,7 +1345,7 @@ impl<'a> Expressions<'a> {
     fn formula(
         &self,
         owner: Node,
-        locals: &Symbols,
+        locals: &Locals,
         report: &mut Report,
         target_code: Option<u32>,
     ) -> Option<Dim> {
@@ -1311,7 +1367,7 @@ impl<'a> Expressions<'a> {
     fn infer(
         &self,
         value: Node,
-        locals: &Symbols,
+        locals: &Locals,
         report: &mut Report,
         target: Option<(Node, u32)>,
     ) -> Option<Dim> {
@@ -1332,6 +1388,7 @@ impl<'a> Expressions<'a> {
             _ => return,
         };
         let target = attr(node, key)
+            .and_then(|name| self.symbols.resolve(node, name))
             .and_then(|id| self.symbols.get(id))
             .filter(|s| s.kind != 0);
         let expected = target.and_then(|symbol| {
@@ -1342,12 +1399,7 @@ impl<'a> Expressions<'a> {
             };
             Some((dim, code + symbol.kind))
         });
-        let actual = self.formula(
-            node,
-            &Symbols::new(),
-            report,
-            expected.map(|(_, code)| code),
-        );
+        let actual = self.formula(node, &Locals::new(), report, expected.map(|(_, code)| code));
         if actual.is_some()
             && code != 10530
             && attr(node, key)
@@ -1484,7 +1536,7 @@ fn check_conversion_factors(
     model: Node,
     defs: &Units,
     u: &ModelUnits,
-    symbols: &Symbols,
+    symbols: &Globals,
     report: &mut Report,
 ) {
     let Some(extent) = u.extent else { return };
@@ -1508,7 +1560,8 @@ fn check_conversion_factors(
         }
         let Some(factor) = attr(s, "conversionFactor")
             .or(inherited)
-            .and_then(|name| symbols.get(name))
+            .and_then(|name| symbols.names.lookup(name))
+            .and_then(|id| symbols.get(id))
             .and_then(|v| v.dim)
         else {
             continue;
@@ -1525,25 +1578,17 @@ fn check_conversion_factors(
     }
 }
 
-pub(super) fn check(model: Node, report: &mut Report) {
+pub(super) fn check<'a>(model: Node<'a, 'a>, names: Names<'a>, report: &mut Report) {
     let defs = definitions(model, report);
     let before = report.findings.len();
     let mut pending = vec![model];
     let mut features = FormulaFeatures::default();
-    let mut capacity = 0;
     while let Some(node) = pending.pop() {
         if node.has_tag_name((MATH, "math")) {
             check_numbers(node, &defs, report, &mut features);
         } else if node.tag_name().namespace() == model.tag_name().namespace()
             && !matches!(node.tag_name().name(), "annotation" | "notes" | "message")
         {
-            if matches!(
-                node.tag_name().name(),
-                "parameter" | "species" | "compartment" | "reaction"
-            ) || (node.has_tag_name("speciesReference") && attr(node, "id").is_some())
-            {
-                capacity += 1;
-            }
             if report.options.specification
                 && matches!(
                     node.tag_name().name(),
@@ -1579,7 +1624,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
         return;
     }
     let u = model_units(model, &defs, report);
-    let symbols = symbols(model, &defs, &u, capacity, report);
+    let symbols = symbols(model, &defs, &u, names, report);
     let mut expr = Expressions {
         functions: HashMap::new(),
         specification: report.options.specification,
@@ -1597,7 +1642,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
             || children(model, "listOfFunctionDefinitions")
                 .next()
                 .is_some()
-            || symbols.values().any(|s| s.missing),
+            || symbols.values.iter().flatten().any(|s| s.missing),
         empty_parameters: if defs.values().any(|d| d.kinds.is_none()) {
             list(model, "listOfParameters", "parameter")
                 .filter(|p| attr(*p, "units").is_some_and(|name| empty(&defs, name)))
@@ -1620,7 +1665,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
     }
     // Check operations inside these expressions, even when the owner
     // has no required output dimension.
-    let empty = Symbols::new();
+    let empty = Locals::new();
     for owner in list(model, "listOfRules", "algebraicRule")
         .chain(list(model, "listOfConstraints", "constraint"))
         .chain(list(model, "listOfEvents", "event").flat_map(|event| {
@@ -1646,7 +1691,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
     for event in list(model, "listOfEvents", "event") {
         for priority in children(event, "priority") {
             if expr
-                .formula(priority, &Symbols::new(), report, None)
+                .formula(priority, &Locals::new(), report, None)
                 .is_some_and(|d| !d.same_dimension(ONE))
             {
                 report.error(priority, 10565, "Event priority must be dimensionless");
@@ -1654,7 +1699,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
         }
         for delay in children(event, "delay") {
             if let (Some(actual), Some(time)) =
-                (expr.formula(delay, &Symbols::new(), report, None), u.time)
+                (expr.formula(delay, &Locals::new(), report, None), u.time)
                 && !actual.compatible(time)
             {
                 report.error(delay, 10551, "Event delay must have units of time");
@@ -1665,7 +1710,7 @@ pub(super) fn check(model: Node, report: &mut Report) {
     let mut first_rate: Option<Dim> = None;
     let rate = u.extent.and_then(|e| e.combine(u.time?, -1));
     for law in list(model, "listOfReactions", "reaction").flat_map(|r| children(r, "kineticLaw")) {
-        let mut locals = Symbols::new();
+        let mut locals = Locals::new();
         for p in list(law, "listOfLocalParameters", "localParameter") {
             let dim = reference(&defs, p, "units", report);
             if attr(p, "units").is_none() {

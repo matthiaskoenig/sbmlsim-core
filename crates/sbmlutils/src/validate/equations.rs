@@ -2,10 +2,9 @@
 use super::{Report, symbols::attr};
 use roxmltree::Node;
 use sbmlsim_sbml::math::MATHML_NS;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 type Element<'a> = Node<'a, 'a>;
-type Table<'a> = HashMap<&'a str, Element<'a>>;
 
 fn mutable(n: Node) -> bool {
     matches!(attr(n, "constant"), Some("false" | "0"))
@@ -15,7 +14,6 @@ pub(super) fn check<'a>(
     model: Element<'a>,
     elements: &[Element<'a>],
     symbols: &super::symbols::Index<'a>,
-    rules: &Table<'a>,
     before: (usize, usize),
     out: &mut Report,
 ) {
@@ -26,13 +24,19 @@ pub(super) fn check<'a>(
             n.has_tag_name("algebraicRule")
                 && n.children().any(|c| c.has_tag_name((MATHML_NS, "math")))
         });
-    let mut reserved = HashSet::new();
+    // Use the symbol slots directly while keeping first-seen variable order
+    // for the deterministic matching algorithm and its work limit.
+    let mut reserved = if algebraic {
+        vec![false; symbols.names.len()]
+    } else {
+        Vec::new()
+    };
     let mut conflicts = HashSet::new();
     for &n in elements {
         if !n.has_tag_name("speciesReference") {
             continue;
         }
-        let Some(id) = attr(n, "species") else {
+        let Some(id) = attr(n, "species").and_then(|name| symbols.names.lookup(name)) else {
             continue;
         };
         let Some(species) = symbols.declaration(id) else {
@@ -44,7 +48,7 @@ pub(super) fn check<'a>(
             continue;
         }
         let constant = matches!(attr(species, "constant"), Some("true" | "1"));
-        let defined = rules.contains_key(id);
+        let defined = symbols.has_rule(id);
         if (defined || constant) && conflicts.insert(id) {
             if defined {
                 out.error(species, 20610, "A non-boundary reactant or product cannot also be the target of an assignment or rate rule.");
@@ -63,7 +67,7 @@ pub(super) fn check<'a>(
                 c.has_tag_name("kineticLaw") && c.tag_name().namespace() == n.tag_name().namespace()
             })
         {
-            reserved.insert(id);
+            reserved[id.index()] = true;
         }
     }
     if !algebraic || out.findings.len() != before.0 {
@@ -71,33 +75,35 @@ pub(super) fn check<'a>(
     }
     // libSBML's equation graph includes mutable names from both sides of
     // assignment and rate rules, and the reaction and formula of each law.
-    let mut variables = HashMap::new();
+    let mut variables = vec![None; reserved.len()];
+    let mut count = 0;
     for &n in elements {
         let target = match n.tag_name().name() {
             "species" | "parameter" | "compartment" | "speciesReference" if mutable(n) => {
-                attr(n, "id")
+                symbols.names.cached(n)
             }
-            "kineticLaw" => n.parent_element().and_then(|r| attr(r, "id")),
+            "kineticLaw" => n.parent_element().and_then(|r| symbols.names.cached(r)),
             _ => None,
         };
-        if let Some(name) = target
-            && !reserved.contains(name)
+        if let Some(slot) = target.map(|id| id.index())
+            && !reserved[slot]
+            && variables[slot].is_none()
         {
-            let next = variables.len();
-            variables.entry(name).or_insert(next);
+            variables[slot] = Some(count);
+            count += 1;
         }
     }
     let mut equations = Vec::new();
     for &rule in elements {
         let target = match rule.tag_name().name() {
-            "rateRule" | "assignmentRule" => attr(rule, "variable"),
-            "kineticLaw" => rule.parent_element().and_then(|r| attr(r, "id")),
+            "rateRule" | "assignmentRule" => symbols.names.cached(rule),
+            "kineticLaw" => rule.parent_element().and_then(|r| symbols.names.cached(r)),
             "algebraicRule" => None,
             _ => continue,
         };
         let mut row = Vec::new();
-        if let Some(id) = target.and_then(|id| variables.get(id)) {
-            row.push(*id);
+        if let Some(id) = target.and_then(|id| variables[id.index()]) {
+            row.push(id);
         }
         // A kinetic law can shadow a mutable model variable. Such a local
         // constant cannot satisfy another equation in the global system.
@@ -121,7 +127,11 @@ pub(super) fn check<'a>(
         {
             let name = ci.text().unwrap_or_default().trim();
             if !locals.contains(name)
-                && let Some(&id) = variables.get(name)
+                && let Some(slot) = symbols
+                    .names
+                    .cached(ci)
+                    .or_else(|| symbols.names.lookup(name))
+                && let Some(id) = variables[slot.index()]
             {
                 row.push(id);
             }
@@ -130,7 +140,7 @@ pub(super) fn check<'a>(
         row.dedup();
         equations.push(row);
     }
-    match cover(&equations, variables.len()) {
+    match cover(&equations, count) {
         Some(true) => {}
         Some(false) => {
             out.warnings.truncate(before.1);

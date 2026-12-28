@@ -80,3 +80,64 @@ fn level_two_snapshots_preserve_xml_without_applying_level_three_operations() {
     assert!(document.edit(&[]).is_err());
     assert!(Document::parse(xml.replace("version4", "version3")).is_err());
 }
+
+#[test]
+fn generated_tree_preserves_positions_and_attribute_values() {
+    for version in [1, 2] {
+        let model = serde_json::from_value(json!({
+            "version": version, "id": "m", "name": "α & β\n<test>\t\"quote\"\r",
+            "parameters": [
+                {"id":"k", "name":"&amp;", "value":2, "constant":false},
+                {"id":"other", "value":-2.5e-7}
+            ],
+            "rules":[{"kind":"rate", "variable":"k",
+                "math":"<math xmlns='http://www.w3.org/1998/Math/MathML'><ci>missing</ci></math>"}],
+            "level3_formulas":true,
+            "events":[{"trigger":"k > 0", "assignments":[{"variable":"other","math":"k + 1"}]}]
+        }))
+        .unwrap();
+        let doc = Document::from_model(&model).unwrap();
+        let reparsed = Document::parse(doc.xml().to_owned()).unwrap();
+        assert_eq!(doc.decode().unwrap(), reparsed.decode().unwrap());
+        for options in [
+            validate::ValidationOptions::default(),
+            validate::ValidationOptions::specification(),
+        ] {
+            let report = doc.validate(&HashMap::new(), options).unwrap();
+            assert!(!report.findings.is_empty());
+            assert_eq!(
+                to_value(report).unwrap(),
+                to_value(reparsed.validate(&HashMap::new(), options).unwrap()).unwrap()
+            );
+        }
+        let changes = [Edit::SetParameter {
+            id: "k".into(),
+            value: 4.0,
+        }];
+        assert_eq!(
+            doc.edit(&changes).unwrap().xml(),
+            reparsed.edit(&changes).unwrap().xml()
+        );
+    }
+}
+
+#[test]
+fn generated_tree_checks_raw_content_and_xml_characters() {
+    for fragment in [
+        "<math xmlns='http://www.w3.org/1998/Math/MathML'><true/></math><extra/>",
+        "<math xmlns='http://www.w3.org/1998/Math/MathML'><true/></math></algebraicRule><algebraicRule>",
+        "<math xmlns='http://www.w3.org/1998/Math/MathML'><ci>&bad;</ci></math>",
+        "<math xmlns='http://www.w3.org/1998/Math/MathML'><cn>1</cn>",
+        "<math xmlns='http://www.w3.org/1998/Math/MathML'><ci a='",
+        "<math xmlns='http://www.w3.org/1998/Math/MathML'><true/><false/></math>",
+        "<math><true/></math>",
+    ] {
+        let model = serde_json::from_value(
+            json!({"id":"m","rules":[{"kind":"algebraic","math":fragment}]}),
+        )
+        .unwrap();
+        assert!(Document::from_model(&model).is_err(), "{fragment}");
+    }
+    let model = serde_json::from_value(json!({"id":"m", "name":"bad\u{1}"})).unwrap();
+    assert!(Document::from_model(&model).is_err());
+}

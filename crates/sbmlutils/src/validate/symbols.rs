@@ -27,30 +27,94 @@ fn scope(node: Node, kind: &str) -> Option<NodeId> {
         .map(|n| n.id())
 }
 
-// Resolve a MathML identifier to its declaration and its instantaneous
-// dependency in one lookup. A rate rule has a separate derivative vertex.
-struct Global<'a> {
-    declaration: Element<'a>,
-    value: Option<std::num::NonZeroUsize>,
-}
+// Each scope owns its IDs. A slot identifies a spelling, not a declaration:
+// forward references and repeated declarations must share the same slot.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Id(std::num::NonZeroU32);
 
-impl Global<'_> {
-    fn position(&self) -> Option<usize> {
-        self.value.map(|position| position.get() - 1)
+impl Id {
+    pub(super) fn index(self) -> usize {
+        self.0.get() as usize - 1
     }
 }
 
 #[derive(Default)]
+pub(super) struct Names<'a> {
+    ids: HashMap<&'a str, Id>,
+    // Cache one primary name per node: declaration, assignment target or
+    // MathML ci. Start at the model, since embedded definitions share a DOM.
+    start: usize,
+    nodes: Vec<Option<Id>>,
+}
+
+impl<'a> Names<'a> {
+    pub(super) fn into_iter(self) -> impl Iterator<Item = (&'a str, Id)> {
+        self.ids.into_iter()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub(super) fn lookup(&self, name: &str) -> Option<Id> {
+        self.ids.get(name).copied()
+    }
+
+    pub(super) fn cached(&self, n: Node) -> Option<Id> {
+        let i = n.id().get_usize().checked_sub(self.start)?;
+        self.nodes.get(i).copied().flatten()
+    }
+
+    fn remember(&mut self, n: Node, id: Id) {
+        let i = n.id().get_usize() - self.start;
+        if i >= self.nodes.len() {
+            self.nodes.resize(i + 1, None);
+        }
+        self.nodes[i] = Some(id);
+    }
+
+    pub(super) fn intern(&mut self, name: &'a str) -> Id {
+        // The XML document node limit bounds the number of declarations.
+        let next = self.ids.len() + 1;
+        *self
+            .ids
+            .entry(name)
+            .or_insert_with(|| Id(std::num::NonZeroU32::new(next as u32).expect("XML node limit")))
+    }
+
+    pub(super) fn resolve(&mut self, n: Node, name: &str) -> Option<Id> {
+        if let Some(id) = self.cached(n) {
+            return Some(id);
+        }
+        let id = self.lookup(name)?;
+        self.remember(n, id);
+        Some(id)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    Assignment,
+    Rate,
+}
+
+#[derive(Default)]
+struct Global {
+    declaration: Option<NodeId>,
+    rule: Option<Rule>,
+    initial: bool,
+}
+
 pub(super) struct Index<'a> {
-    global: HashMap<&'a str, Global<'a>>,
+    document: &'a roxmltree::Document<'a>,
+    pub(super) names: Names<'a>,
+    globals: Vec<Global>,
     empty_id: bool,
     locals: HashSet<(NodeId, &'a str)>,
-    participants: HashSet<(NodeId, &'a str)>,
+    participants: HashSet<(NodeId, Id)>,
     local_names: HashSet<&'a str>,
     meta: HashSet<&'a str>,
-    rules: HashMap<&'a str, Element<'a>>,
-    initial: HashMap<&'a str, Element<'a>>,
-    actions: HashSet<(NodeId, &'a str)>,
+    actions: HashSet<(NodeId, Id)>,
 }
 
 fn required(node: Node, v1: bool, report: &mut Report) {
@@ -108,20 +172,35 @@ fn required(node: Node, v1: bool, report: &mut Report) {
 }
 
 impl<'a> Index<'a> {
-    pub(super) fn declaration(&self, name: &str) -> Option<Element<'a>> {
-        self.global.get(name).map(|g| g.declaration)
+    fn bind(&mut self, n: Node, name: &'a str) -> Id {
+        let id = self.names.intern(name);
+        self.names.remember(n, id);
+        if id.index() == self.globals.len() {
+            self.globals.push(Global::default());
+        }
+        id
     }
 
-    pub(super) fn define(&mut self, name: &str, position: usize) -> bool {
-        let Some(global) = self.global.get_mut(name) else {
-            return false;
+    pub(super) fn target_id(&mut self, owner: Node, name: &'a str) -> Id {
+        let n = if owner.has_tag_name("kineticLaw") {
+            owner.parent_element().unwrap_or(owner)
+        } else {
+            owner
         };
-        global.value = std::num::NonZeroUsize::new(position + 1);
-        true
+        self.names.cached(n).unwrap_or_else(|| self.bind(n, name))
     }
 
-    pub(super) fn value_position(&self, name: &str) -> Option<usize> {
-        self.global.get(name)?.position()
+    pub(super) fn declaration(&self, id: Id) -> Option<Element<'a>> {
+        self.document
+            .get_node(self.globals[id.index()].declaration?)
+    }
+
+    fn named(&self, name: &str) -> Option<Element<'a>> {
+        self.declaration(self.names.lookup(name)?)
+    }
+
+    pub(super) fn has_rule(&self, id: Id) -> bool {
+        self.globals[id.index()].rule.is_some()
     }
 
     fn record(&mut self, n: Element<'a>, out: &mut Report) {
@@ -171,39 +250,53 @@ impl<'a> Index<'a> {
                     }
                 }
             } else if kind != "unitDefinition" {
-                let global = Global {
-                    declaration: n,
-                    value: None,
-                };
-                if self.global.insert(id, global).is_some() {
+                let slot = self.bind(n, id);
+                if self.globals[slot.index()]
+                    .declaration
+                    .replace(n.id())
+                    .is_some()
+                {
                     out.error(n, 10301, format!("Repeated global identifier '{id}'."));
                 }
             }
         }
         match kind {
             "assignmentRule" | "rateRule" => {
-                if let Some(id) = attr(n, "variable")
-                    && self.rules.insert(id, n).is_some()
-                {
-                    out.error(n, 10304, format!("Multiple rules target '{id}'."));
+                if let Some(id) = attr(n, "variable") {
+                    let slot = self.bind(n, id);
+                    if self.globals[slot.index()]
+                        .rule
+                        .replace(if kind == "assignmentRule" {
+                            Rule::Assignment
+                        } else {
+                            Rule::Rate
+                        })
+                        .is_some()
+                    {
+                        out.error(n, 10304, format!("Multiple rules target '{id}'."));
+                    }
                 }
             }
             "initialAssignment" => {
-                if let Some(id) = attr(n, "symbol")
-                    && self.initial.insert(id, n).is_some()
-                {
-                    out.error(n, 20802, format!("Repeated initial assignment for '{id}'."));
+                if let Some(id) = attr(n, "symbol") {
+                    let slot = self.bind(n, id);
+                    if std::mem::replace(&mut self.globals[slot.index()].initial, true) {
+                        out.error(n, 20802, format!("Repeated initial assignment for '{id}'."));
+                    }
                 }
             }
             "eventAssignment" => {
-                if let (Some(event), Some(id)) = (scope(n, "event"), attr(n, "variable"))
-                    && !self.actions.insert((event, id))
-                {
-                    out.error(
-                        n,
-                        10305,
-                        format!("Repeated assignment to '{id}' in this event."),
-                    );
+                if let Some(id) = attr(n, "variable") {
+                    let slot = self.bind(n, id);
+                    if let Some(event) = scope(n, "event")
+                        && !self.actions.insert((event, slot))
+                    {
+                        out.error(
+                            n,
+                            10305,
+                            format!("Repeated assignment to '{id}' in this event."),
+                        );
+                    }
                 }
             }
             _ => {}
@@ -212,7 +305,7 @@ impl<'a> Index<'a> {
 
     fn reference(&self, n: Node, key: &str, kind: &str, code: u32, out: &mut Report) {
         if let Some(id) = nonempty(n, key)
-            && !self.declaration(id).is_some_and(|x| x.has_tag_name(kind))
+            && !self.named(id).is_some_and(|x| x.has_tag_name(kind))
         {
             out.error(n, code, format!("'{key}' refers to unknown {kind} '{id}'."));
         }
@@ -222,7 +315,7 @@ impl<'a> Index<'a> {
         let Some(id) = nonempty(n, "conversionFactor") else {
             return;
         };
-        match self.declaration(id) {
+        match self.named(id) {
             Some(parameter) if parameter.has_tag_name("parameter") => {
                 if matches!(
                     attr(parameter, "constant").map(str::trim_ascii),
@@ -252,7 +345,11 @@ impl<'a> Index<'a> {
             _ => return,
         };
         let Some(id) = attr(n, key) else { return };
-        let Some(target) = self.declaration(id).filter(|x| {
+        let Some(slot) = self.names.cached(n) else {
+            return;
+        };
+        let global = &self.globals[slot.index()];
+        let Some(target) = self.declaration(slot).filter(|x| {
             matches!(
                 x.tag_name().name(),
                 "compartment" | "parameter" | "species" | "speciesReference"
@@ -266,11 +363,7 @@ impl<'a> Index<'a> {
         {
             out.error(n, code, format!("Cannot change constant '{id}'."));
         }
-        if self
-            .rules
-            .get(id)
-            .is_some_and(|r| r.has_tag_name("assignmentRule"))
-        {
+        if global.rule == Some(Rule::Assignment) {
             if n.has_tag_name("initialAssignment") {
                 out.error(
                     n,
@@ -291,12 +384,9 @@ impl<'a> Index<'a> {
         let kind = super::packages::core_kind(n);
         if out.options.modeling_practice
             && matches!(kind, "parameter" | "species" | "compartment")
-            && let Some(id) = attr(n, "id")
-            && !self.initial.contains_key(id)
-            && !self
-                .rules
-                .get(id)
-                .is_some_and(|r| r.has_tag_name("assignmentRule"))
+            && let Some(slot) = self.names.cached(n)
+            && !self.globals[slot.index()].initial
+            && self.globals[slot.index()].rule != Some(Rule::Assignment)
         {
             match kind {
                 "parameter"
@@ -339,7 +429,7 @@ impl<'a> Index<'a> {
         match kind {
             "localParameter"
                 if attr(n, "id").is_some_and(|id| {
-                    self.declaration(id).is_some_and(|n| {
+                    self.named(id).is_some_and(|n| {
                         matches!(
                             super::packages::core_kind(n),
                             "parameter"
@@ -352,7 +442,7 @@ impl<'a> Index<'a> {
                 }) =>
             {
                 let conflict = scope(n, "reaction")
-                    .zip(attr(n, "id"))
+                    .zip(attr(n, "id").and_then(|id| self.names.lookup(id)))
                     .is_some_and(|pair| self.participants.contains(&pair));
                 if conflict {
                     out.push(
@@ -417,24 +507,19 @@ impl<'a> Index<'a> {
         }
     }
 
-    pub(super) fn is_function(&self, name: &str) -> bool {
-        self.declaration(name)
-            .is_some_and(|n| n.has_tag_name("functionDefinition"))
-    }
-
     pub(super) fn global_reference(
-        &self,
+        &mut self,
         ci: Node,
         law: Option<Node>,
         derivative: bool,
         name: &str,
         out: &mut Report,
-    ) -> Option<(Element<'a>, Option<usize>)> {
+    ) -> Option<(Element<'a>, Id)> {
         if law.is_some_and(|n| self.locals.contains(&(n.id(), name))) {
             return None;
         }
-        let entry = self.global.get(name);
-        let global = entry.map(|g| g.declaration);
+        let slot = self.names.resolve(ci, name);
+        let global = slot.and_then(|id| self.declaration(id));
         let kind = global.map(super::packages::core_kind);
         if derivative
             && !matches!(
@@ -446,7 +531,7 @@ impl<'a> Index<'a> {
         }
         if let Some(species) = global.filter(|n| n.has_tag_name("species")) {
             if let Some(reaction) = law.and_then(|n| n.parent_element())
-                && !self.participants.contains(&(reaction.id(), name))
+                && !self.participants.contains(&(reaction.id(), slot?))
             {
                 out.error(ci, 21121, format!("Species '{name}' is neither a reactant, product nor modifier of this reaction."));
             }
@@ -454,9 +539,9 @@ impl<'a> Index<'a> {
                 && !enabled(species, "hasOnlySubstanceUnits")
                 && let Some(compartment) = attr(species, "compartment")
                 && self
-                    .rules
-                    .get(compartment)
-                    .is_some_and(|r| r.has_tag_name("assignmentRule"))
+                    .names
+                    .lookup(compartment)
+                    .is_some_and(|id| self.globals[id.index()].rule == Some(Rule::Assignment))
             {
                 out.error(ci, 10225, format!("rateOf cannot differentiate '{name}' when an assignment rule sets compartment '{compartment}'."));
             }
@@ -465,7 +550,7 @@ impl<'a> Index<'a> {
             kind,
             Some("parameter" | "species" | "compartment" | "reaction" | "speciesReference")
         ) {
-            return Some((global?, entry?.position()));
+            return Some((global?, slot?));
         }
         let code = if self.local_names.contains(name) {
             10216
@@ -477,11 +562,24 @@ impl<'a> Index<'a> {
     }
 }
 
-pub(super) fn check(root: Node, model: Node, out: &mut Report) {
+pub(super) fn check<'a>(root: Element<'a>, model: Element<'a>, out: &mut Report) -> Names<'a> {
     let ns = root.tag_name().namespace();
     let before = (out.findings.len(), out.warnings.len());
     let v1 = attr(root, "version") == Some("1");
-    let mut index = Index::default();
+    let mut index = Index {
+        document: model.document(),
+        names: Names {
+            start: model.id().get_usize(),
+            ..Default::default()
+        },
+        globals: Vec::new(),
+        empty_id: false,
+        locals: HashSet::new(),
+        participants: HashSet::new(),
+        local_names: HashSet::new(),
+        meta: HashSet::new(),
+        actions: HashSet::new(),
+    };
     if !v1 && model.has_tag_name("model") {
         super::sbo::check(root, out);
     }
@@ -525,7 +623,7 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
             .iter()
             .any(|f| matches!(f.code, 10103 | 10310))
     {
-        return;
+        return index.names;
     }
     // Kinetic laws and local shadowing both need the participants of the
     // enclosing reaction. Flux-only models can skip this index.
@@ -534,7 +632,7 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
             if matches!(
                 super::packages::core_kind(n),
                 "speciesReference" | "modifierSpeciesReference"
-            ) && let Some(id) = attr(n, "species")
+            ) && let Some(id) = attr(n, "species").and_then(|name| index.names.lookup(name))
                 && let Some(reaction) = scope(n, "reaction")
             {
                 index.participants.insert((reaction, id));
@@ -555,7 +653,7 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
         }
         let mut dependencies = Dependencies::new(&maths, &mut index);
         for math in maths {
-            dependencies.check_math(math, &index, v1, out);
+            dependencies.check_math(math, &mut index, v1, out);
         }
         if out.options.general_consistency {
             dependencies.check_cycles(out);
@@ -568,5 +666,6 @@ pub(super) fn check(root: Node, model: Node, out: &mut Report) {
     {
         out.warnings.truncate(before.1);
     }
-    super::equations::check(model, &core, &index, &index.rules, before, out);
+    super::equations::check(model, &core, &index, before, out);
+    index.names
 }

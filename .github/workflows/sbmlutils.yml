@@ -5,6 +5,7 @@ on:
     paths:
       - sbmlutils-core/**
       - crates/sbmlutils/**
+      - third_party/roxmltree/**
       - crates/sbml/**
       - crates/reader/**
       - crates/document/**

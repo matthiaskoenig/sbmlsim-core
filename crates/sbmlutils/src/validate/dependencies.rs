@@ -1,9 +1,13 @@
 //! Instantaneous dependencies of definitions, derivatives and user functions.
 //! Edges point from a definition to the values used to compute it.
-use super::{Report, symbols::attr};
+use super::{
+    Report,
+    symbols::{Id, Index, attr},
+};
 use roxmltree::Node;
 use sbmlsim_sbml::math::MATHML_NS;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::num::NonZeroU32;
 
 type Element<'a> = Node<'a, 'a>;
 
@@ -24,9 +28,11 @@ struct Definition<'a> {
 
 #[derive(Default)]
 pub(super) struct Dependencies<'a> {
-    positions: HashMap<(Kind, &'a str), usize>,
+    // Values, derivatives and function bodies are distinct vertices even
+    // when an invalid model assigns all three to the same spelling.
+    positions: Vec<[Option<NonZeroU32>; 3]>,
     definitions: Vec<Definition<'a>>,
-    algebraic: HashSet<&'a str>,
+    algebraic: HashSet<Id>,
 }
 
 fn target<'a>(owner: Element<'a>) -> Option<(Kind, &'a str)> {
@@ -72,7 +78,20 @@ pub(super) fn identifiers(math: Element) -> impl Iterator<Item = Element> {
 }
 
 impl<'a> Dependencies<'a> {
-    pub(super) fn new(maths: &[Element<'a>], index: &mut super::symbols::Index<'a>) -> Self {
+    fn position(&self, kind: Kind, id: Id) -> Option<usize> {
+        Some(self.positions.get(id.index())?[kind as usize]?.get() as usize - 1)
+    }
+
+    fn define(&mut self, kind: Kind, id: Id) -> usize {
+        if self.positions.len() <= id.index() {
+            self.positions.resize(id.index() + 1, [None; 3]);
+        }
+        let i = self.definitions.len();
+        self.positions[id.index()][kind as usize] = NonZeroU32::new((i + 1) as u32);
+        i
+    }
+
+    pub(super) fn new(maths: &[Element<'a>], index: &mut Index<'a>) -> Self {
         let mut graph = Self::default();
         for &math in maths {
             let Some(owner) = math.parent_element() else {
@@ -90,14 +109,8 @@ impl<'a> Dependencies<'a> {
             } else {
                 None
             };
-            // The declaration already indexes value definitions. Only
-            // derivative and function vertices or malformed targets need
-            // a separate position in the graph's name table.
-            if kind != Kind::Value || !index.define(name, graph.definitions.len()) {
-                graph
-                    .positions
-                    .insert((kind, name), graph.definitions.len());
-            }
+            let id = index.target_id(owner, name);
+            graph.define(kind, id);
             graph.definitions.push(Definition {
                 kind,
                 name,
@@ -115,20 +128,23 @@ impl<'a> Dependencies<'a> {
                     && attr(n, "definitionURL") == Some("http://www.sbml.org/sbml/symbols/rateOf")
             })
         }) {
-            graph.index_rates(maths);
+            graph.index_rates(maths, index);
         }
         graph
     }
 
-    fn index_rates(&mut self, maths: &[Element<'a>]) {
+    fn index_rates(&mut self, maths: &[Element<'a>], index: &mut Index) {
         for &math in maths {
             let Some(owner) = math.parent_element() else {
                 continue;
             };
             if owner.has_tag_name("algebraicRule") {
                 for ci in identifiers(math) {
-                    if let Some(name) = ci.text() {
-                        self.algebraic.insert(name.trim());
+                    if let Some(id) = ci
+                        .text()
+                        .and_then(|name| index.names.resolve(ci, name.trim()))
+                    {
+                        self.algebraic.insert(id);
                     }
                 }
             }
@@ -155,8 +171,11 @@ impl<'a> Dependencies<'a> {
                 let Some(name) = attr(participant, "species") else {
                     continue;
                 };
-                let id = *self.positions.entry((Kind::Rate, name)).or_insert_with(|| {
-                    let i = self.definitions.len();
+                let Some(slot) = index.names.lookup(name) else {
+                    continue;
+                };
+                let id = self.position(Kind::Rate, slot).unwrap_or_else(|| {
+                    let i = self.define(Kind::Rate, slot);
                     self.definitions.push(Definition {
                         kind: Kind::Rate,
                         name,
@@ -173,37 +192,29 @@ impl<'a> Dependencies<'a> {
         }
     }
 
-    fn value_position(&self, name: &str, index: &super::symbols::Index) -> Option<usize> {
-        index
-            .value_position(name)
-            .or_else(|| self.positions.get(&(Kind::Value, name)).copied())
-    }
-
-    fn algebraic_target(&self, name: &str, index: &super::symbols::Index) -> bool {
-        self.algebraic.contains(name)
-            && !self.positions.contains_key(&(Kind::Rate, name))
+    fn algebraic_target(&self, id: Id, index: &Index) -> bool {
+        self.algebraic.contains(&id)
+            && self.position(Kind::Rate, id).is_none()
             && !self
-                .value_position(name, index)
+                .position(Kind::Value, id)
                 .is_some_and(|i| self.definitions[i].owner.has_tag_name("assignmentRule"))
             && index
-                .declaration(name)
+                .declaration(id)
                 .is_some_and(|n| matches!(attr(n, "constant"), Some("false" | "0")))
     }
 
     pub(super) fn check_math(
         &mut self,
         math: Element<'a>,
-        index: &super::symbols::Index,
+        index: &mut Index<'a>,
         v1: bool,
         out: &mut Report,
     ) {
         let Some(owner) = math.parent_element() else {
             return;
         };
-        let source = target(owner).and_then(|key| match key {
-            (Kind::Value, name) => self.value_position(name, index),
-            _ => self.positions.get(&key).copied(),
-        });
+        let source = target(owner)
+            .and_then(|(kind, name)| self.position(kind, index.target_id(owner, name)));
         let in_function = owner.has_tag_name("functionDefinition");
         let mut bound = HashSet::new();
         if in_function {
@@ -232,8 +243,12 @@ impl<'a> Dependencies<'a> {
                 .filter(|p| p.has_tag_name((MATHML_NS, "apply")));
             let operator = apply.and_then(|p| p.first_element_child());
             let to = if let Some(call) = apply.filter(|_| operator == Some(ci)) {
-                let function = self.positions.get(&(Kind::Function, name)).copied();
-                if !index.is_function(name) {
+                let slot = index.names.resolve(ci, name);
+                let function = slot.and_then(|id| self.position(Kind::Function, id));
+                if !slot
+                    .and_then(|id| index.declaration(id))
+                    .is_some_and(|n| n.has_tag_name("functionDefinition"))
+                {
                     out.error(ci, 10214, format!("Unknown function '{name}'."));
                 } else if let Some(arity) = function.and_then(|i| self.definitions[i].arity)
                     && call.children().filter(Node::is_element).count() != arity + 1
@@ -265,7 +280,7 @@ impl<'a> Dependencies<'a> {
                         && attr(op, "definitionURL")
                             == Some("http://www.sbml.org/sbml/symbols/rateOf")
                 });
-                let Some((declaration, value)) =
+                let Some((declaration, id)) =
                     index.global_reference(ci, law, !v1 && derivative, name, out)
                 else {
                     continue;
@@ -273,12 +288,14 @@ impl<'a> Dependencies<'a> {
                 if !derivative && source.is_none() {
                     continue;
                 }
+                let value = self.position(Kind::Value, id);
                 let species = declaration.has_tag_name("species").then_some(declaration);
                 let compartment = species
                     .filter(|n| matches!(attr(*n, "hasOnlySubstanceUnits"), Some("false" | "0")))
-                    .and_then(|n| attr(n, "compartment"));
+                    .and_then(|n| attr(n, "compartment"))
+                    .and_then(|name| index.names.lookup(name));
                 if derivative {
-                    if !v1 && self.algebraic_target(name, index) {
+                    if !v1 && self.algebraic_target(id, index) {
                         out.error(
                             ci,
                             10224,
@@ -303,9 +320,7 @@ impl<'a> Dependencies<'a> {
                         );
                         continue;
                     }
-                    self.positions
-                        .get(&(Kind::Rate, name))
-                        .copied()
+                    self.position(Kind::Rate, id)
                         .filter(|&i| {
                             !self.definitions[i].owner.has_tag_name("speciesReference")
                                 || species.is_some_and(|s| {
@@ -319,7 +334,7 @@ impl<'a> Dependencies<'a> {
                     if let (Some(from), Some(c)) = (source, compartment)
                         && value.is_none()
                         && species.is_some_and(|s| attr(s, "initialConcentration").is_none())
-                        && let Some(size) = self.value_position(c, index)
+                        && let Some(size) = self.position(Kind::Value, c)
                     {
                         self.definitions[from].edges.push(size);
                     }

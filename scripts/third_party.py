@@ -64,8 +64,10 @@ def crates(arguments: list[str]) -> set[tuple[str, str, str]]:
         if match is None:
             continue
         source = match["source"] or ""
-        # a path dependency is a crate of this repository; a git dependency is third-party
-        if source.startswith("/") or (len(source) > 1 and source[1] == ":"):
+        # Vendored crates retain their upstream license and distribution notice.
+        if Path(source).is_absolute() and not Path(source).is_relative_to(
+            ROOT / "third_party"
+        ):
             continue
         name = match["name"]
         if source.startswith("http"):

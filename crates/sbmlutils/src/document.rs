@@ -38,6 +38,21 @@ impl Document {
         Ok(Self(parsed))
     }
 
+    /// Bind the writer's offsets after the XML buffer has stopped growing.
+    pub(crate) fn generated(
+        xml: String,
+        start: usize,
+        index: roxmltree::Generated,
+    ) -> Result<Self> {
+        let parsed = Parsed::try_new(xml, |text| {
+            index
+                .bind(text, start, crate::xml_options(text)?)
+                .map_err(|e| crate::Error::Invalid(e.to_string()))
+        })?;
+        validate::core_namespace(parsed.borrow_dependent().root_element())?;
+        Ok(Self(parsed))
+    }
+
     /// Serialize a typed definition and retain its checked XML tree.
     pub fn from_model(model: &build::Model) -> Result<Self> {
         build::prepare(model)
@@ -98,4 +113,42 @@ impl Document {
         validate::check_sources(self.xml(), sources)?;
         validate::flatten_root(self.root(), sources)
     }
+}
+
+#[test]
+fn generated_nodes_match_xml_including_whitespace_and_namespaces() {
+    let model = serde_json::from_value(serde_json::json!({
+        "id":"m", "name":"K & Na\t<ions> α", "meta_id":"meta_m",
+        "document_notes":"<body xmlns='http://www.w3.org/1999/xhtml'><p>α &amp; β</p></body>",
+        "parameters":[{"id":"k", "value":1.25, "units":"second"}],
+        "constraints":[{
+            "math":"<math xmlns='http://www.w3.org/1998/Math/MathML'><apply><gt/><ci> k </ci><cn>0</cn></apply></math>",
+            "message":"0 < k"
+        }]
+    })).unwrap();
+    let generated = Document::from_model(&model).unwrap();
+    let parsed = Document::parse(generated.xml().to_owned()).unwrap();
+    let mut expected = parsed.root().descendants();
+    for node in generated.root().descendants() {
+        let other = expected.next().unwrap();
+        assert_eq!(node.id(), other.id());
+        assert_eq!(
+            node.parent().map(|n| n.id()),
+            other.parent().map(|n| n.id())
+        );
+        assert_eq!(node.node_type(), other.node_type());
+        assert_eq!(node.tag_name(), other.tag_name());
+        assert_eq!(node.range(), other.range());
+        assert_eq!(node.text(), other.text());
+        assert!(node.namespaces().eq(other.namespaces()));
+        assert_eq!(node.attributes().len(), other.attributes().len());
+        for (attr, expected) in node.attributes().zip(other.attributes()) {
+            assert_eq!(attr.name(), expected.name());
+            assert_eq!(attr.namespace(), expected.namespace());
+            assert_eq!(attr.value(), expected.value());
+            assert_eq!(attr.range(), expected.range());
+            assert_eq!(attr.range_value(), expected.range_value());
+        }
+    }
+    assert!(expected.next().is_none());
 }

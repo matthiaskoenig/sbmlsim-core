@@ -329,9 +329,11 @@ pub(crate) fn document_root(
         .any(|f| (1010301..=1090105).contains(&f.code));
     schema::check(root, model, &mut report);
     numeric::check(root, model, &mut report);
-    if !report.findings.iter().any(|f| f.code == 20205) {
-        symbols::check(root, model, &mut report);
-    }
+    let names = if report.findings.iter().any(|f| f.code == 20205) {
+        symbols::Names::default()
+    } else {
+        symbols::check(root, model, &mut report)
+    };
     // Level 3 Version 1 reaction structure, trigger and constraint errors
     // stop libSBML’s later MathML pass. The specification profile still
     // checks independent expressions elsewhere in the document.
@@ -413,7 +415,7 @@ pub(crate) fn document_root(
             .skipped
             .push("unit analysis after malformed FBC attributes");
     } else {
-        units::check(model, &mut report);
+        units::check(model, names, &mut report);
     }
     for f in &mut report.findings[first_unit..] {
         f.strict_unit = !matches!(

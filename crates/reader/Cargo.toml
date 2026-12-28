@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 sbmlsim-document = { path = "../document" }
-roxmltree = "0.21"
+roxmltree.workspace = true
 sha1 = "0.11"
 thiserror.workspace = true
 

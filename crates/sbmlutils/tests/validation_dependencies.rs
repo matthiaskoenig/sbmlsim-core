@@ -189,3 +189,12 @@ fn derivative_scope_and_compartment_assignment() {
         [10223, 10215]
     );
 }
+
+#[test]
+fn repeated_undeclared_targets_preserve_error_order() {
+    let xml = MODEL.replace("</model>", r#"<listOfRules>
+        <assignmentRule variable="unknown"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></assignmentRule>
+        <rateRule variable="unknown"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>unknown</ci></math></rateRule>
+        </listOfRules></model>"#);
+    assert_eq!(diagnostics(&xml), [20901, 10304, 20902, 10215]);
+}
