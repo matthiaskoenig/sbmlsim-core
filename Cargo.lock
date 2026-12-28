@@ -6433,7 +6433,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-abi"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "sbmlsim-sensitivity",
  "serde",
@@ -6443,7 +6443,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-batch"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "anyhow",
  "rayon",
@@ -6457,7 +6457,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-burn"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "burn-core",
  "llvm-sys",
@@ -6466,7 +6466,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-c"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -6498,7 +6498,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-chaos"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "sbmlsim-stats",
  "serde_json",
@@ -6507,7 +6507,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-cli"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6531,7 +6531,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-codegen"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "sbmlsim-abi",
  "sbmlsim-c",
@@ -6548,7 +6548,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-compiler"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "sbmlsim-abi",
  "sbmlsim-codegen",
@@ -6561,7 +6561,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-csolvers"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "cc",
  "sbmlsim-mathlib",
@@ -6570,7 +6570,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-document"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "serde_json",
  "thiserror 2.0.24",
@@ -6578,7 +6578,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-engine"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "rand_pcg 0.10.3",
  "sbmlsim-abi",
@@ -6595,7 +6595,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-fit"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "basin",
  "libm",
@@ -6617,7 +6617,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-fitplots"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "sbmlsim-fit",
@@ -6630,7 +6630,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-fitproblem"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "rayon",
@@ -6654,7 +6654,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-host"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "anyhow",
  "sbmlsim-abi",
@@ -6674,7 +6674,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-ir"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "sbmlsim-abi",
@@ -6689,7 +6689,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-mathlib"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "wasmparser",
@@ -6697,7 +6697,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-mcmc"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "sbmlsim-abi",
@@ -6710,7 +6710,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-ode"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "indexmap",
  "minijinja",
@@ -6726,7 +6726,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-petab"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "base64 0.23.1",
  "libm",
@@ -6754,7 +6754,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-plot"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "base64 0.23.1",
  "charton",
@@ -6770,7 +6770,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-plot-wasm"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "roxmltree",
  "sbmlsim-fitplots",
@@ -6781,7 +6781,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-python"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "anyhow",
  "mimalloc",
@@ -6819,7 +6819,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-reader"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "roxmltree",
  "sbmlsim-document",
@@ -6829,7 +6829,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sampling"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "sbmlsim-sbml",
@@ -6843,7 +6843,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sbml"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "roxmltree",
  "thiserror 2.0.24",
@@ -6851,7 +6851,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-scan"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "pkpdutils-core",
@@ -6870,7 +6870,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sciml"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "hdf5-pure",
  "libm",
@@ -6881,7 +6881,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sensitivity"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "sbmlsim-mathlib",
@@ -6891,11 +6891,11 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-sparse-lu"
-version = "0.110.0"
+version = "0.111.0"
 
 [[package]]
 name = "sbmlsim-stats"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "sbmlsim-mathlib",
@@ -6906,19 +6906,19 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-structural"
-version = "0.110.0"
+version = "0.111.0"
 
 [[package]]
 name = "sbmlsim-thin"
-version = "0.110.0"
+version = "0.111.0"
 
 [[package]]
 name = "sbmlsim-timecourse"
-version = "0.110.0"
+version = "0.111.0"
 
 [[package]]
 name = "sbmlsim-units"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "serde_json",
@@ -6927,7 +6927,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-utils"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -6944,7 +6944,7 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-wasm"
-version = "0.110.0"
+version = "0.111.0"
 dependencies = [
  "libm",
  "sbmlsim-abi",

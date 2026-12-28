@@ -7,14 +7,14 @@ Fifteen crates are on [crates.io](https://crates.io/search?q=sbmlsim-): the read
 ```toml
 [dependencies]
 # the model of a document, its native code and the engine
-sbmlsim-sbml = "0.110"
-sbmlsim-abi = "0.110"
-sbmlsim-c = "0.110"
-sbmlsim-engine = "0.110"
+sbmlsim-sbml = "0.111"
+sbmlsim-abi = "0.111"
+sbmlsim-c = "0.111"
+sbmlsim-engine = "0.111"
 
 # reading a document and writing its equations
-sbmlsim-reader = "0.110"
-sbmlsim-ode = "0.110"
+sbmlsim-reader = "0.111"
+sbmlsim-ode = "0.111"
 ```
 
 `sbmlsim-engine` and `sbmlsim-c` compile SUNDIALS from the sources `sbmlsim-csolvers` carries, which needs a C compiler (and the clang of wasi-sdk, `WASI_SDK_PATH`, for `wasm32-wasip1`), nothing else.
@@ -23,10 +23,10 @@ The other crates, among them the host, the compiler of `model.wasm` and the batc
 
 ```toml
 [dependencies]
-sbmlsim-abi = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.110.0" }
-sbmlsim-compiler = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.110.0" }
-sbmlsim-host = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.110.0" }
-sbmlsim-batch = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.110.0" }
+sbmlsim-abi = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.111.0" }
+sbmlsim-compiler = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.111.0" }
+sbmlsim-host = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.111.0" }
+sbmlsim-batch = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.111.0" }
 anyhow = "1"
 ```
 
