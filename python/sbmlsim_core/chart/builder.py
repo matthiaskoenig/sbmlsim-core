@@ -3345,7 +3345,20 @@ class Chart:
         Raises:
             ValueError: for another suffix.
         """
-        return self.save_many([path], dpi=dpi, threads=threads)[0]
+        path = Path(path)
+        suffix = path.suffix.lower()
+        if suffix == ".svg":
+            write_text_atomic(path, self.svg())
+        elif suffix == ".png":
+            write_bytes_atomic(path, self.png(dpi, threads))
+        elif suffix == ".json":
+            write_text_atomic(path, self.to_json())
+        else:
+            raise ValueError(
+                f"A chart is saved as {', '.join(SAVE_SUFFIXES)}, not as "
+                f"'{path.suffix}'."
+            )
+        return path
 
     def save_many(
         self,
@@ -3359,6 +3372,9 @@ class Chart:
         written atomically, in input order. Changes to the chart are picked
         up on the next call.
         """
+        # A subclass may provide its own save, svg or png implementation.
+        if type(self) is not Chart:
+            return [self.save(path, dpi=dpi, threads=threads) for path in paths]
         outputs = [Path(p) for p in paths]
         for path in outputs:
             if path.suffix.lower() not in SAVE_SUFFIXES:

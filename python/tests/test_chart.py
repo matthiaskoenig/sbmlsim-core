@@ -214,6 +214,18 @@ def test_save_many_serializes_once_per_save(tmp_path: Path) -> None:
     assert svg.read_text(encoding="utf-8") == chart.svg()
 
 
+def test_save_many_keeps_custom_rendering(tmp_path: Path) -> None:
+    class CustomChart(Chart):
+        def svg(self) -> str:
+            return "<svg/>"
+
+    chart = CustomChart()
+    chart.plot().curve([1, 2], [3, 4])
+    svg, spec = chart.save_many([tmp_path / "custom.svg", tmp_path / "custom.json"])
+    assert svg.read_text(encoding="utf-8") == "<svg/>"
+    assert spec.read_text(encoding="utf-8") == chart.to_json()
+
+
 def test_duplicate_id_refused() -> None:
     """An element id is unique within the chart."""
     chart = Chart(rows=1, columns=2)
