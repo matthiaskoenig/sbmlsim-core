@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 import sbmlsim_core
 
 PT_DYNAMIC = 2
