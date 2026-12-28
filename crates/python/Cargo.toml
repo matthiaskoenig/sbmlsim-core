@@ -80,4 +80,7 @@ serde_path_to_error = "0.1.20"
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # The v3.3.2 bundled by 0.1.52 tears down its main heap if the importing thread exits
 # (microsoft/mimalloc#1287). The supported v2 allocator survives this lifecycle.
-mimalloc = { version = "0.1", features = ["v2"] }
+# `local_dynamic_tls`: without it one object of the TLS model `initial-exec` puts every thread
+# local of the extension into the small static block of glibc, and a library which is loaded
+# later finds no room (`import torch`). `python/tests/test_static_tls.py` holds it.
+mimalloc = { version = "0.1", features = ["v2", "local_dynamic_tls"] }
