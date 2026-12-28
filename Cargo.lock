@@ -6969,6 +6969,7 @@ dependencies = [
  "pyo3",
  "pythonize",
  "sbmlsim-utils",
+ "serde",
  "serde_json",
 ]
 

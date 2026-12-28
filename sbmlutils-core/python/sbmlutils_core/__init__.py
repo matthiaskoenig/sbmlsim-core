@@ -1,6 +1,7 @@
 """Generate, inspect, edit and check SBML without a simulator dependency."""
 
 from ._core import CONTRACT as CONTRACT
+from ._core import FACTORY_TRANSFER as FACTORY_TRANSFER
 from ._core import VALIDATION_EXTENDED_REPORT as VALIDATION_EXTENDED_REPORT
 from ._core import VALIDATION_OPTIONS as VALIDATION_OPTIONS
 from ._core import VALIDATION_PACKAGE_CORE_IDS as VALIDATION_PACKAGE_CORE_IDS

@@ -361,3 +361,69 @@ def test_comp_references_and_parts():
     assert history["created"] == "2026-01-02T03:04:05Z"
     assert "A liver." in (doc.notes() or "")
     assert core.CompDocument(doc.to_xml()).to_xml() == doc.to_xml()
+
+
+def test_factory_transfer():
+    """Stream rows into both writers and build each Core item once on read."""
+    model = {
+        "id": "m",
+        "parameters": [
+            {"id": "x", "constant": False},
+            {"id": "y", "value": "INF"},
+        ],
+        "rules": [{"kind": "assignment", "variable": "x", "math": "2"}],
+    }
+
+    def rows():
+        yield "model", {"id": "m"}
+        for key in ("parameters", "rules"):
+            for element in model[key]:
+                yield key, element
+
+    xml = request("build", model=model)["result"]
+    assert core.build(rows()) == xml
+    doc = core.Document.from_model(rows())
+    assert doc.xml == xml
+    plain = core.decode_factory(xml)
+    assert plain == doc.decode_factory()
+    assert plain["rules"][0]["math"]["formula"] == "2"
+    assert plain["parameters"][1]["value"] == "INF"
+    constructors = {
+        "parameter": lambda row: row["id"],
+        "math": lambda raw, text: (raw, text),
+        "assignmentRule": lambda row: (row["variable"], row["math"]),
+    }
+    projected = core.decode_factory(xml.encode(), constructors=constructors)
+    assert projected == doc.decode_factory(constructors=constructors)
+    assert projected["parameters"] == ["x", "y"]
+    assert projected["rules"] == [("x", (plain["rules"][0]["math"]["mathml"], "2"))]
+    assert doc.decode_factory() == plain
+
+
+def test_transfer_errors():
+    """Keep row limits, type checks, and user exceptions across both boundaries."""
+    header = ("model", {"id": "m"})
+    for rows in (
+        [],
+        [("parameters", {"id": "k"})],
+        [header, ("unknown", {})],
+        [header, ("parameters", {"id": "k", "constant": 1})],
+        [header, ("parameters", {"id": "k", "value": float("inf")})],
+        [header, ("rules", {"kind": "rate", "unexpected": True})],
+    ):
+        with pytest.raises(ValueError):
+            core.build(iter(rows))
+
+    def broken():
+        yield header
+        raise RuntimeError("row failed")
+
+    with pytest.raises(RuntimeError, match="row failed"):
+        core.Document.from_model(broken())
+
+    def reject(row):
+        raise LookupError(row["id"])
+
+    source = core.build({"id": "m", "parameters": ({"id": "p"},)})
+    with pytest.raises(LookupError, match="p"):
+        core.decode_factory(source, constructors={"parameter": reject})
