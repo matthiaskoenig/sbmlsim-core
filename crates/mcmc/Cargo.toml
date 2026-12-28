@@ -8,6 +8,12 @@ license.workspace = true
 authors.workspace = true
 description = "The Markov chain Monte Carlo samplers of sbmlsim-core: adaptive Metropolis, parallel tempering and the affine-invariant ensemble, driven ask/tell over batches of points, and their diagnostics"
 
+[features]
+# the No-U-Turn sampler of nuts-rs (`nuts::sample_nuts`), for a host which has the gradient of
+# its log density: native only, since nuts-rs takes the vector operations of the CPU it runs
+# on and the functions of the C library, so its chains are the same on one machine only
+nuts = ["dep:nuts-rs"]
+
 [dependencies]
 # every transcendental function (exp, log, pow, cos), the same bits on every target
 libm = "0.2"
@@ -20,6 +26,9 @@ sbmlsim-sensitivity = { path = "../sensitivity" }
 # the normal distribution, the Cholesky factor and the eigenvalues of a proposal, the sums of
 # numpy
 sbmlsim-stats = { path = "../stats" }
+
+# the No-U-Turn sampler with its adaptation of the step size and of the mass matrix
+nuts-rs = { version = "0.19.1", default-features = false, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

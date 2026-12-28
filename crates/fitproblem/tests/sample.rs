@@ -13,7 +13,7 @@ use sbmlsim_fitproblem::analyses::{
 };
 use sbmlsim_fitproblem::build;
 use sbmlsim_fitproblem::native::Engines;
-use sbmlsim_mcmc::{Method, ProposalSettings, SampleSettings};
+use sbmlsim_mcmc::{Method, NutsSettings, ProposalSettings, SampleSettings};
 use sbmlsim_scan::Ordered;
 use support::Case;
 use support::engine::loaded;
@@ -96,7 +96,7 @@ fn the_samples_are_the_ones_of_the_posterior_of_the_laplace_approximation() {
         let z = s.analyses.to_scale(&laplace.values);
         let sd: Vec<f64> = (0..k).map(|i| laplace.covariance[i][i].sqrt()).collect();
         let mut means: Vec<Vec<f64>> = Vec::new();
-        for method in [Method::AdaptiveMetropolis, Method::Ensemble] {
+        for method in [Method::AdaptiveMetropolis, Method::Ensemble, Method::Nuts] {
             let metropolis = method == Method::AdaptiveMetropolis;
             let options = SampleOptions {
                 // the chains of an adaptive Metropolis sampling, one per start
@@ -107,7 +107,15 @@ fn the_samples_are_the_ones_of_the_posterior_of_the_laplace_approximation() {
                 },
                 settings: SampleSettings {
                     method,
-                    samples: if metropolis { 6000 } else { 1500 },
+                    samples: match method {
+                        Method::AdaptiveMetropolis => 6000,
+                        Method::Nuts => 500,
+                        _ => 1500,
+                    },
+                    nuts: (method == Method::Nuts).then(|| NutsSettings {
+                        tune: 300,
+                        ..NutsSettings::default()
+                    }),
                     seed: 3,
                     proposal: metropolis.then(|| ProposalSettings {
                         cov0: Some(sbmlsim_mcmc::Covariance::Matrix(laplace.covariance.clone())),
@@ -149,6 +157,19 @@ fn the_samples_are_the_ones_of_the_posterior_of_the_laplace_approximation() {
                     rhat < 1.1,
                     "{name} {method:?} {}: rhat {rhat}",
                     laplace.pids[i]
+                );
+            }
+            means.push(mean);
+        }
+        // the samplers sample one posterior, the one of the gradient included
+        for i in 0..k {
+            for other in [1, 2] {
+                assert!(
+                    (means[0][i] - means[other][i]).abs() < sd[i] / 4.0,
+                    "{name} {}: the means {} and {} of the samplers",
+                    laplace.pids[i],
+                    means[0][i],
+                    means[other][i]
                 );
             }
         }
@@ -223,4 +244,43 @@ fn a_sampling_refuses_a_start_outside_of_the_bounds() {
     };
     let error = posterior_sample(&s.analyses, &mut s.engines, &s.set, &options).unwrap_err();
     assert!(format!("{error:?}").contains("values of the"), "{error:?}");
+}
+
+/// The No-U-Turn sampler reports its adaptation, and a source without the sensitivities of the
+/// problem refuses it naming them.
+#[test]
+fn the_sampler_of_the_gradient_needs_the_sensitivities_of_the_problem() {
+    let options = SampleOptions {
+        starts: Vec::new(),
+        settings: SampleSettings {
+            method: Method::Nuts,
+            samples: 40,
+            seed: 2,
+            nuts: Some(NutsSettings {
+                chains: 2,
+                tune: 60,
+                ..NutsSettings::default()
+            }),
+            ..SampleSettings::default()
+        },
+    };
+    let mut s = setup("posterior_correlated", 2);
+    let sample = posterior_sample(&s.analyses, &mut s.engines, &s.set, &options).unwrap();
+    let statistics = sample.chains.nuts.as_ref().unwrap();
+    assert_eq!(statistics.tuned, 60);
+    assert_eq!(sample.chains.chains.len(), 2);
+    assert_eq!(sample.chains.iterations, 40);
+    assert!(statistics.step_size.iter().all(|step| *step > 0.0));
+    assert!(sample.chains.evaluations as u64 >= statistics.gradients.iter().sum::<u64>());
+    assert_eq!(sample.settings.nuts.as_ref().unwrap().max_depth, 6);
+    // the density of a sample is the cost of its point
+    let chain = &sample.chains.chains[1];
+    assert!(chain.log_posterior.iter().all(|v| v.is_finite()));
+    let s = setup("posterior_correlated", 2);
+    let mut without = s.engines.without_sensitivities();
+    let error = posterior_sample(&s.analyses, &mut without, &s.set, &options).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("forward sensitivities"),
+        "{error:?}"
+    );
 }

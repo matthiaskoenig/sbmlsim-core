@@ -58,6 +58,23 @@ pub struct Chains {
     /// The diagnostics of the chains of the posterior: every chain but those of a
     /// temperature above 1.
     pub diagnostics: Diagnostics,
+    /// What the No-U-Turn sampler reports of its chains, absent of another sampler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nuts: Option<NutsStatistics>,
+}
+
+/// What the No-U-Turn sampler reports of its chains.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NutsStatistics {
+    /// The iterations of the adaptation every chain completed.
+    pub tuned: usize,
+    /// The samples of every chain whose trajectory diverged: more than a few say that the
+    /// sampler does not follow the posterior there.
+    pub divergences: Vec<usize>,
+    /// The step size of every chain at its end.
+    pub step_size: Vec<f64>,
+    /// The gradients every chain evaluated, its adaptation included.
+    pub gradients: Vec<u64>,
 }
 
 /// How often the walkers of an ensemble drawn at points of no finite density are drawn again
@@ -164,6 +181,14 @@ impl Sampler {
                     .into(),
             ));
         }
+        if settings.method.gradient() {
+            return Err(McmcError::Invalid(format!(
+                "the method {} reads the gradient of the log density, which a sampler of asks \
+                 and tells does not carry: a host which has the gradient samples with \
+                 `nuts::sample_nuts`",
+                settings.method.name()
+            )));
+        }
         if starts.is_empty() {
             return Err(McmcError::Invalid("a sampling needs a start".into()));
         }
@@ -181,7 +206,8 @@ impl Sampler {
         let mut points = starts.to_vec();
         let mut stream = Stream::new(child_seed(settings.seed, 0));
         match settings.method {
-            Method::AdaptiveMetropolis => {}
+            // refused above
+            Method::AdaptiveMetropolis | Method::Nuts => {}
             Method::ParallelTempering | Method::AdaptiveParallelTempering => {
                 let chains = settings
                     .tempering
@@ -411,6 +437,7 @@ impl Sampler {
                     adaptive,
                 ))
             }
+            Method::Nuts => unreachable!("a sampler of a gradient method is refused when made"),
             Method::Ensemble => {
                 let ensemble = settings.ensemble.clone().unwrap_or_default();
                 Phase::Ensemble(Ensemble::new(
@@ -544,6 +571,7 @@ impl Sampler {
             evaluations: self.evaluations,
             stopped: self.stopped && self.iterations < self.settings.samples,
             diagnostics,
+            nuts: None,
         }
     }
 }
