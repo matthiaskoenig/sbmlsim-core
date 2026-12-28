@@ -6,14 +6,14 @@ Depend on the crates by git tag. The SBML reader `sbmlsim-sbml` is also on [crat
 
 ```toml
 [dependencies]
-sbmlsim-abi = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.108.2" }
-sbmlsim-compiler = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.108.2" }
-sbmlsim-host = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.108.2" }
-sbmlsim-batch = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.108.2" }
+sbmlsim-abi = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.109.0" }
+sbmlsim-compiler = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.109.0" }
+sbmlsim-host = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.109.0" }
+sbmlsim-batch = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.109.0" }
 anyhow = "1"
 
 # the reader alone, from crates.io
-sbmlsim-sbml = "0.108"
+sbmlsim-sbml = "0.109"
 ```
 
 Building the host compiles `engine.wasm` from source, which needs the wasm32-wasip1 target and a WASI sysroot; see [Installation](installation.md).
