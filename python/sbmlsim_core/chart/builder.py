@@ -3318,9 +3318,12 @@ class Chart:
                 fewer than one thread.
             TypeError: for threads which are no int (a bool, a float).
         """
+        return self._png(self.to_json(), dpi, threads)
+
+    def _png(self, spec: str, dpi: float | None, threads: int | None) -> bytes:
         if dpi is None:
             dpi = DEFAULT_DPI if self.dpi is None else self.dpi
-        png = render_png(self.to_json(), dpi=float(dpi), threads=threads)
+        png = render_png(spec, dpi=float(dpi), threads=threads)
         return _with_resolution(png, dpi)
 
     def save(
@@ -3342,20 +3345,39 @@ class Chart:
         Raises:
             ValueError: for another suffix.
         """
-        path = Path(path)
-        suffix = path.suffix.lower()
-        if suffix == ".svg":
-            write_text_atomic(path, self.svg())
-        elif suffix == ".png":
-            write_bytes_atomic(path, self.png(dpi, threads))
-        elif suffix == ".json":
-            write_text_atomic(path, self.to_json())
-        else:
-            raise ValueError(
-                f"A chart is saved as {', '.join(SAVE_SUFFIXES)}, not as "
-                f"'{path.suffix}': '{path}'."
-            )
-        return path
+        return self.save_many([path], dpi=dpi, threads=threads)[0]
+
+    def save_many(
+        self,
+        paths: Sequence[Path | str],
+        dpi: float | None = None,
+        threads: int | None = None,
+    ) -> list[Path]:
+        """Save several formats of this chart from one serialization.
+
+        Paths and PNG settings have the semantics of `save`. Each file is
+        written atomically, in input order. Changes to the chart are picked
+        up on the next call.
+        """
+        outputs = [Path(p) for p in paths]
+        for path in outputs:
+            if path.suffix.lower() not in SAVE_SUFFIXES:
+                raise ValueError(
+                    f"A chart is saved as {', '.join(SAVE_SUFFIXES)}, not as "
+                    f"'{path.suffix}'."
+                )
+        if not outputs:
+            return []
+        spec = self.to_json()
+        for path in outputs:
+            suffix = path.suffix.lower()
+            if suffix == ".svg":
+                write_text_atomic(path, render_svg(spec))
+            elif suffix == ".png":
+                write_bytes_atomic(path, self._png(spec, dpi, threads))
+            else:
+                write_text_atomic(path, spec)
+        return outputs
 
     def _repr_svg_(self) -> str:
         """Get the SVG of the chart, which a notebook shows."""

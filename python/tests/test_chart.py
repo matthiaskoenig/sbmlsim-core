@@ -191,6 +191,29 @@ def test_save_by_suffix(tmp_path: Path) -> None:
         chart.save(tmp_path / "chart.pdf")
 
 
+def test_save_many_serializes_once_per_save(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    chart = Chart()
+    plot = chart.plot()
+    plot.curve([0, 1], [1, 2])
+    svg, png, spec = [tmp_path / f"chart.{suffix}" for suffix in ("SVG", "png", "json")]
+    with patch.object(Chart, "to_json", wraps=chart.to_json) as serialize:
+        assert chart.save_many([str(svg), png, spec], dpi=90, threads=1) == [
+            svg,
+            png,
+            spec,
+        ]
+        serialize.assert_called_once_with()
+    assert svg.read_text(encoding="utf-8") == chart.svg()
+    assert png.read_bytes() == chart.png(dpi=90, threads=1)
+    assert spec.read_text(encoding="utf-8") == chart.to_json()
+    plot.curve([0, 1], [2, 1])
+    chart.save_many([spec, svg])
+    assert spec.read_text(encoding="utf-8") == chart.to_json()
+    assert svg.read_text(encoding="utf-8") == chart.svg()
+
+
 def test_duplicate_id_refused() -> None:
     """An element id is unique within the chart."""
     chart = Chart(rows=1, columns=2)
