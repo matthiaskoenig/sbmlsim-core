@@ -512,3 +512,41 @@ fn an_autonomous_event_model_with_zero_rates_still_executes_its_event() {
     assert_eq!(result.values.last(), Some(&7.0));
     assert!(engine.stats().integrations > 0);
 }
+
+#[test]
+fn siblings_share_only_their_steady_state_and_keep_the_exact_trajectory() {
+    let batch = sbmlsim_engine::EquilibrationBatch::default();
+    let mut engine = decay();
+    let mut req = request();
+    req.steady_state = Some(SteadyState::default());
+    req.preinit = vec![("k".into(), 0.25)];
+    req.changes.push(Change {
+        time: 0.0,
+        values: vec![("y".into(), 2.0)],
+        increments: vec![],
+        forms: vec![],
+    });
+    for (k, dose, shared) in [
+        (0.25, 2., false),
+        (0.25, 5., true),
+        (0.5, 3., false),
+        (0.25, 4., true),
+    ] {
+        req.preinit[0].1 = k;
+        req.changes[0].values[0].1 = dose;
+        equal(
+            &engine.simulate_branch(&req, &batch).unwrap(),
+            &decay().simulate(&req).unwrap(),
+        );
+        assert_eq!(engine.stats().steady_state_rhs_evals == 0, shared);
+    }
+    req.settings.relative_tolerance *= 2.;
+    equal(
+        &engine.simulate_branch(&req, &batch).unwrap(),
+        &decay().simulate(&req).unwrap(),
+    );
+    assert!(engine.stats().steady_state_rhs_evals > 0);
+    let mut other = decay();
+    other.simulate_branch(&req, &batch).unwrap();
+    assert!(other.stats().steady_state_rhs_evals > 0);
+}

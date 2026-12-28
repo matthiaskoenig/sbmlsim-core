@@ -54,6 +54,7 @@ from sbmlsim_core._core import (
     SCAN_CONTRACT,
     SCAN_RESULT_CONTRACT,
     CompiledModel,
+    EquilibrationBatch,
     LoadedModel,
     PointError,
     ScanError,
@@ -350,8 +351,13 @@ def run(
     on_batch: Callable[[int, int], None] | None = None,
     executor: Any | None = None,
     retain_from: tuple[float, str] | None = None,
+    parents: EquilibrationBatch | None = None,
 ) -> dict[str, Any]:
     """Runs a scan on a batch executor of the model and gives its result `scanresult/1`.
+
+    The optional `parents` groups sibling simulations for an experiment. Only
+    equal pre-dose conditions on the same deterministic ODE instance share
+    a steady state. Discard the group once the experiment has finished.
 
     For a report only, `retain_from=(time, unit)` limits plain adaptive timecourses to
     this shifted time and later, with one preceding sample for interpolation. All doses
@@ -400,7 +406,7 @@ def run(
             executor = stack.enter_context(model.batch_executor(threads=threads))
         while True:
             kind, question = planner.advance(
-                executor, on_batch, executors, observe is not None
+                executor, on_batch, executors, observe is not None, parents
             )
             if kind == "model":
                 for key in planner.finished_models():

@@ -287,6 +287,9 @@ def fitproblem_plans(
 ) -> str:
     """The JSON text of the plan every group of the JSON text of a document simulates."""
 
+class EquilibrationBatch:
+    """Pre-dose parent states for the scans of one experiment."""
+
 class ScanPlanner:
     """The planner of a scan against a loaded model, which `sbmlsim_core.scan` wraps."""
 
@@ -322,6 +325,7 @@ class ScanPlanner:
         on_batch: Callable[[int, int], object] | None = None,
         executors: Mapping[str, BatchExecutor] | None = None,
         observe: bool = True,
+        parents: EquilibrationBatch | None = None,
     ) -> tuple[str, Any]:
         """Runs the rounds on the executors until another round, a model without one or the end.
 

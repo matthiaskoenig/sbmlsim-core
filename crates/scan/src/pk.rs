@@ -20,6 +20,8 @@
 //! of a curve in `milliIU_insulin/ml` in `milligram / milliliter`), which the registry of the
 //! host reads as well. A unit of builtin units goes to the kernel as it is.
 
+use std::borrow::Cow;
+
 use pkpdutils_core::pkpdutils_abi::{
     BATCH_CONTRACT, Batch, NcaOptions, Route, TerminalMethod, UncertaintyMethod,
 };
@@ -202,10 +204,11 @@ pub(crate) fn doses_of(
     Ok((times, amounts))
 }
 
-/// A sample of the analysis: its time points and values, padded, and its doses.
-struct Sample {
-    times: Vec<f64>,
-    values: Vec<f64>,
+/// Borrow each trajectory until its retained rows are packed into the kernel batch.
+struct Sample<'a> {
+    times: &'a [f64],
+    values: &'a [f64],
+    rows: Vec<usize>,
     dose_times: Vec<f64>,
     dose_amounts: Vec<f64>,
 }
@@ -214,17 +217,28 @@ struct Sample {
 fn batch(node: &PkNode, samples: &[&Sample], length: usize, count: usize) -> Batch {
     let dosed = node.dose.is_some() && count > 0;
     let n = samples.len();
+    // Gather directly into the two dense arrays of the batch. The row
+    // filter, unit conversions and padding are the same for every group.
+    let mut times = Vec::with_capacity(n * length);
+    let mut values = Vec::with_capacity(n * length);
+    for sample in samples {
+        let end = times.len() + length;
+        for &row in &sample.rows {
+            let time = sample.times[row];
+            let value = sample.values[row];
+            times.push(node.time_unit.factor.map_or(time, |f| time * f));
+            values.push(node.unit.factor.map_or(value, |f| value * f));
+        }
+        times.resize(end, f64::NAN);
+        values.resize(end, f64::NAN);
+    }
     Batch {
         contract: BATCH_CONTRACT.to_string(),
         sample_dims: vec!["_sim".to_string()],
         sample_shape: vec![n],
         n_time: length,
-        times: node
-            .time_unit
-            .values(samples.iter().flat_map(|s| s.times.iter().copied())),
-        values: node
-            .unit
-            .values(samples.iter().flat_map(|s| s.values.iter().copied())),
+        times,
+        values,
         sd: None,
         se: None,
         n: None,
@@ -335,8 +349,9 @@ pub(crate) fn probe_parameters(
             }
         }
         let sample = Sample {
-            times: t.clone(),
-            values: c,
+            times: &t,
+            values: &c,
+            rows: (0..t.len()).collect(),
             dose_times: times.clone(),
             dose_amounts: amounts,
         };
@@ -361,7 +376,7 @@ pub(crate) fn probe_parameters(
 /// The timecourse of one point which a PK observable analyses.
 pub(crate) struct PkPoint<'a> {
     pub time: &'a [f64],
-    pub values: &'a [f64],
+    pub values: Cow<'a, [f64]>,
     pub plan: &'a Plan,
 }
 
@@ -382,8 +397,6 @@ pub(crate) fn evaluate(node: &PkNode, points: &[PkPoint<'_>]) -> Vec<Result<Vec<
             .map(|t| t + point.plan.time_shift)
             .collect();
         let rows = kept_rows(point.time, &changes);
-        let mut times: Vec<f64> = rows.iter().map(|&r| point.time[r]).collect();
-        let mut values: Vec<f64> = rows.iter().map(|&r| point.values[r]).collect();
         let doses = match &node.dose {
             None => Ok((Vec::new(), Vec::new())),
             Some(dose) => doses_of(point.plan, dose, false),
@@ -396,19 +409,18 @@ pub(crate) fn evaluate(node: &PkNode, points: &[PkPoint<'_>]) -> Vec<Result<Vec<
                 continue;
             }
         };
-        let n = times.len();
+        let n = rows.len();
         if n == 0 {
             samples.push(None);
             continue;
         }
         let length = if manual { n } else { padded_length(n) };
-        times.resize(length, f64::NAN);
-        values.resize(length, f64::NAN);
         let count = dose_times.len();
         samples.push(Some((
             Sample {
-                times,
-                values,
+                times: point.time,
+                values: &point.values,
+                rows,
                 dose_times,
                 dose_amounts,
             },
@@ -495,14 +507,11 @@ pub(crate) fn reduction_batch(node: &PkNode, plan: &Plan) -> Result<Batch, Strin
         }
     }
     let length = sbmlsim_timecourse::padded_length(t.len());
-    let mut padded_t = vec![f64::NAN; length];
-    let mut padded_c = vec![f64::NAN; length];
-    padded_t[..t.len()].copy_from_slice(&t);
-    padded_c[..c.len()].copy_from_slice(&c);
     let dosed = node.dose.is_some() && !times.is_empty();
     let sample = Sample {
-        times: padded_t,
-        values: padded_c,
+        times: &t,
+        values: &c,
+        rows: (0..t.len()).collect(),
         dose_times: if dosed { times.clone() } else { Vec::new() },
         dose_amounts: if dosed { amounts } else { Vec::new() },
     };

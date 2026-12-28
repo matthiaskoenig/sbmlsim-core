@@ -575,7 +575,7 @@ impl Trf {
             } else {
                 strictly_feasible(&moved, &config.lower, &config.upper, 0.0)
             };
-            let f_new = objective.residuals(std::slice::from_ref(&x_new))?.remove(0);
+            let f_new = objective.trial(&x_new)?;
             state.nfev += 1;
             let step_h_norm = norm(&step_h);
             if !f_new.iter().all(|r| r.is_finite()) {

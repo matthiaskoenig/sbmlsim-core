@@ -841,51 +841,30 @@ pub fn predictive_check(
         let statistic = if geometric { "gmean" } else { "mean" };
         let mut bands = vec![vec![f64::NAN; qs.len()]; n];
         let mut n_values = vec![0_usize; n];
-        let mut unique = sizes.clone();
-        unique.sort_unstable();
-        unique.dedup();
-        for &size in &unique {
-            let points: Vec<usize> = (0..n).filter(|&i| sizes[i] == size).collect();
-            let mut pooled: Vec<f64> = Vec::new();
-            let mut pooled_rows = 0;
-            for (u, unit) in units.iter().enumerate() {
-                let finite: Vec<&[f64]> = unit.predictions[k]
-                    .chunks_exact(n)
-                    .filter(|row| points.iter().all(|&j| row[j].is_finite()))
-                    .collect();
-                if finite.is_empty() {
-                    continue;
-                }
-                let values: Vec<f64> = finite
-                    .iter()
-                    .flat_map(|row| points.iter().map(|&j| row[j]))
-                    .collect();
-                let (statistics, groups) = sbmlsim_stats::variability::group_means(
-                    &values,
-                    finite.len(),
-                    points.len(),
-                    size,
-                    options.groups,
-                    geometric,
+        let mut by_size = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for (j, &size) in sizes.iter().enumerate() {
+            by_size.entry(size).or_default().push(j);
+        }
+        for (size, points) in by_size {
+            let studies = units.iter().enumerate().map(|(u, unit)| {
+                (
+                    unit.predictions[k].as_slice(),
                     seed_sequence_u64(&[seed, k as u64, size as u64, u as u64]),
                 )
-                .map_err(stats)?;
-                pooled.extend(statistics);
-                pooled_rows += groups;
-            }
-            if pooled_rows == 0 {
-                continue;
-            }
-            let width = points.len();
-            for (c, &j) in points.iter().enumerate() {
-                n_values[j] = (0..pooled_rows)
-                    .filter(|&r| pooled[r * width + c].is_finite())
-                    .count();
-            }
-            let band = sbmlsim_stats::variability::bands(&pooled, pooled_rows, width, &qs)
-                .map_err(stats)?;
-            for (c, &j) in points.iter().enumerate() {
-                bands[j] = band[c * qs.len()..(c + 1) * qs.len()].to_vec();
+            });
+            let pooled = sbmlsim_stats::variability::pooled_bands(
+                studies,
+                n,
+                &points,
+                size,
+                options.groups,
+                geometric,
+                &qs,
+            )
+            .map_err(stats)?;
+            for (j, (band, count)) in points.into_iter().zip(pooled) {
+                bands[j] = band;
+                n_values[j] = count;
             }
         }
         for j in 0..n {

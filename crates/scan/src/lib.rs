@@ -739,45 +739,55 @@ impl Scan {
             match outcome {
                 Err(text) => failures.push((index, text)),
                 Ok(output) => {
-                    // A plain scan returns the same ordered columns at every point.
-                    // Bypass the per-point map and transpose only the kept fields.
-                    if !self.graph.observes()
-                        && output.columns == self.selections
-                        && self.graph.keep == output.columns[1..]
-                    {
-                        let width = output.columns.len();
-                        let mut rows = Vec::with_capacity(width);
-                        for j in 0..width {
-                            let mut row: Vec<f64> =
-                                output.values.chunks_exact(width).map(|r| r[j]).collect();
-                            if j == 0 && plan.time_shift != 0.0 {
-                                for t in &mut row {
-                                    *t += plan.time_shift;
-                                }
-                            }
-                            rows.push(row);
+                    // The engine normally returns exactly the requested columns.
+                    // Resolve names only for a host that changed their order.
+                    let width = output.columns.len();
+                    let column = |j| {
+                        output
+                            .values
+                            .chunks_exact(width)
+                            .map(|r| r[j])
+                            .collect::<Vec<f64>>()
+                    };
+                    let mut time = column(0);
+                    if plan.time_shift != 0.0 {
+                        for t in &mut time {
+                            *t += plan.time_shift;
                         }
-                        done.push((index, self.output_of(rows, Vec::new(), &plan)));
-                        continue;
                     }
-                    let (time, mut columns) = self.columns_of(&output, &plan);
-                    drop(output);
+                    let names = if self.graph.observes() {
+                        &self.graph.selections
+                    } else {
+                        &self.graph.keep
+                    };
+                    let ordered = output.columns[1..] == names[..];
+                    let columns = names.iter().enumerate().map(|(index, name)| {
+                        if ordered {
+                            Some(column(index + 1))
+                        } else {
+                            output.columns[1..]
+                                .iter()
+                                .position(|s| s == name)
+                                .map(|j| column(j + 1))
+                        }
+                    });
                     if self.graph.observes() {
+                        let count = self.graph.slots.count;
+                        let mut values = Vec::with_capacity(count);
+                        values.extend(columns.map(|xs| xs.map(Val::Series)));
+                        values.resize_with(count, || None);
                         ran.push(PointRun {
                             index,
                             plan,
                             time,
-                            values: columns
-                                .into_iter()
-                                .map(|(name, xs)| (name, Val::Series(xs)))
-                                .collect(),
+                            values,
                             failed: None,
                         });
                     } else {
-                        let mut rows = vec![time];
-                        for name in self.graph.timecourses() {
-                            rows.push(columns.remove(&name).unwrap_or_default());
-                        }
+                        let mut rows = Vec::with_capacity(names.len() + 1);
+                        rows.push(time);
+                        rows.extend(columns.map(Option::unwrap_or_default));
+                        drop(output);
                         done.push((index, self.output_of(rows, Vec::new(), &plan)));
                     }
                 }
@@ -793,32 +803,6 @@ impl Scan {
         }
         self.observing = Some((observation, failures));
         Ok(())
-    }
-
-    /// The time and the columns of the output of a point, the time shifted, sbmlsim's
-    /// `output_time`.
-    fn columns_of(
-        &self,
-        output: &SimulationResult,
-        plan: &Plan,
-    ) -> (Vec<f64>, std::collections::HashMap<String, Vec<f64>>) {
-        let n = output.columns.len();
-        let column = |j: usize| -> Vec<f64> {
-            (0..output.n_rows)
-                .map(|r| output.values[r * n + j])
-                .collect()
-        };
-        let mut time = column(0);
-        if plan.time_shift != 0.0 {
-            for t in &mut time {
-                *t += plan.time_shift;
-            }
-        }
-        let mut columns = std::collections::HashMap::new();
-        for (j, name) in output.columns.iter().enumerate().skip(1) {
-            columns.entry(name.clone()).or_insert_with(|| column(j));
-        }
-        (time, columns)
     }
 
     /// The output of a point: its rows (the time and the kept timecourses) on the grid of the
@@ -851,8 +835,7 @@ impl Scan {
         observation: Observation,
         failures: Vec<(usize, String)>,
     ) -> Result<(), ScanError> {
-        let timecourses = self.graph.timecourses();
-        let scalars = self.graph.scalars();
+        let slots = &self.graph.slots;
         let mut done: Vec<(usize, Result<PointOutput, String>)> =
             failures.into_iter().map(|(i, t)| (i, Err(t))).collect();
         for mut point in observation.points {
@@ -861,18 +844,20 @@ impl Scan {
                 continue;
             }
             let n = point.time.len();
-            let mut rows = vec![point.time];
-            for name in &timecourses {
-                rows.push(match point.values.remove(name) {
+            let mut rows = Vec::with_capacity(slots.timecourses.len() + 1);
+            rows.push(point.time);
+            for &slot in &slots.timecourses {
+                rows.push(match point.values[slot].take() {
                     Some(Val::Series(xs)) => xs,
                     Some(Val::Scalar(x)) => vec![x; n],
                     None => vec![f64::NAN; n],
                 });
             }
-            let values = scalars
+            let values = slots
+                .scalars
                 .iter()
-                .map(|name| match point.values.get(name) {
-                    Some(Val::Scalar(x)) => *x,
+                .map(|&slot| match point.values[slot] {
+                    Some(Val::Scalar(x)) => x,
                     _ => f64::NAN,
                 })
                 .collect();

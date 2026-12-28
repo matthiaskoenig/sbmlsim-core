@@ -508,6 +508,7 @@ impl BatchExecutor {
         &self,
         py: Python<'_>,
         requests: &[SimulationRequest],
+        parents: Option<&sbmlsim_host::EquilibrationBatch>,
     ) -> PyResult<Vec<Outcome<SimulationResult>>> {
         let mut state = self.state()?;
         if requests.is_empty() {
@@ -521,8 +522,11 @@ impl BatchExecutor {
             workers.map_fed(
                 requests.len(),
                 |range| Ok::<_, PyErr>(requests[range].to_vec()),
-                |instance: &mut NativeInstance, request: &SimulationRequest| {
-                    instance.simulate(request)
+                |instance: &mut NativeInstance, request: &SimulationRequest| match parents {
+                    Some(batch) if request.steady_state.is_some() => {
+                        instance.simulate_branch(request, batch)
+                    }
+                    _ => instance.simulate(request),
                 },
                 SIGNALS,
                 || Python::attach(|py| py.check_signals()),

@@ -912,17 +912,29 @@ pub(crate) struct Driver {
 /// lands there, continues where scipy would refuse the start of the run.
 struct Finite<'a, O>(&'a mut O);
 
+fn sanitize(row: &mut [f64]) {
+    for value in row {
+        if !value.is_finite() {
+            *value = crate::FAILED_RESIDUAL;
+        }
+    }
+}
+
 impl<O: Objective> Objective for Finite<'_, O> {
     type Error = O::Error;
 
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Self::Error> {
         let mut residuals = self.0.residuals(points)?;
-        for value in residuals.iter_mut().flatten() {
-            if !value.is_finite() {
-                *value = crate::FAILED_RESIDUAL;
-            }
+        for row in &mut residuals {
+            sanitize(row);
         }
         Ok(residuals)
+    }
+
+    fn trial(&mut self, x: &[f64]) -> Result<Vec<f64>, Self::Error> {
+        let mut row = self.0.trial(x)?;
+        sanitize(&mut row);
+        Ok(row)
     }
 
     fn sensitive(&self) -> bool {
@@ -1399,7 +1411,10 @@ pub(crate) fn run(
                 index,
                 crate::trf::Rows::of(problem),
             )?;
-            let mut objective = crate::objective::ProblemObjective { problem };
+            let mut objective = crate::objective::ProblemObjective {
+                problem,
+                noise: crate::problem::trial::NoiseTrial::new(problem),
+            };
             driver.advance(&mut objective, &mut halt)?
         }
     };

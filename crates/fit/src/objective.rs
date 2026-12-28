@@ -20,6 +20,13 @@ pub trait Objective {
     /// The residuals of points of the search space, in their order.
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Self::Error>;
 
+    /// Evaluate a trust-region trial. Implementations may retain its predictions
+    /// for the immediately following finite differences. A new trial or a
+    /// completed step discards them.
+    fn trial(&mut self, x: &[f64]) -> Result<Vec<f64>, Self::Error> {
+        Ok(self.residuals(&[x.to_vec()])?.remove(0))
+    }
+
     /// Whether the jacobian of a point is the one of the engine ([`Objective::jacobian`]): its
     /// sensitivities or its central differences; else the optimizer takes the forward
     /// differences of the residuals.
@@ -39,6 +46,7 @@ pub trait Objective {
 #[cfg(feature = "native")]
 pub(crate) struct ProblemObjective<'a> {
     pub problem: &'a Problem,
+    pub noise: Option<crate::problem::trial::NoiseTrial<'a>>,
 }
 
 #[cfg(feature = "native")]
@@ -46,7 +54,25 @@ impl Objective for ProblemObjective<'_> {
     type Error = FitError;
 
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        if let Some(noise) = &mut self.noise
+            && let Some(rows) = noise.probes(points)?
+        {
+            return Ok(rows);
+        }
         self.problem.residuals_many(points)
+    }
+
+    fn trial(&mut self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+        match &mut self.noise {
+            Some(noise) => noise.trial(x),
+            None => self.problem.residuals(x),
+        }
+    }
+
+    fn completed(&mut self) {
+        if let Some(noise) = &mut self.noise {
+            noise.discard();
+        }
     }
 
     fn sensitive(&self) -> bool {
