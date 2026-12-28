@@ -2,6 +2,7 @@
 //! from the compiled model without the SBML.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use sbmlsim_abi::{EntityKind, ModelDescription};
 use sbmlsim_units::Registry;
@@ -41,6 +42,7 @@ struct EntityInfo {
     settable: bool,
     initial: f64,
     state: bool,
+    assigned: bool,
 }
 
 /// A model as the planner reads it.
@@ -48,18 +50,28 @@ struct EntityInfo {
 pub struct ModelInfo {
     /// The id of the model, which messages name it by.
     pub label: String,
-    entities: HashMap<String, EntityInfo>,
-    selections: HashSet<String>,
+    metadata: Arc<Metadata>,
+    registry: Arc<Registry>,
+}
+
+/// A selection may be a reaction or concentration without a matching entity.
+#[derive(Debug, Default)]
+struct Symbol {
+    entity: Option<EntityInfo>,
+    selectable: bool,
+}
+
+#[derive(Debug)]
+struct Metadata {
+    ids: HashMap<String, usize>,
+    symbols: Vec<Symbol>,
     units: BTreeMap<String, String>,
     time_unit: Option<String>,
-    initial_assignments: HashSet<String>,
     time_dependent: bool,
     has_events: bool,
     has_discontinuities: bool,
-    states: HashSet<String>,
     resume_targets: Option<Vec<String>>,
     resumes_exactly: bool,
-    registry: Registry,
 }
 
 impl ModelInfo {
@@ -79,28 +91,45 @@ impl ModelInfo {
                 description.id, description.compiler
             )));
         }
-        let mut entities = HashMap::new();
+        let capacity = description.selections.len();
+        let mut ids = HashMap::with_capacity(capacity);
+        let mut symbols = Vec::with_capacity(capacity);
+        let mut intern = |name: &str, symbols: &mut Vec<Symbol>| {
+            if let Some(&id) = ids.get(name) {
+                return id;
+            }
+            let id = symbols.len();
+            ids.insert(name.to_owned(), id);
+            symbols.push(Symbol::default());
+            id
+        };
+        // Include entities that are not selectable and selections without an entity.
+        for selection in &description.selections {
+            let id = intern(&selection.id, &mut symbols);
+            symbols[id].selectable = true;
+        }
         for (state, list) in [
             (true, &description.states),
             (false, &description.parameters),
         ] {
             for e in list {
-                entities.insert(
-                    e.id.clone(),
-                    EntityInfo {
-                        kind: e.kind.clone(),
-                        settable: e.settable,
-                        initial: e.initial,
-                        state,
-                    },
-                );
+                let id = intern(&e.id, &mut symbols);
+                symbols[id].entity = Some(EntityInfo {
+                    kind: e.kind.clone(),
+                    settable: e.settable,
+                    initial: e.initial,
+                    state,
+                    assigned: false,
+                });
             }
         }
-        let selections: HashSet<String> = description
-            .selections
-            .iter()
-            .map(|s| s.id.clone())
-            .collect();
+        for name in &description.initial_assignments {
+            if let Some(&id) = ids.get(name)
+                && let Some(entity) = &mut symbols[id].entity
+            {
+                entity.assigned = true;
+            }
+        }
         // The compiler gives scaled units their own registry names. Expanding
         // them as textual aliases puts their scale in the magnitude of every
         // symbol and drops it when a declared unit is formatted. Keep unsupported
@@ -112,21 +141,35 @@ impl ModelInfo {
                 unresolved.insert(name.clone(), expression.clone());
             }
         }
+        let resume_targets = resume_targets(description, |name| {
+            ids.get(name).is_some_and(|&id| symbols[id].selectable)
+        });
         Ok(ModelInfo {
             label: description.id.clone(),
-            resume_targets: resume_targets(description, &selections),
-            resumes_exactly: resumes_exactly(description, &selections),
-            states: description.states.iter().map(|e| e.id.clone()).collect(),
-            entities,
-            selections,
-            units: description.units.clone(),
-            time_unit: description.time_unit.clone(),
-            initial_assignments: description.initial_assignments.iter().cloned().collect(),
-            time_dependent: description.time_dependent,
-            has_events: !description.events.is_empty(),
-            has_discontinuities: description.n_discontinuity_roots > 0,
-            registry: registry.with_model_units(&description.units, &unresolved),
+            metadata: Arc::new(Metadata {
+                resumes_exactly: resumes_exactly(description, resume_targets.as_deref()),
+                resume_targets,
+                ids,
+                symbols,
+                units: description.units.clone(),
+                time_unit: description.time_unit.clone(),
+                time_dependent: description.time_dependent,
+                has_events: !description.events.is_empty(),
+                has_discontinuities: description.n_discontinuity_roots > 0,
+            }),
+            registry: Arc::new(registry.with_model_units(&description.units, &unresolved)),
         })
+    }
+
+    fn symbol(&self, name: &str) -> Option<&Symbol> {
+        self.metadata
+            .ids
+            .get(name)
+            .map(|&id| &self.metadata.symbols[id])
+    }
+
+    fn entity_info(&self, name: &str) -> Option<&EntityInfo> {
+        self.symbol(name)?.entity.as_ref()
     }
 
     /// The registry of the units, with the units of the entities of the model.
@@ -143,11 +186,13 @@ impl ModelInfo {
     /// identifier, an expression it does not read or a name defined with another value.
     pub fn define_units(&mut self, units: &Ordered<String>) -> Result<(), ScanError> {
         for (name, expression) in &units.0 {
-            self.registry.define(name, expression).map_err(|err| {
-                ScanError::units(format!(
-                    "The unit '{name}' = '{expression}' of the host: {err}"
-                ))
-            })?;
+            Arc::make_mut(&mut self.registry)
+                .define(name, expression)
+                .map_err(|err| {
+                    ScanError::units(format!(
+                        "The unit '{name}' = '{expression}' of the host: {err}"
+                    ))
+                })?;
         }
         Ok(())
     }
@@ -168,7 +213,7 @@ impl ModelInfo {
     /// rule determines, which a change cannot set.
     pub fn kind(&self, target: &str) -> Result<TargetKind, ScanError> {
         let entity = ModelInfo::entity(target);
-        let Some(info) = self.entities.get(entity) else {
+        let Some(info) = self.entity_info(entity) else {
             return Err(ScanError::request(format!(
                 "'{target}' is not a parameter, a compartment or a species of the model."
             )));
@@ -201,26 +246,21 @@ impl ModelInfo {
     /// Whether a symbol is a parameter of the model (a constant one, the variable of a rule or
     /// of a rate rule alike), sbmlsim's `symbol in ModelSymbols.parameters`.
     pub fn is_parameter(&self, symbol: &str) -> bool {
-        self.entities
-            .get(symbol)
+        self.entity_info(symbol)
             .is_some_and(|e| e.kind == EntityKind::Parameter)
     }
 
     /// Whether the entity of a symbol is a parameter, a compartment or a species.
     pub fn is_entity(&self, symbol: &str) -> bool {
-        self.entities
-            .get(ModelInfo::entity(symbol))
+        self.entity_info(ModelInfo::entity(symbol))
             .is_some_and(|e| e.kind != EntityKind::SpeciesReference)
     }
 
     /// Whether a symbol is a constant parameter: a parameter of no initial assignment and of no
     /// rule, whose value as loaded nothing a pre-initialization sets can move.
     pub fn constant_parameter(&self, symbol: &str) -> bool {
-        self.entities.get(symbol).is_some_and(|e| {
-            e.kind == EntityKind::Parameter
-                && e.settable
-                && !e.state
-                && !self.initial_assignments.contains(symbol)
+        self.entity_info(symbol).is_some_and(|e| {
+            e.kind == EntityKind::Parameter && e.settable && !e.state && !e.assigned
         })
     }
 
@@ -228,18 +268,15 @@ impl ModelInfo {
     /// of no initial assignment which is no variable of an assignment rule (a constant one or
     /// the variable of a rate rule), sbmlsim's `loaded_value` of a target a plan sets.
     pub fn settable_parameter(&self, symbol: &str) -> bool {
-        self.entities.get(symbol).is_some_and(|e| {
-            e.kind == EntityKind::Parameter
-                && e.settable
-                && !self.initial_assignments.contains(symbol)
-        })
+        self.entity_info(symbol)
+            .is_some_and(|e| e.kind == EntityKind::Parameter && e.settable && !e.assigned)
     }
 
     /// The value of a parameter, a compartment or the amount of a species of the model as
     /// loaded, the `initial` of its entity; `None` for anything else (a concentration, a
     /// reaction, a species whose entity stores its concentration).
     pub fn loaded_value(&self, symbol: &str) -> Option<f64> {
-        let e = self.entities.get(symbol)?;
+        let e = self.entity_info(symbol)?;
         match e.kind {
             EntityKind::Species {
                 stores_concentration: true,
@@ -252,22 +289,22 @@ impl ModelInfo {
 
     /// Whether the engine has an output of a selection, `time` among them.
     pub fn has_selection(&self, selection: &str) -> bool {
-        selection == "time" || self.selections.contains(selection)
+        selection == "time" || self.symbol(selection).is_some_and(|s| s.selectable)
     }
 
     /// The unit expression of a target in the model, `None` without one.
     pub fn unit(&self, target: &str) -> Option<&str> {
-        self.units.get(target).map(String::as_str)
+        self.metadata.units.get(target).map(String::as_str)
     }
 
     /// The unit of the time of the model as sbmlsim names it, `""` without one.
     pub fn time_unit_text(&self) -> &str {
-        self.time_unit.as_deref().unwrap_or("")
+        self.metadata.time_unit.as_deref().unwrap_or("")
     }
 
     /// The unit of the time of the model, `dimensionless` without one.
     pub fn time_unit(&self) -> &str {
-        match self.time_unit.as_deref() {
+        match self.metadata.time_unit.as_deref() {
             Some(unit) if !unit.is_empty() => unit,
             _ => "dimensionless",
         }
@@ -275,30 +312,30 @@ impl ModelInfo {
 
     /// Whether the model depends on the absolute time of its clock.
     pub fn time_dependent(&self) -> bool {
-        self.time_dependent
+        self.metadata.time_dependent
     }
 
     /// Whether the model has events.
     pub fn has_events(&self) -> bool {
-        self.has_events
+        self.metadata.has_events
     }
 
     /// Whether the model has discontinuities of its math (roots of a `piecewise`), whose guard
     /// against roots which chatter a chain carries across its requests
     /// ([`sbmlsim_abi::SimulationRequest::root_guard`]).
     pub fn has_discontinuities(&self) -> bool {
-        self.has_discontinuities
+        self.metadata.has_discontinuities
     }
 
     /// Whether an id is a state of the model, one the integrator integrates.
     pub fn is_state(&self, id: &str) -> bool {
-        self.states.contains(id)
+        self.entity_info(id).is_some_and(|e| e.state)
     }
 
     /// The targets the state of the model is handed to the engine with, sorted, `None` for a
     /// model whose state they do not cover, see the function `resume_targets` of the module.
     pub fn resume_targets(&self) -> Option<&[String]> {
-        self.resume_targets.as_deref()
+        self.metadata.resume_targets.as_deref()
     }
 
     /// Whether a request which resumes from the state at a change continues the simulation
@@ -306,7 +343,7 @@ impl ModelInfo {
     /// `resumes_exactly` of the module: a fold then simulates the end of the plan from the
     /// state after its last formula as well ([`crate::fold`]).
     pub fn resumes_exactly(&self) -> bool {
-        self.resumes_exactly
+        self.metadata.resumes_exactly
     }
 }
 
@@ -327,8 +364,8 @@ impl ModelInfo {
 /// root it applied, the stops close to each other) persists across a change as well; the
 /// requests of a chain carry it (the field `root_guard` of `simulation/1`), so a model with
 /// discontinuities of its math resumes exactly.
-fn resumes_exactly(description: &ModelDescription, selections: &HashSet<String>) -> bool {
-    let Some(targets) = resume_targets(description, selections) else {
+fn resumes_exactly(description: &ModelDescription, targets: Option<&[String]>) -> bool {
+    let Some(targets) = targets else {
         return false;
     };
     description.events.is_empty()
@@ -352,7 +389,7 @@ fn resumes_exactly(description: &ModelDescription, selections: &HashSet<String>)
 /// unknown (the last `n_algebraic` states), which are not settable either.
 fn resume_targets(
     description: &ModelDescription,
-    selections: &HashSet<String>,
+    selectable: impl Fn(&str) -> bool,
 ) -> Option<Vec<String>> {
     let n_states = description.states.len();
     let first_algebraic = n_states.saturating_sub(description.n_algebraic as usize);
@@ -367,7 +404,7 @@ fn resume_targets(
         .filter(|e| e.kind != EntityKind::SpeciesReference)
         .filter(|e| e.settable || algebraic.contains(e.id.as_str()))
         .map(stored_target)
-        .filter(|t| selections.contains(t))
+        .filter(|t| selectable(t))
         .collect();
     // the order of python's `sorted`, the code points, which is the order of the bytes of UTF-8
     targets.sort_unstable();

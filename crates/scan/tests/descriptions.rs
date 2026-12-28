@@ -110,3 +110,45 @@ fn a_temperature_in_the_kind_celsius_libsbml_writes_converts() {
         }
     }
 }
+
+#[test]
+fn shared_model_units_are_local_to_each_scan() {
+    use sbmlsim_abi::ModelDescription;
+    use sbmlsim_scan::{ModelInfo, Ordered, ScanError, ScanModel};
+
+    struct Loaded(ModelDescription, ModelInfo);
+
+    impl ScanModel for &Loaded {
+        fn description(&self) -> &ModelDescription {
+            &self.0
+        }
+
+        fn model_info(&self) -> Result<ModelInfo, ScanError> {
+            Ok(self.1.clone())
+        }
+    }
+
+    let model = compile(&fold_in_u37());
+    let info = ModelInfo::new(&model.description).unwrap();
+    let loaded = Loaded(model.description.clone(), info);
+    let request = || preinit_request(r#"{"value": 7.4, "unit": "customtime"}"#);
+    let plan = |scale: &str| {
+        let mut req = request();
+        req.units = Ordered(vec![("customtime".into(), scale.into())]);
+        Scan::open_from_models(req, Some(&loaded), vec![]).unwrap()
+    };
+    assert!(std::ptr::eq(
+        loaded.1.registry(),
+        (&loaded).model_info().unwrap().registry()
+    ));
+    let first = plan("second");
+    let second = plan("2 * second");
+    let error = Scan::open_from_models(request(), Some(&loaded), vec![]).unwrap_err();
+    assert_eq!(error.kind, ScanErrorKind::Units);
+    for (scan, expected) in [(first, 2.0), (second, 4.0)] {
+        let result = Engine::of(&model).result(scan).unwrap();
+        for k in variable(&result, "k") {
+            assert!((k - expected).abs() < 1e-12, "{k}");
+        }
+    }
+}

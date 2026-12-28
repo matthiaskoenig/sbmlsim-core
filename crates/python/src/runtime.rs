@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -109,6 +109,7 @@ impl Runtime {
             .map_err(native_error)?;
         Ok(LoadedModel {
             model: Arc::new(model),
+            scan_info: OnceLock::new(),
         })
     }
 }
@@ -147,6 +148,7 @@ impl Runtime {
             .map_err(native_error)?;
         Ok(LoadedModel {
             model: Arc::new(model),
+            scan_info: OnceLock::new(),
         })
     }
 }
@@ -155,6 +157,20 @@ impl Runtime {
 #[pyclass(frozen, module = "sbmlsim_core")]
 pub(crate) struct LoadedModel {
     pub(crate) model: Arc<sbmlsim_host::LoadedModel>,
+    // Only scan planning requires the unit registry and scan-compatible description.
+    scan_info: OnceLock<Result<sbmlsim_scan::ModelInfo, sbmlsim_scan::ScanError>>,
+}
+
+impl sbmlsim_scan::ScanModel for &LoadedModel {
+    fn description(&self) -> &sbmlsim_abi::ModelDescription {
+        self.model.description()
+    }
+
+    fn model_info(&self) -> Result<sbmlsim_scan::ModelInfo, sbmlsim_scan::ScanError> {
+        self.scan_info
+            .get_or_init(|| sbmlsim_scan::ModelInfo::new(self.model.description()))
+            .clone()
+    }
 }
 
 #[pymethods]
