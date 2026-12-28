@@ -6,10 +6,19 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 description = "A lossless namespace-aware SBML reader in pure Rust"
-publish = false
+documentation = "https://docs.rs/sbmlsim-reader"
+readme = "README.md"
+keywords = ["sbml", "systems-biology", "mathml", "parser", "model"]
+categories = ["science", "parser-implementations"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+]
 
 [dependencies]
-sbmlsim-document = { path = "../document" }
+sbmlsim-document.workspace = true
 roxmltree.workspace = true
 sha1 = "0.11"
 thiserror.workspace = true

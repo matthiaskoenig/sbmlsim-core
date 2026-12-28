@@ -6,7 +6,16 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 description = "The owned lossless SBML document and mathematical syntax tree"
-publish = false
+documentation = "https://docs.rs/sbmlsim-document"
+readme = "README.md"
+keywords = ["sbml", "systems-biology", "mathml", "model"]
+categories = ["science", "data-structures"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+]
 
 [dependencies]
 thiserror.workspace = true

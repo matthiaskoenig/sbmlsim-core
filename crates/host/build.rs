@@ -102,6 +102,10 @@ fn main() {
     // never invoked and the host can embed an older solver than its native dependency.
     println!(
         "cargo:rerun-if-changed={}",
+        workspace.join("crates/csolvers/sundials").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
         workspace.join("third_party").display()
     );
     println!(

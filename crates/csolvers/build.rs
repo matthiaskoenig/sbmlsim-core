@@ -1,4 +1,4 @@
-//! Compiles SUNDIALS CVODES/IDA (the submodule `third_party/sundials`) with `cc`.
+//! Compiles SUNDIALS CVODES/IDA (the submodule `sundials` of the crate) with `cc`.
 //!
 //! For a native target the C compiler is the one `cc` finds (`CC`, else `cc`), for a target of
 //! MSVC without `CC` the `clang` of LLVM on the path, since `cl` reads neither the GNU attributes
@@ -13,7 +13,7 @@
 //! Every source includes `sbmlsim_pow.h` first, which defines `pow` as the one of mathlib on every
 //! target ([`write_pow`]).
 //!
-//! Every source is the one of `third_party` but `cvodes.c`, `cvodes_nls.c` and `ida.c` of
+//! Every source is the one of the submodule but `cvodes.c`, `cvodes_nls.c` and `ida.c` of
 //! SUNDIALS, which are compiled from a copy in `OUT_DIR`: `cvodes.c` and `ida.c` with the secant
 //! of their root finding patched ([`ROOTFIND_PATCH`]) and their automatic initial step taken from
 //! the segment up to the stop time instead of the first output ([`INITIAL_STEP_PATCH`],
@@ -35,10 +35,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The release of SUNDIALS in `third_party/sundials`.
+/// The release of SUNDIALS in the submodule `sundials`.
 const SUNDIALS_VERSION: (u32, u32, u32) = (7, 9, 0);
 
-/// The sources of SUNDIALS, relative to `third_party/sundials/src`.
+/// The sources of SUNDIALS, relative to `sundials/src`.
 const SUNDIALS_SOURCES: &[&str] = &[
     // the core library, `sundials_SOURCES` of `src/sundials/CMakeLists.txt` without MPI
     "sundials/sundatanode/sundatanode_inmem.c",
@@ -114,7 +114,7 @@ const CRATE_SOURCES: &[&str] = &[
     "csrc/sizes.c",
 ];
 
-/// The sources of SUNDIALS compiled with patches, relative to `third_party/sundials/src`, each
+/// The sources of SUNDIALS compiled with patches, relative to `sundials/src`, each
 /// with the prefix of the members of its memory: [`ROOTFIND_PATCH`] in `cvodes.c` and `ida.c`,
 /// the patches of CVODES in `cvodes.c` and [`RESIDUAL_PATCH`] in `cvodes_nls.c`.
 const PATCHED_SOURCES: &[(&str, &str)] = &[
@@ -329,8 +329,8 @@ static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let third_party = manifest.join("../../third_party");
-    let sundials = third_party.join("sundials");
+    // the submodule in a checkout, its files in the crate of crates.io (`include` of Cargo.toml)
+    let sundials = manifest.join("sundials");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let target = env::var("TARGET").unwrap();
     let wasm = target == "wasm32-wasip1";
@@ -434,7 +434,6 @@ fn main() {
         manifest.join("csrc"),
         sundials.join("include"),
         sundials.join("src/sundials"),
-        sundials.join("src/cvode"),
         sundials.join("src/cvodes"),
         sundials.join("src/ida"),
         sundials.join("src/nvector/serial"),
@@ -442,6 +441,7 @@ fn main() {
         sundials.join("src/sunmatrix/dense"),
         sundials.join("src/sunmatrix/sparse"),
         sundials.join("src/sunlinsol/dense"),
+        sundials.join("src/sunlinsol/spgmr"),
         sundials.join("src/sunnonlinsol/newton"),
         sundials.join("src/sunnonlinsol/fixedpoint"),
     ] {
@@ -710,7 +710,7 @@ fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
 fn require(path: &Path) {
     assert!(
         path.exists(),
-        "{} does not exist; run `git submodule update --init` (and set WASI_SDK_PATH for wasm32-wasip1)",
+        "{} does not exist; in a checkout run `git submodule update --init` (and set WASI_SDK_PATH for wasm32-wasip1)",
         path.display()
     );
 }

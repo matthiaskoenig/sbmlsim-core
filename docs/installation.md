@@ -25,7 +25,7 @@ cargo install wasmtime-cli --version 52.0.1 --locked
 export WASI_SDK_PATH=$HOME/opt/wasi-sdk
 ```
 
-SUNDIALS is a git submodule (`third_party/sundials`):
+SUNDIALS is a git submodule (`crates/csolvers/sundials`):
 
 ```bash
 git clone --recurse-submodules https://github.com/matthiaskoenig/sbmlsim-core

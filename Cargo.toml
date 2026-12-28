@@ -55,9 +55,33 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 thiserror = "2"
 # Reader and writer share Node values, including in downstream workspaces. The version is the
-# one of the vendored source: a crate which is published (`sbmlsim-sbml`) depends on that
-# release of crates.io, whose public parser is all it uses, and the job `lint` packages it.
+# one of the vendored source: a crate which is published (`sbmlsim-sbml`, `sbmlsim-reader`,
+# `sbmlsim-ode`) depends on that release of crates.io, whose public parser is all it uses, and
+# the job `lint` packages and compiles it against that release.
 roxmltree = { version = "0.21.3", path = "third_party/roxmltree" }
+
+# The crates of the workspace which are on crates.io (`scripts/publish_crates.py`): a crate
+# depends on another one of them through its entry here, so the manifest it is published with
+# names the version of the workspace, exactly (`=`), since the crates are released together and
+# promise each other no compatibility across versions. The versions are the one of
+# `[workspace.package]`: cargo refuses to resolve the workspace when one is left behind at a
+# release. A dev-dependency names the path alone, which cargo leaves out of a published manifest,
+# so a test may use a crate which is not published.
+sbmlsim-abi = { version = "=0.110.0", path = "crates/abi" }
+sbmlsim-c = { version = "=0.110.0", path = "crates/c" }
+sbmlsim-codegen = { version = "=0.110.0", path = "crates/codegen" }
+sbmlsim-csolvers = { version = "=0.110.0", path = "crates/csolvers" }
+sbmlsim-document = { version = "=0.110.0", path = "crates/document" }
+sbmlsim-engine = { version = "=0.110.0", path = "crates/engine" }
+sbmlsim-ir = { version = "=0.110.0", path = "crates/ir" }
+sbmlsim-mathlib = { version = "=0.110.0", path = "crates/mathlib" }
+sbmlsim-ode = { version = "=0.110.0", path = "crates/ode" }
+sbmlsim-reader = { version = "=0.110.0", path = "crates/reader" }
+sbmlsim-sbml = { version = "=0.110.0", path = "crates/sbml" }
+sbmlsim-sensitivity = { version = "=0.110.0", path = "crates/sensitivity" }
+sbmlsim-sparse-lu = { version = "=0.110.0", path = "crates/sparse-lu" }
+sbmlsim-structural = { version = "=0.110.0", path = "crates/structural" }
+sbmlsim-units = { version = "=0.110.0", path = "crates/units" }
 
 # The dependencies of a debug build (the tests) optimized: wasmtime and cranelift compile every
 # model a test of the hosts runs, and unoptimized they take most of the time of those tests. The

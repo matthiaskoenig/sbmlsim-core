@@ -2,20 +2,30 @@
 name = "sbmlsim-sensitivity"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet, as the rest of the workspace
-publish = false
 # the MIT license of the code of sbmlsim-core; the direction numbers of the Sobol' sequence of
 # Joe and Kuo keep their BSD-3-Clause (`data/LICENSE-joe-kuo`, THIRD_PARTY.md)
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 description = "The global sensitivity analysis of sbmlsim-core: the designs of Saltelli, the extended FAST and Morris, and the estimators of their indices with bootstrap intervals"
+documentation = "https://docs.rs/sbmlsim-sensitivity"
+readme = "README.md"
+keywords = ["sensitivity-analysis", "sobol", "morris", "fast", "sampling"]
+categories = ["science", "mathematics"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+    "/data/**",
+]
 
 [dependencies]
 # sin, asin, cos and log of the samplers and the estimators, the same bits on every target, so
 # one seed gives one answer natively and in wasm
 libm = "0.2"
 # the quantile of the standard normal distribution (AS 241), the one of the math of a model
-sbmlsim-mathlib = { path = "../mathlib" }
+sbmlsim-mathlib.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -2,12 +2,25 @@
 name = "sbmlsim-engine"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
-publish = false
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 description = "The engine of sbmlsim-core: integrates a compiled model with SUNDIALS CVODE and IDA"
+documentation = "https://docs.rs/sbmlsim-engine"
+readme = "README.md"
+keywords = ["sbml", "simulation", "ode", "dae", "systems-biology"]
+categories = ["science", "simulation"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+]
+
+# the build script of sbmlsim-csolvers compiles SUNDIALS with the C compiler of the machine,
+# which docs.rs has for its own target only
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [features]
 # the test models `Decay` and `Robertson` of `model.rs`, for the tests of this and other crates
@@ -17,10 +30,10 @@ test-models = []
 exports = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
-sbmlsim-abi = { path = "../abi" }
-sbmlsim-csolvers = { path = "../csolvers" }
+sbmlsim-abi.workspace = true
+sbmlsim-csolvers.workspace = true
 # the logarithm of the firing times of a stochastic simulation, the bits of every host
-sbmlsim-mathlib = { path = "../mathlib" }
+sbmlsim-mathlib.workspace = true
 # the generator which orders simultaneous events of equal priority, seeded by the request
 rand_pcg = { version = "0.10", default-features = false }
 

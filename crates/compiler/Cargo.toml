@@ -2,8 +2,7 @@
 name = "sbmlsim-compiler"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
+# not on crates.io yet, as the rest of the workspace
 publish = false
 license.workspace = true
 authors.workspace = true

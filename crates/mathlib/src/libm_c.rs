@@ -16,7 +16,7 @@
 //! Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. Developed at SunPro, a
 //! Sun Microsystems, Inc. business. Permission to use, copy, modify, and distribute this
 //! software is freely granted, provided that this notice is preserved. The port of musl and of
-//! the crate libm is under the MIT License (see `THIRD_PARTY.md`).
+//! the crate libm is under the MIT License (`LICENSE-libm` and `LICENSE-fdlibm` of the crate, also in `THIRD_PARTY.md`).
 
 /// The functions, `$P` the prefix of their names, `$GUARD` the guard.
 const TEMPLATE: &str = r#"#ifndef $GUARD
