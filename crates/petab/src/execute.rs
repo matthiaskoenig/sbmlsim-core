@@ -597,12 +597,17 @@ impl SearchSpace {
     pub fn to_model(&self, x: &[f64]) -> Vec<f64> {
         x.iter()
             .zip(&self.scales)
-            .map(|(&value, scale)| match scale {
-                Scale::Lin => value,
-                Scale::Log => libm::exp(value),
-                Scale::Log10 => libm::pow(10.0, value),
-            })
+            .map(|(&value, &scale)| model_value(scale, value))
             .collect()
+    }
+}
+
+/// The value of a parameter of its point `value` of a scale, of the functions of libm.
+pub(crate) fn model_value(scale: Scale, value: f64) -> f64 {
+    match scale {
+        Scale::Lin => value,
+        Scale::Log => libm::exp(value),
+        Scale::Log10 => libm::pow(10.0, value),
     }
 }
 
