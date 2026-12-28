@@ -109,7 +109,7 @@ sample["diagnostics"]["rhat"]  # near 1 for chains of one distribution
 | `likelihood` | the likelihood, a parameter uniform between its bounds on its scale | 1 |
 | `least_squares` | the normal likelihood of the weighted residuals | `2 cost / (n - k)` at the parameter set, the variance of the Fisher information, held while the chains move |
 
-The chains start at `starts` or at the parameter set. A point whose simulations fail is rejected, and a parameter of equal bounds is refused. Every batch of a sampler is one batch of the engine, so the answer is the same on any number of threads. A sampling of `max_seconds` or one the host stops (an interrupt of python) ends after its batch with the samples of the iterations it completed (`stopped`).
+The chains start at `starts` or at the parameter set. A point whose simulations fail is rejected, and a parameter of equal bounds is refused. Every batch of a sampler is one batch of the engine, so the answer is the same on any number of threads. A sampling of `max_seconds` or one the host stops (an interrupt of python) ends after its batch with the samples of the iterations it completed (`stopped`). The analysis runs in the native hosts (Rust and Python); a page samples a PEtab problem with `problem.sample`.
 
 ### The No-U-Turn sampler
 
