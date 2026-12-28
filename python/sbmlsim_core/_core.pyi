@@ -2427,6 +2427,17 @@ class UnitRegistry:
 
         Each value is multiplied by `factor(from_, to)`. Raises `UnitError`.
         """
+    def convert_groups(
+        self,
+        values: numpy.typing.NDArray[numpy.float64],
+        offsets: Sequence[int],
+        conversions: Sequence[tuple[str, str]],
+    ) -> numpy.typing.NDArray[numpy.float64]:
+        """Convert each slice values[offsets[i]:offsets[i+1]] from one unit to another.
+
+        The input must be contiguous and one-dimensional. The offsets partition it
+        from zero to its length. Empty slices are allowed. Returns a new array.
+        """
     def define(self, name: str, expression: str) -> None:
         """Defines a unit by an expression, `define("IU_insulin", "0.0347 * mg")`.
 

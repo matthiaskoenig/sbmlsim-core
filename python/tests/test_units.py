@@ -100,3 +100,30 @@ def test_temperatures_with_an_offset_convert_as_pint() -> None:
     with pytest.raises(units.UnitError, match="degree_Celsius"):
         registry.factor("degC", "kelvin")
     np.testing.assert_array_equal(registry.convert([37.0], "degC", "kelvin"), [310.15])
+
+
+def test_convert_groups() -> None:
+    registry = units.Registry()
+    values = np.array([1.0, np.nan, 2.0, 37.0])
+    pairs = [("mg", "g"), ("hr", "min"), ("degC", "kelvin")]
+    offsets = [0, 2, 3, 4]
+    expected = np.concatenate(
+        [
+            registry.convert(values[i:j], a, b)
+            for i, j, (a, b) in zip(offsets[:-1], offsets[1:], pairs, strict=True)
+        ]
+    )
+    out = registry.convert_groups(values, offsets, pairs)
+    np.testing.assert_array_equal(out, expected)
+    assert not np.shares_memory(values, out)
+    assert registry.convert_groups(np.array([]), [0], []).size == 0
+    assert registry.convert_groups(np.array([]), [0, 0], [pairs[0]]).size == 0
+    with pytest.raises(units.UnitError, match="cannot convert"):
+        registry.convert_groups(values, [0, 2, 4], [pairs[0], ("hr", "g")])
+    np.testing.assert_array_equal(values, [1.0, np.nan, 2.0, 37.0])
+
+
+@pytest.mark.parametrize("offsets", [[], [0, 4], [1, 2, 4], [0, 2, 3], [0, 5, 4]])
+def test_group_offsets(offsets: list[int]) -> None:
+    with pytest.raises(ValueError, match="offsets"):
+        units.Registry().convert_groups(np.ones(4), offsets, [("hr", "s")] * 2)
