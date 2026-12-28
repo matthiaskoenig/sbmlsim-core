@@ -1,13 +1,14 @@
 //! The diagnostics of the chains of a sampling: the burn-in by the sequential Geweke test of
 //! pyPESTO, the integrated autocorrelation time with the automatic window of Sokal as emcee
-//! estimates it, and the effective sample size.
+//! estimates it, the effective sample size, and the rank-normalized split R-hat of Vehtari et
+//! al. 2021.
 //!
 //! A chain is a slice of `n` rows of `d` parameters, row major.
 
 use serde::{Deserialize, Serialize};
 
 use sbmlsim_stats::numpy::numpy_sum;
-use sbmlsim_stats::special::normal_cdf;
+use sbmlsim_stats::special::{normal_cdf, normal_ppf};
 
 /// The number of the starting points of the sequential Geweke test.
 pub const FRAGMENTS: usize = 20;
@@ -32,6 +33,11 @@ pub struct Diagnostics {
     /// The effective sample size of every parameter: the samples of all chains after the
     /// burn-in divided by its autocorrelation time.
     pub ess: Vec<f64>,
+    /// The rank-normalized split R-hat of every parameter after the burn-in
+    /// ([`split_rhat`]), which is near 1 for chains which sample one distribution; `NaN` of
+    /// a parameter no chain moves and of chains of fewer than four samples.
+    #[serde(default)]
+    pub rhat: Vec<f64>,
 }
 
 /// The diagnostics of chains of the posterior of `n` samples of `d` parameters each: the
@@ -50,13 +56,100 @@ pub fn diagnose(chains: &[&[f64]], n: usize, d: usize, zscore: f64) -> Diagnosti
     let autocorrelation = autocorrelation_times(&kept, n - from, d);
     let total = (chains.len() * (n - from)) as f64;
     let ess = autocorrelation.iter().map(|tau| total / tau).collect();
+    let rhat = split_rhat(&kept, n - from, d);
     Diagnostics {
         burn_in,
         burn_ins,
         converged,
         autocorrelation,
         ess,
+        rhat,
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// the potential scale reduction
+
+/// The rank-normalized split R-hat of every parameter of chains of `n` rows of `d` (Vehtari et
+/// al. 2021): every chain is split into its two halves (without its middle sample, where `n`
+/// is odd), the values of a parameter of all halves are replaced by the normal scores of
+/// their ranks, `Phi^-1((r - 3 / 8) / (s + 1 / 4))` of the mean rank `r` among the `s` values,
+/// and R-hat is `sqrt(((h - 1) / h W + B / h) / W)` of the mean `W` of the variances within
+/// the halves of `h` samples and the variance `B / h` of their means. The answer is the
+/// larger of the R-hat of the values (the bulk) and of their absolute deviations from their
+/// median (the tails). `NaN` where a half has fewer than two samples and of a parameter
+/// which is constant.
+#[must_use]
+pub fn split_rhat(chains: &[&[f64]], n: usize, d: usize) -> Vec<f64> {
+    let half = n / 2;
+    if chains.is_empty() || half < 2 {
+        return vec![f64::NAN; d];
+    }
+    (0..d)
+        .map(|j| {
+            // the halves of every chain, one after the other
+            let values: Vec<f64> = chains
+                .iter()
+                .flat_map(|chain| (0..half).chain(n - half..n).map(move |i| chain[i * d + j]))
+                .collect();
+            let mut sorted = values.clone();
+            sorted.sort_by(f64::total_cmp);
+            let median = 0.5 * (sorted[(sorted.len() - 1) / 2] + sorted[sorted.len() / 2]);
+            let folded: Vec<f64> = values.iter().map(|v| (v - median).abs()).collect();
+            let bulk = rhat_of(&normal_scores(&values), half);
+            let tail = rhat_of(&normal_scores(&folded), half);
+            // `f64::max` answers the other number of a `NaN`, the R-hat of the bulk of a
+            // parameter whose deviations are all the same
+            bulk.max(tail)
+        })
+        .collect()
+}
+
+/// The normal scores of the ranks of values, ties sharing their mean rank.
+fn normal_scores(values: &[f64]) -> Vec<f64> {
+    let s = values.len();
+    let mut order: Vec<usize> = (0..s).collect();
+    order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+    let mut scores = vec![0.0; s];
+    let mut first = 0;
+    while first < s {
+        let mut last = first;
+        while last + 1 < s && values[order[last + 1]] == values[order[first]] {
+            last += 1;
+        }
+        // the mean of the ranks first + 1 ..= last + 1
+        let rank = 0.5 * (first + last) as f64 + 1.0;
+        let score = normal_ppf((rank - 0.375) / (s as f64 + 0.25));
+        for &at in &order[first..=last] {
+            scores[at] = score;
+        }
+        first = last + 1;
+    }
+    scores
+}
+
+/// R-hat of values of consecutive chains of `h` samples each; `NaN` without variance within
+/// the chains.
+fn rhat_of(values: &[f64], h: usize) -> f64 {
+    let m = values.len() / h;
+    let means: Vec<f64> = values
+        .chunks(h)
+        .map(|chain| numpy_sum(h, |i| chain[i]) / h as f64)
+        .collect();
+    let within = numpy_sum(m, |c| {
+        let chain = &values[c * h..(c + 1) * h];
+        numpy_sum(h, |i| (chain[i] - means[c]) * (chain[i] - means[c])) / (h - 1) as f64
+    }) / m as f64;
+    if within <= 0.0 || within.is_nan() {
+        return f64::NAN;
+    }
+    let mean = numpy_sum(m, |c| means[c]) / m as f64;
+    let between = if m > 1 {
+        numpy_sum(m, |c| (means[c] - mean) * (means[c] - mean)) / (m - 1) as f64
+    } else {
+        0.0
+    };
+    libm::sqrt(((h - 1) as f64 / h as f64 * within + between) / within)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -325,5 +418,45 @@ mod tests {
         assert_eq!(geweke_burn_in(&[1.0; 100], 100, 1, 2.0), 0);
         // a short one did not converge
         assert_eq!(geweke_burn_in(&[1.0; 19], 19, 1, 2.0), 19);
+    }
+
+    #[test]
+    fn the_split_rhat_tells_chains_of_one_distribution() {
+        let mut stream = sbmlsim_sensitivity::random::Stream::new(7);
+        let n = 4000;
+        let mut noise =
+            || -> Vec<f64> { (0..n).map(|_| crate::chain::normal(&mut stream)).collect() };
+        let (a, b) = (noise(), noise());
+        // chains of one distribution
+        let same = split_rhat(&[&a, &b], n, 1)[0];
+        assert!((same - 1.0).abs() < 0.01, "{same}");
+        // chains of other means: the bulk
+        let moved: Vec<f64> = b.iter().map(|v| v + 3.0).collect();
+        assert!(split_rhat(&[&a, &moved], n, 1)[0] > 1.5);
+        // chains of other scales: the tails
+        let wide: Vec<f64> = b.iter().map(|v| 5.0 * v).collect();
+        assert!(split_rhat(&[&a, &wide], n, 1)[0] > 1.1);
+        // a chain which drifts differs between its halves
+        let drift: Vec<f64> = a
+            .iter()
+            .enumerate()
+            .map(|(i, v)| v + i as f64 / 500.0)
+            .collect();
+        assert!(split_rhat(&[&drift], n, 1)[0] > 1.5);
+        // a constant parameter and a chain too short for two halves have none
+        assert!(split_rhat(&[&[1.0; 100]], 100, 1)[0].is_nan());
+        assert!(split_rhat(&[&a[..3]], 3, 1)[0].is_nan());
+        // the plain formula of two halves of a chain without ties: h = 2, the scores of the
+        // ranks 1..4
+        let scores: Vec<f64> = (1..=4)
+            .map(|r| normal_ppf((f64::from(r) - 0.375) / 4.25))
+            .collect();
+        let x = [0.1, 0.4, 0.2, 0.9];
+        let z = [scores[0], scores[2], scores[1], scores[3]];
+        let means = [(z[0] + z[1]) / 2.0, (z[2] + z[3]) / 2.0];
+        let within = ((z[0] - means[0]).powi(2) * 2.0 + (z[2] - means[1]).powi(2) * 2.0) / 2.0;
+        let between = (means[0] - means[1]).powi(2) / 2.0;
+        let bulk = ((0.5 * within + between) / within).sqrt();
+        assert!(split_rhat(&[&x], 4, 1)[0] >= bulk - 1e-12);
     }
 }

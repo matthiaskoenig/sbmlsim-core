@@ -1135,6 +1135,7 @@ fn sample_dict(
         PyArray1::from_vec(py, found.autocorrelation.clone()),
     )?;
     diagnostics.set_item("ess", PyArray1::from_vec(py, found.ess.clone()))?;
+    diagnostics.set_item("rhat", PyArray1::from_vec(py, found.rhat.clone()))?;
     out.set_item("diagnostics", diagnostics)?;
     out.set_item("settings", to_python(py, &answer.settings)?)?;
     out.set_item("seconds", answer.seconds)?;

@@ -13,6 +13,8 @@
 //! - [`profile_likelihood`]: the adaptive walk of the profile likelihood of parameters, the
 //!   other parameters fitted again at every point by the trust region of a fit, with the
 //!   confidence intervals and the classification of sbmlsim;
+//! - [`posterior_sample`]: the samples of the posterior by Markov chain Monte Carlo, the
+//!   samplers of `sbmlsim-mcmc` on the cost of the problem;
 //! - [`predictive_check`]: the subjects of a variability, the virtual groups of the data and
 //!   the bands and the coverage of a visual predictive check.
 //!
@@ -36,6 +38,7 @@ mod posterior;
 mod predictive;
 mod profile;
 mod run;
+mod sample;
 mod seeds;
 
 pub use asking::{AnalysisAsk, AnalysisAsking, Told};
@@ -51,6 +54,7 @@ pub use profile::{
     Identifiability, IdentifiabilityResult, ParameterProfile, ProfileSettings, profile_likelihood,
 };
 pub use run::{AnalysisAnswer, AnalysisRequest, PredictiveRequest, ProfileRequest, run_analyses};
+pub use sample::{PosteriorSample, SampleOptions, posterior_sample};
 pub use seeds::seed_sequence_u64;
 
 use sbmlsim_fit::{FitError, FitRequest, NoiseKind, Scale};

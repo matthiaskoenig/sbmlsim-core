@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Analyses, FisherInformation, FisherOptions, FitMetrics, IdentifiabilityResult, Miss,
-    ParameterPosterior, ParameterSet, PosteriorOptions, PredictiveCheck, PredictiveOptions,
-    ProfileSettings, Source, Variability, fisher_information, fit_metrics, posterior_laplace,
-    predictive_check, profile_likelihood,
+    ParameterPosterior, ParameterSet, PosteriorOptions, PosteriorSample, PredictiveCheck,
+    PredictiveOptions, ProfileSettings, SampleOptions, Source, Variability, fisher_information,
+    fit_metrics, posterior_laplace, posterior_sample, predictive_check, profile_likelihood,
 };
 use crate::FitProblemError;
 
@@ -52,6 +52,8 @@ pub struct AnalysisRequest {
     pub profile: Option<ProfileRequest>,
     /// A predictive check.
     pub predictive_check: Option<PredictiveRequest>,
+    /// The samples of the posterior by Markov chain Monte Carlo.
+    pub sample: Option<SampleOptions>,
 }
 
 /// The answer of the analyses of a request, each absent where it was not asked for.
@@ -72,6 +74,9 @@ pub struct AnalysisAnswer {
     /// The predictive check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predictive_check: Option<PredictiveCheck>,
+    /// The samples of the posterior, `posteriorsample/1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<PosteriorSample>,
 }
 
 impl AnalysisRequest {
@@ -159,7 +164,7 @@ impl AnalysisRequest {
 
 /// Runs the analyses of a request at its parameter set, or at `set` where it gives none: the
 /// Fisher information, the posterior (of that information), the metrics, the profiles and the
-/// predictive check, in this order.
+/// predictive check and the samples of the posterior, in this order.
 ///
 /// # Errors
 ///
@@ -244,6 +249,9 @@ pub fn run_analyses(
             &check.variability,
             &check.options,
         )?);
+    }
+    if let Some(options) = &request.sample {
+        answer.sample = Some(posterior_sample(analyses, source, set, options)?);
     }
     Ok(answer)
 }

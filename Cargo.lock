@@ -6641,6 +6641,7 @@ dependencies = [
  "sbmlsim-fit",
  "sbmlsim-fitproblem",
  "sbmlsim-host",
+ "sbmlsim-mcmc",
  "sbmlsim-petab",
  "sbmlsim-sampling",
  "sbmlsim-sbml",

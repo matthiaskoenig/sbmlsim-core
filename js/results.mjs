@@ -284,6 +284,7 @@ function storedSample(sample) {
       converged: diagnostics.converged,
       autocorrelation: doubles(diagnostics.autocorrelation),
       ess: doubles(diagnostics.ess),
+      rhat: doubles(diagnostics.rhat ?? []),
     },
     values: sample.chains.map((chain) => chain.values.map(doubles)),
     settings: snakeValue(sample.settings, new Set(["method", "betaInit"])),

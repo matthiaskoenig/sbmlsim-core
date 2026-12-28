@@ -95,6 +95,7 @@ The samplers and diagnostics of [Posterior sampling](mcmc.md).
 - <a id="ballnus2017"></a>Ballnus B, Hug S, Hatz K, Görlitz L, Hasenauer J, Theis FJ. Comprehensive benchmarking of Markov chain Monte Carlo methods for dynamical systems. *BMC Systems Biology* 11, 63 (2017). [doi:10.1186/s12918-017-0433-1](https://doi.org/10.1186/s12918-017-0433-1)
 - <a id="geweke1992"></a>Geweke J. Evaluating the Accuracy of Sampling-Based Approaches to the Calculation of Posterior Moments. In: *Bayesian Statistics 4*. Oxford University Press, 169-193 (1992). [doi:10.1093/oso/9780198522669.003.0010](https://doi.org/10.1093/oso/9780198522669.003.0010)
 - <a id="sokal1997"></a>Sokal A. Monte Carlo Methods in Statistical Mechanics: Foundations and New Algorithms. In: *Functional Integration*. NATO ASI Series. Springer, Boston, 131-192 (1997). [doi:10.1007/978-1-4899-0319-8_6](https://doi.org/10.1007/978-1-4899-0319-8_6)
+- <a id="vehtari2021"></a>Vehtari A, Gelman A, Simpson D, Carpenter B, Bürkner PC. Rank-Normalization, Folding, and Localization: An Improved R-hat for Assessing Convergence of MCMC (with Discussion). *Bayesian Analysis* 16(2), 667-718 (2021). [doi:10.1214/20-BA1221](https://doi.org/10.1214/20-BA1221)
 - <a id="brockwell2006"></a>Brockwell AE. Parallel Markov chain Monte Carlo Simulation by Pre-Fetching. *Journal of Computational and Graphical Statistics* 15(1), 246-261 (2006). [doi:10.1198/106186006x100579](https://doi.org/10.1198/106186006x100579)
 
 ## Sensitivity analysis
