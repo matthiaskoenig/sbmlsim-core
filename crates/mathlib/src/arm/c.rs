@@ -10,7 +10,7 @@
 //! (SSE2 on x86-64, every 64-bit target), which the flags of the C target give.
 //!
 //! Copyright (c) 2018-2026, Arm Limited. SPDX-License-Identifier: MIT OR Apache-2.0 WITH
-//! LLVM-exception (see `THIRD_PARTY.md`).
+//! LLVM-exception (`LICENSE-optimized-routines` of the crate, also in `THIRD_PARTY.md`).
 
 use std::fmt::Write as _;
 

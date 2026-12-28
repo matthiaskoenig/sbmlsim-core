@@ -71,7 +71,7 @@ export CARGO_TARGET_DIR="$PROBE_TARGET"
 cargo build --locked --release -p sbmlsim-host --features native --example ode_performance
 config=$(find "$PROBE_TARGET/release/build" -path '*/out/include/sundials/sundials_config.h' -print -quit)
 include=$(dirname "$(dirname "$config")")
-cc -O2 -Wall -Wextra -Werror -I"$include" -Ithird_party/sundials/include \
+cc -O2 -Wall -Wextra -Werror -I"$include" -Icrates/csolvers/sundials/include \
   -c "$REVIEW/../../../crates/csolvers/benches/schedule_probe.c" -o "$PROBE_TARGET/probe.o"
 cargo rustc --locked --release -p sbmlsim-host --features native --example ode_performance -- \
   -C "link-arg=$PROBE_TARGET/probe.o" \

@@ -2,18 +2,26 @@
 name = "sbmlsim-codegen"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
-publish = false
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 description = "Emits model.wasm and its description from the model representation"
+documentation = "https://docs.rs/sbmlsim-codegen"
+readme = "README.md"
+keywords = ["sbml", "simulation", "webassembly", "codegen", "systems-biology"]
+categories = ["science", "simulation", "compilers"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+]
 
 [dependencies]
-sbmlsim-abi = { path = "../abi" }
-sbmlsim-ir = { path = "../ir" }
+sbmlsim-abi.workspace = true
+sbmlsim-ir.workspace = true
 # the kernels of the sparse LU of the solver in the module (lu_kernel.rs)
-sbmlsim-sparse-lu = { path = "../sparse-lu" }
+sbmlsim-sparse-lu.workspace = true
 wasm-encoder = { version = "0.264", default-features = false, features = ["std"] }
 
 [dev-dependencies]

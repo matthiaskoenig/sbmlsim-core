@@ -2,8 +2,7 @@
 name = "sbmlsim-wasm"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
+# not on crates.io: it is built into compiler.wasm, which the npm package and the wheels carry
 publish = false
 license.workspace = true
 authors.workspace = true

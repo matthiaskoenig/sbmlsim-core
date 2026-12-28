@@ -4,6 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-publish = false
+repository.workspace = true
+description = "Structural matching of equations to variables, shared by the compiler and the equation analysis of sbmlsim-core"
+documentation = "https://docs.rs/sbmlsim-structural"
+readme = "README.md"
+keywords = ["matching", "equations", "dae", "sbml"]
+categories = ["science", "algorithms"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+]
 
 [lints]

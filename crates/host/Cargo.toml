@@ -2,8 +2,7 @@
 name = "sbmlsim-host"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
+# not on crates.io: its build script builds `engine.wasm` from the workspace
 publish = false
 # the MIT license of the code of sbmlsim-core; the third-party code its builds contain
 # keeps its own licenses, see THIRD_PARTY.md

@@ -2,7 +2,24 @@
 
 This page covers the Rust crates: the native runtime, batches, the C, QFunction and CUDA targets, and the stepper. Rust callers use `sbmlsim_host::NativeRuntime` to compile SBML into a native library and run it on the Rust engine; the `wasm-runtime` feature (the wasmtime `Runtime`) is only needed to test the WebAssembly artifacts of the browser.
 
-Depend on the crates by git tag. The SBML reader `sbmlsim-sbml` is also on [crates.io](https://crates.io/crates/sbmlsim-sbml), for projects which read SBML without simulating it.
+Fifteen crates are on [crates.io](https://crates.io/search?q=sbmlsim-): the readers and the equations (`sbmlsim-sbml`, `sbmlsim-document`, `sbmlsim-reader`, `sbmlsim-ode`), the model and its code (`sbmlsim-abi`, `sbmlsim-ir`, `sbmlsim-codegen`, `sbmlsim-c`), the engine (`sbmlsim-engine`) and what they build on (`sbmlsim-mathlib`, `sbmlsim-units`, `sbmlsim-structural`, `sbmlsim-sensitivity`, `sbmlsim-sparse-lu`, `sbmlsim-csolvers`). They are released together, so take every one at the same version:
+
+```toml
+[dependencies]
+# the model of a document, its native code and the engine
+sbmlsim-sbml = "0.110"
+sbmlsim-abi = "0.110"
+sbmlsim-c = "0.110"
+sbmlsim-engine = "0.110"
+
+# reading a document and writing its equations
+sbmlsim-reader = "0.110"
+sbmlsim-ode = "0.110"
+```
+
+`sbmlsim-engine` and `sbmlsim-c` compile SUNDIALS from the sources `sbmlsim-csolvers` carries, which needs a C compiler (and the clang of wasi-sdk, `WASI_SDK_PATH`, for `wasm32-wasip1`), nothing else.
+
+The other crates, among them the host, the compiler of `model.wasm` and the batches of the examples below, are dependencies on the git tag of a release. A project which needs one of them takes every crate from the tag, the published ones too: a crate of crates.io and the same crate of the tag are two different crates to cargo, whose types do not match.
 
 ```toml
 [dependencies]
@@ -11,9 +28,6 @@ sbmlsim-compiler = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag
 sbmlsim-host = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.110.0" }
 sbmlsim-batch = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.110.0" }
 anyhow = "1"
-
-# the reader alone, from crates.io
-sbmlsim-sbml = "0.110"
 ```
 
 Building the host compiles `engine.wasm` from source, which needs the wasm32-wasip1 target and a WASI sysroot; see [Installation](installation.md).

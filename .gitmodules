@@ -1,4 +1,4 @@
 [submodule "third_party/sundials"]
-	path = third_party/sundials
+	path = crates/csolvers/sundials
 	url = https://github.com/LLNL/sundials
 	shallow = true

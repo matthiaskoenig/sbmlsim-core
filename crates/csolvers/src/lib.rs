@@ -1,4 +1,4 @@
-//! SUNDIALS CVODES/IDA, compiled from `third_party` for the native target and for
+//! SUNDIALS CVODES/IDA, compiled from the submodule `sundials` of the crate for the native target and for
 //! `wasm32-wasip1`, the FFI declarations the engine uses ([`ffi`]) and the sparse direct linear
 //! solver of SUNDIALS over `sbmlsim-sparse-lu` ([`sparse`]), which orders the diagonal blocks of
 //! its matrices with AMD, ported to Rust in that crate.

@@ -94,11 +94,11 @@ The full set of checks and the python package tests are in [Installation](docs/i
 
 ### Dependencies
 
-The main third-party code, with the versions of `Cargo.lock`, `third_party` and the package files of this revision, and where it ships: in the python wheel, in the npm package (the WebAssembly modules, which the wheel embeds as well) or only in builds from source. [THIRD_PARTY.md](THIRD_PARTY.md) has the notices and license texts.
+The main third-party code, with the versions of `Cargo.lock`, the vendored sources (`crates/csolvers/sundials`, `third_party`) and the package files of this revision, and where it ships: in the python wheel, in the npm package (the WebAssembly modules, which the wheel embeds as well) or only in builds from source. [THIRD_PARTY.md](THIRD_PARTY.md) has the notices and license texts.
 
 | Dependency | Used for | Ships in | Version | License |
 | --- | --- | --- | --- | --- |
-| [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators; submodule `third_party/sundials` | wheel, npm | 7.9.0 | BSD-3-Clause |
+| [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators; submodule `crates/csolvers/sundials` | wheel, npm | 7.9.0 | BSD-3-Clause |
 | [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (AMD) | the fill-reducing ordering of the sparse direct solver; ported to Rust in `crates/sparse-lu/src/amd.rs` | wheel, npm | 7.14.1 (AMD 3.3.4) | BSD-3-Clause |
 | [wasi-libc](https://github.com/WebAssembly/wasi-libc) of [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) | the C library of `engine.wasm` and `plot.wasm`; wasi-sdk is the C toolchain of the modules | wheel, npm | wasi-sdk 35.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT, parts of musl MIT |
 | [Rust standard library](https://github.com/rust-lang/rust) | every crate | wheel, npm | `rust-toolchain.toml` | MIT OR Apache-2.0 |

@@ -2,11 +2,21 @@
 name = "sbmlsim-mathlib"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
-publish = false
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
+description = "The math functions of a model of sbmlsim-core, the same bits natively and in WebAssembly: exp, log and pow of ARM optimized-routines and the functions of libm"
+documentation = "https://docs.rs/sbmlsim-mathlib"
+readme = "README.md"
+keywords = ["math", "libm", "deterministic", "webassembly"]
+categories = ["mathematics", "science", "wasm"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+    "/LICENSE-*",
+]
 
 [lib]
 name = "sbmlsim_mathlib"

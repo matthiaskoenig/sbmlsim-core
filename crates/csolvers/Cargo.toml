@@ -2,23 +2,53 @@
 name = "sbmlsim-csolvers"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
-publish = false
 # the MIT license of the code of the crate; it builds and links SUNDIALS (BSD-3-Clause), which
-# keeps its license, whose files are in third_party (THIRD_PARTY.md has its version, commit and
-# text), and links the port of AMD of sbmlsim-sparse-lu (BSD-3-Clause)
+# keeps its license, whose files are in the submodule `sundials` and in the crate of crates.io
+# (`sundials/LICENSE`, `sundials/NOTICE`; THIRD_PARTY.md has its version, commit and text), and
+# links the port of AMD of sbmlsim-sparse-lu (BSD-3-Clause)
 license.workspace = true
 authors.workspace = true
-description = "SUNDIALS CVODES/IDA built for native targets and wasm32-wasip1, with their FFI declarations and the sparse direct linear solver of SUNDIALS over sbmlsim-sparse-lu"
 links = "sbmlsim_csolvers"
 build = "build.rs"
+repository.workspace = true
+description = "SUNDIALS CVODES/IDA built for native targets and wasm32-wasip1, with their FFI declarations and the sparse direct linear solver of SUNDIALS over sbmlsim-sparse-lu"
+documentation = "https://docs.rs/sbmlsim-csolvers"
+readme = "README.md"
+keywords = ["sundials", "cvode", "ida", "ode", "dae"]
+categories = ["science", "mathematics", "external-ffi-bindings"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/build.rs",
+    "/src/**",
+    "/csrc/**",
+    "/sundials/LICENSE",
+    "/sundials/NOTICE",
+    "/sundials/include/**",
+    "/sundials/src/sundials/**",
+    "/sundials/src/cvodes/**",
+    "/sundials/src/ida/**",
+    "/sundials/src/nvector/serial/**",
+    "/sundials/src/sunmatrix/band/**",
+    "/sundials/src/sunmatrix/dense/**",
+    "/sundials/src/sunmatrix/sparse/**",
+    "/sundials/src/sunlinsol/dense/**",
+    "/sundials/src/sunlinsol/spgmr/**",
+    "/sundials/src/sunnonlinsol/newton/**",
+    "/sundials/src/sunnonlinsol/fixedpoint/**",
+]
+
+# the build script of sbmlsim-csolvers compiles SUNDIALS with the C compiler of the machine,
+# which docs.rs has for its own target only
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
 # the factorization of the sparse direct linear solver of `src/sparse.rs`
-sbmlsim-sparse-lu = { path = "../sparse-lu" }
+sbmlsim-sparse-lu.workspace = true
 
 [build-dependencies]
 cc = { version = "1.2", features = ["parallel"] }
 # `pow` of mathlib as C, which SUNDIALS calls in place of the one of the C library (build.rs)
-sbmlsim-mathlib = { path = "../mathlib" }
+sbmlsim-mathlib.workspace = true

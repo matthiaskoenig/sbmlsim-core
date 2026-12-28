@@ -1,5 +1,5 @@
 //! `THIRD_PARTY.md` is the notice of the library this crate builds: its license texts are the
-//! files of `third_party`, byte for byte, and its version is the one of its sources (natively:
+//! files of the submodule `sundials`, byte for byte, and its version is the one of its sources (natively:
 //! the tests for wasm32-wasip1 run without access to the files).
 
 #![cfg(not(target_arch = "wasm32"))]
@@ -15,11 +15,11 @@ fn read(path: &str) -> String {
 }
 
 #[test]
-fn the_license_texts_are_the_files_of_third_party() {
+fn the_license_texts_are_the_files_of_the_submodule() {
     let notices = read("THIRD_PARTY.md");
     for path in [
-        "third_party/sundials/LICENSE",
-        "third_party/sundials/NOTICE",
+        "crates/csolvers/sundials/LICENSE",
+        "crates/csolvers/sundials/NOTICE",
     ] {
         let heading = format!("`{path}`\n\n```text\n");
         let at = notices
@@ -35,7 +35,7 @@ fn the_license_texts_are_the_files_of_third_party() {
 fn the_versions_are_the_ones_of_the_sources() {
     let notices = read("THIRD_PARTY.md");
     // `set(PACKAGE_VERSION_MAJOR "7")` and so on in the CMakeLists of SUNDIALS
-    let cmake = read("third_party/sundials/CMakeLists.txt");
+    let cmake = read("crates/csolvers/sundials/CMakeLists.txt");
     let part = |name: &str| {
         let key = format!("set(PACKAGE_VERSION_{name} \"");
         let line = cmake.lines().find(|l| l.starts_with(&key)).unwrap();

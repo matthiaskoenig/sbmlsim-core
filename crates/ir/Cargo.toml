@@ -2,20 +2,29 @@
 name = "sbmlsim-ir"
 version.workspace = true
 edition.workspace = true
-# not on crates.io yet: the workspace builds from files outside the crate directories
-# (THIRD_PARTY.md, third_party)
-publish = false
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
+description = "The model representation of sbmlsim-core: built from an SBML document, with its optimizer, its symbolic derivatives and its native evaluation"
+documentation = "https://docs.rs/sbmlsim-ir"
+readme = "README.md"
+keywords = ["sbml", "simulation", "ode", "systems-biology", "compiler"]
+categories = ["science", "simulation", "compilers"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+]
 
 [dependencies]
-sbmlsim-structural = { path = "../structural" }
-sbmlsim-abi = { path = "../abi" }
-sbmlsim-sbml = { path = "../sbml" }
+sbmlsim-structural.workspace = true
+sbmlsim-abi.workspace = true
+sbmlsim-sbml.workspace = true
 # the math functions of a model, for the native evaluation (`eval`) and the constant folding
-sbmlsim-mathlib = { path = "../mathlib" }
+sbmlsim-mathlib.workspace = true
 # the units pint has, which name a unit definition with a factor as sbmlsim does
-sbmlsim-units = { path = "../units" }
+sbmlsim-units.workspace = true
 # the powers of the units of libsbml, the same bits natively and in wasm
 libm = "0.2"
 # the hash which names a unit with a factor as sbmlsim names it

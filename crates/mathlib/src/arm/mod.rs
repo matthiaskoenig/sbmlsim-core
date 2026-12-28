@@ -4,7 +4,7 @@
 //! glibc >= 2.28 and musl >= 1.1.20, ported to Rust.
 //!
 //! Copyright (c) 2018-2026, Arm Limited. SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
-//! (see `THIRD_PARTY.md`).
+//! (`LICENSE-optimized-routines` of the crate, also in `THIRD_PARTY.md`).
 //!
 //! The port follows the C code with `HAVE_FAST_FMA == 0`, `TOINT_INTRINSICS == 0`, `WANT_ROUNDING == 1`
 //! and `EXP_USE_TOINT_NARROW == 0`: every product is a plain rounded multiplication (Dekker splits where the C

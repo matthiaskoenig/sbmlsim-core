@@ -6,22 +6,32 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 description = "Portable SBML equation analysis and source code generation"
-publish = false
+documentation = "https://docs.rs/sbmlsim-ode"
+readme = "README.md"
+keywords = ["sbml", "systems-biology", "ode", "codegen", "latex"]
+categories = ["science", "template-engine"]
+# the crate of crates.io: its sources and what they include or compile, without the tests,
+# which read the test data of the workspace
+include = [
+    "/README.md",
+    "/src/**",
+    "/templates/**",
+]
 
 [features]
 default = []
 filesystem = []
 
 [dependencies]
-sbmlsim-structural = { path = "../structural" }
-sbmlsim-document = { path = "../document" }
-sbmlsim-reader = { path = "../reader" }
+sbmlsim-structural.workspace = true
+sbmlsim-document.workspace = true
+sbmlsim-reader.workspace = true
 indexmap = { version = "2", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 minijinja = { version = "3", features = ["json", "loop_controls", "serde"] }
 minijinja-contrib = { version = "3", features = ["pycompat"] }
 regex = "1"
-roxmltree = "0.21"
+roxmltree.workspace = true
 
 [lints]
