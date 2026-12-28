@@ -694,3 +694,203 @@ fn the_model_of_the_document_keeps_the_attributes_no_element_of_a_submodel_takes
         Some("A__cf")
     );
 }
+
+/// A model definition whose rules read each of its parameters.
+const CHAIN: &str = r#"<comp:modelDefinition id="chain">
+  <listOfParameters>
+    <parameter id="a" value="1" constant="true"/>
+    <parameter id="b" value="2" constant="true"/>
+    <parameter id="c" value="3" constant="true"/>
+    <parameter metaid="the_d" id="d" value="4" constant="true"/>
+    <parameter id="sum" constant="false"/>
+  </listOfParameters>
+  <listOfRules>
+    <assignmentRule variable="sum"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><plus/><ci>a</ci><ci>b</ci><ci>c</ci><ci>d</ci></apply></math></assignmentRule>
+  </listOfRules>
+  <comp:listOfPorts>
+    <comp:port comp:id="a_port" comp:idRef="a"/>
+    <comp:port comp:id="b_port" comp:idRef="b"/>
+    <comp:port comp:id="c_port" comp:idRef="c"/>
+    <comp:port comp:id="d_port" comp:idRef="d"/>
+  </comp:listOfPorts>
+</comp:modelDefinition>"#;
+
+#[test]
+fn the_replacements_of_a_model_are_renamed_together() {
+    // every kind of replacement of one model at once: an element which replaces, one which is
+    // replaced, one with a conversion factor between them, and a deletion which is replaced.
+    // The references are renamed in one pass, which has to give what one pass per replacement
+    // gives: `B__a` becomes `X`, which is `A__a` by then, and `B__c` becomes `C / f`
+    let xml = composed(
+        r#"<model id="main">
+  <listOfParameters>
+    <parameter id="X" value="10" constant="true">
+      <comp:listOfReplacedElements>
+        <comp:replacedElement comp:submodelRef="B" comp:portRef="a_port"/>
+      </comp:listOfReplacedElements>
+      <comp:replacedBy comp:submodelRef="A" comp:portRef="a_port"/>
+    </parameter>
+    <parameter id="C" value="30" constant="true">
+      <comp:listOfReplacedElements>
+        <comp:replacedElement comp:submodelRef="A" comp:portRef="c_port"/>
+        <comp:replacedElement comp:submodelRef="B" comp:portRef="c_port" comp:conversionFactor="f"/>
+      </comp:listOfReplacedElements>
+    </parameter>
+    <parameter id="D" value="40" constant="true">
+      <comp:listOfReplacedElements>
+        <comp:replacedElement comp:submodelRef="A" comp:deletion="no_d"/>
+        <comp:replacedElement comp:submodelRef="B" comp:portRef="d_port"/>
+      </comp:listOfReplacedElements>
+    </parameter>
+    <parameter id="f" value="2" constant="true"/>
+  </listOfParameters>
+  <comp:listOfSubmodels>
+    <comp:submodel comp:id="A" comp:modelRef="chain">
+      <comp:listOfDeletions><comp:deletion comp:id="no_d" comp:metaIdRef="the_d"/></comp:listOfDeletions>
+    </comp:submodel>
+    <comp:submodel comp:id="B" comp:modelRef="chain"/>
+  </comp:listOfSubmodels>
+</model>"#,
+        CHAIN,
+    );
+    let doc = read(&xml).unwrap();
+    assert_eq!(
+        parameters(&doc),
+        [
+            ("C", Some(30.0)),
+            ("D", Some(40.0)),
+            ("f", Some(2.0)),
+            ("X", Some(1.0)),
+            ("A__b", Some(2.0)),
+            ("A__sum", None),
+            ("B__b", Some(2.0)),
+            ("B__sum", None),
+        ]
+    );
+    assert_eq!(
+        rule(&doc, "A__sum"),
+        apply(
+            Op::Plus,
+            vec![symbol("X"), symbol("A__b"), symbol("C"), symbol("D")]
+        )
+    );
+    assert_eq!(
+        rule(&doc, "B__sum"),
+        apply(
+            Op::Plus,
+            vec![
+                symbol("X"),
+                symbol("B__b"),
+                apply(Op::Divide, vec![symbol("C"), symbol("f")]),
+                symbol("D")
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_replacement_through_two_models_names_the_outer_element() {
+    // `a` of the innermost model is replaced by `M` of the model around it, which the model of
+    // the document replaces by `T`; `b` goes the other way, `T2` is replaced by the `b` which
+    // replaced `N` of the middle model
+    let middle = r#"<comp:modelDefinition id="middle">
+  <listOfParameters>
+    <parameter id="M" value="5" constant="true">
+      <comp:listOfReplacedElements>
+        <comp:replacedElement comp:submodelRef="I" comp:portRef="a_port"/>
+      </comp:listOfReplacedElements>
+    </parameter>
+    <parameter id="N" value="6" constant="true">
+      <comp:replacedBy comp:submodelRef="I" comp:portRef="b_port"/>
+    </parameter>
+  </listOfParameters>
+  <comp:listOfSubmodels><comp:submodel comp:id="I" comp:modelRef="chain"/></comp:listOfSubmodels>
+  <comp:listOfPorts>
+    <comp:port comp:id="M_port" comp:idRef="M"/>
+    <comp:port comp:id="N_port" comp:idRef="N"/>
+  </comp:listOfPorts>
+</comp:modelDefinition>"#;
+    let xml = composed(
+        r#"<model id="main">
+  <listOfParameters>
+    <parameter id="T" value="50" constant="true">
+      <comp:listOfReplacedElements>
+        <comp:replacedElement comp:submodelRef="S" comp:portRef="M_port"/>
+      </comp:listOfReplacedElements>
+    </parameter>
+    <parameter id="T2" value="60" constant="true">
+      <comp:replacedBy comp:submodelRef="S" comp:portRef="N_port"/>
+    </parameter>
+  </listOfParameters>
+  <comp:listOfSubmodels><comp:submodel comp:id="S" comp:modelRef="middle"/></comp:listOfSubmodels>
+</model>"#,
+        &format!("{CHAIN}{middle}"),
+    );
+    let doc = read(&xml).unwrap();
+    assert_eq!(
+        parameters(&doc),
+        [
+            ("T", Some(50.0)),
+            ("T2", Some(2.0)),
+            ("S__I__c", Some(3.0)),
+            ("S__I__d", Some(4.0)),
+            ("S__I__sum", None),
+        ]
+    );
+    assert_eq!(
+        rule(&doc, "S__I__sum"),
+        apply(
+            Op::Plus,
+            vec![
+                symbol("T"),
+                symbol("T2"),
+                symbol("S__I__c"),
+                symbol("S__I__d")
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_composed_model_of_many_replacements_is_flattened_in_linear_time() {
+    // every parameter of the model replaces one of each submodel: with one walk of the model
+    // per replacement this took minutes, see `Pending` and `Parents` of the flattening
+    let (submodels, per_submodel) = (30, 300);
+    let mut definition = String::from(r#"<comp:modelDefinition id="wide"><listOfParameters>"#);
+    for i in 0..per_submodel {
+        definition += &format!(r#"<parameter id="p{i}" value="1" constant="true"/>"#);
+    }
+    definition += r#"<parameter id="sum" constant="false"/></listOfParameters><listOfRules><assignmentRule variable="sum"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><plus/>"#;
+    for i in 0..per_submodel {
+        definition += &format!("<ci>p{i}</ci>");
+    }
+    definition += "</apply></math></assignmentRule></listOfRules></comp:modelDefinition>";
+    let mut model = String::from(r#"<model id="main"><listOfParameters>"#);
+    for i in 0..per_submodel {
+        model += &format!(
+            r#"<parameter id="P{i}" value="2" constant="true"><comp:listOfReplacedElements>"#
+        );
+        for s in 0..submodels {
+            model +=
+                &format!(r#"<comp:replacedElement comp:submodelRef="S{s}" comp:idRef="p{i}"/>"#);
+        }
+        model += "</comp:listOfReplacedElements></parameter>";
+    }
+    model += "</listOfParameters><comp:listOfSubmodels>";
+    for s in 0..submodels {
+        model += &format!(r#"<comp:submodel comp:id="S{s}" comp:modelRef="wide"/>"#);
+    }
+    model += "</comp:listOfSubmodels></model>";
+    let started = std::time::Instant::now();
+    let doc = read(&composed(&model, &definition)).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(doc.model.parameters.len(), per_submodel + submodels);
+    let args = (0..per_submodel)
+        .map(|i| symbol(&format!("P{i}")))
+        .collect();
+    assert_eq!(rule(&doc, "S29__sum"), apply(Op::Plus, args));
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "9000 replacements took {elapsed:?}"
+    );
+}
