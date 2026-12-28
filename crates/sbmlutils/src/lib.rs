@@ -44,14 +44,17 @@ pub(crate) fn valid_sid(id: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-pub(crate) fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>> {
+fn xml_options(xml: &str) -> Result<roxmltree::ParsingOptions<'_>> {
     if xml.len() > MAX_INPUT {
         return Err(Error::Limit("XML exceeds 64 MiB".into()));
     }
-    let options = roxmltree::ParsingOptions {
+    Ok(roxmltree::ParsingOptions {
         nodes_limit: 2_000_000,
         ..Default::default()
-    };
-    roxmltree::Document::parse_with_options(xml, options)
+    })
+}
+
+pub(crate) fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>> {
+    roxmltree::Document::parse_with_options(xml, xml_options(xml)?)
         .map_err(|error| Error::Invalid(error.to_string()))
 }

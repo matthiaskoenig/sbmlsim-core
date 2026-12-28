@@ -50,6 +50,8 @@ macro_rules! named {
                     if ext.lists.keys().any(|key|!crate::decode::lists(tag).iter().any(|(name,_,_)|name==key)){
                         return Err(Error::Request(format!("invalid list metadata on {tag}")));
                     }
+                    // Extensions can inject namespaced attributes and subtrees.
+                    x.index = None;
                     let (before,after)=ext.render(&x.packages,x.version,self.meta_id.as_deref(),&mut x.out)?;
                     x.pending=Some((tag.to_owned(),before,after));
                 }
@@ -282,16 +284,19 @@ fn check_fragments(doc: &crate::Document, ranges: &[MathRange]) -> Result<()> {
     Ok(())
 }
 
-struct Xml {
+const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+
+struct Xml<'a> {
+    index: Option<roxmltree::Generated>,
     fragments: Vec<MathRange>,
     out: String,
     version: u8,
     packages: extensions::Packages,
     pending: Option<(String, String, String)>,
     suffixes: Vec<(String, String)>,
-    scope: Option<Scope>,
+    scope: Option<&'a dyn Fn() -> &'a Scope>,
 }
-impl Xml {
+impl Xml<'_> {
     fn open_math(&mut self, tag: &str, metadata: &Option<Metadata>) -> Result<()> {
         if let Some(meta) = metadata {
             meta.start_math(self, tag)
@@ -302,13 +307,30 @@ impl Xml {
     }
 
     fn open(&mut self, tag: &str) {
-        write!(self.out, "<{tag}").unwrap();
+        self.out.push('<');
+        self.out.push_str(tag);
+        if let Some(index) = &mut self.index {
+            index.start(self.out.len());
+        }
+    }
+
+    fn newline(&mut self) {
+        self.out.push('\n');
+        if let Some(index) = &mut self.index {
+            index.newline(self.out.len());
+        }
     }
     fn close(&mut self, tag: &str) {
         if self.suffixes.last().is_some_and(|(t, _)| t == tag) {
             self.out.push_str(&self.suffixes.pop().unwrap().1);
         }
-        writeln!(self.out, "</{tag}>").unwrap();
+        self.out.push_str("</");
+        self.out.push_str(tag);
+        self.out.push('>');
+        if let Some(index) = &mut self.index {
+            index.close(self.out.len());
+        }
+        self.newline();
     }
     fn end(&mut self) {
         if let Some((tag, before, after)) = self.pending.take() {
@@ -317,11 +339,18 @@ impl Xml {
             self.out.push_str(&after);
             self.close(&tag);
         } else {
-            self.out.push_str("/>\n");
+            self.out.push_str("/>");
+            if let Some(index) = &mut self.index {
+                index.empty(self.out.len());
+            }
+            self.newline();
         }
     }
     fn content(&mut self) {
         self.out.push('>');
+        if let Some(index) = &mut self.index {
+            index.open(self.out.len());
+        }
         if let Some((tag, before, after)) = self.pending.take() {
             self.out.push_str(&before);
             if !after.is_empty() {
@@ -330,6 +359,13 @@ impl Xml {
         }
     }
     fn escape(&mut self, value: &str) {
+        if !value
+            .bytes()
+            .any(|b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\t' | b'\n' | b'\r'))
+        {
+            self.out.push_str(value);
+            return;
+        }
         for c in value.chars() {
             match c {
                 '&' => self.out.push_str("&amp;"),
@@ -344,9 +380,17 @@ impl Xml {
         }
     }
     fn attr(&mut self, key: &str, value: &str) {
-        write!(self.out, " {key}=\"").unwrap();
+        self.out.push(' ');
+        self.out.push_str(key);
+        self.out.push_str("=\"");
         self.escape(value);
         self.out.push('"');
+        self.record_attribute(key);
+    }
+    fn record_attribute(&mut self, key: &str) {
+        if let Some(index) = &mut self.index {
+            index.attribute(self.out.len(), key.len());
+        }
     }
     fn sid(&mut self, key: &str, value: Option<&String>) -> Result<()> {
         if let Some(id) = value {
@@ -378,11 +422,12 @@ impl Xml {
                 return Err(Error::Request(format!("nonfinite {key}")));
             }
             write!(self.out, " {key}=\"{v}\"").unwrap();
+            self.record_attribute(key);
         }
         Ok(())
     }
     fn flag(&mut self, key: &str, v: bool) {
-        write!(self.out, " {key}=\"{v}\"").unwrap();
+        self.attr(key, if v { "true" } else { "false" });
     }
     fn list<T>(
         &mut self,
@@ -397,7 +442,9 @@ impl Xml {
                 meta.start_math(self, tag)?;
                 self.content();
             } else {
-                writeln!(self.out, "<{tag}>").unwrap();
+                self.open(tag);
+                self.content();
+                self.newline();
             }
             for item in items {
                 emit(self, item)?;
@@ -432,7 +479,7 @@ impl Xml {
             });
         } else if let Some(scope) = &self.scope {
             self.out
-                .push_str(&scope.mathml(input, locals, params, self.version)?);
+                .push_str(&scope().mathml(input, locals, params, self.version)?);
         } else {
             // Bound recursion both in the infix parser and when walking left-deep trees.
             if input.len() > 16384 || input.matches(['(', '+', '-', '*', '/', '^']).count() > 64 {
@@ -451,6 +498,9 @@ impl Xml {
                 };
             }
             self.out.push_str(&math::to_mathml(&node));
+        }
+        if let Some(index) = &mut self.index {
+            index.content(&self.out);
         }
         Ok(())
     }
@@ -647,53 +697,62 @@ pub(crate) fn prepare(model: &Model) -> Result<crate::Document> {
         .filter_map(|r| r.equation.as_deref())
         .map(equation::parse)
         .collect::<Result<Vec<_>>>()?;
-    let scope = if model.level3_formulas {
-        let mut symbols = Vec::new();
-        symbols.extend(model.compartments.iter().map(|s| s.id.clone()));
-        symbols.extend(model.parameters.iter().map(|s| s.id.clone()));
-        symbols.extend(model.species.iter().map(|s| s.id.clone()));
-        for r in &model.reactions {
-            symbols.push(r.id.clone());
-            symbols.extend(
-                r.reactants
-                    .iter()
-                    .chain(&r.products)
-                    .filter_map(|s| s.id.clone()),
-            );
-        }
-        for eq in &parsed {
-            symbols.extend(
-                eq.reactants
-                    .iter()
-                    .chain(&eq.products)
-                    .filter_map(|s| s.id.clone()),
-            );
-        }
-        Some(Scope::from_names(
-            symbols,
-            model.functions.iter().map(|f| f.id.clone()),
-        ))
-    } else {
-        None
+    // Parsed formulas already carry MathML. Build the infix name scope only
+    // if a caller actually supplies a formula in text notation.
+    let scope = std::cell::OnceCell::new();
+    let infix_scope = || {
+        scope.get_or_init(|| {
+            let mut symbols = Vec::new();
+            symbols.extend(model.compartments.iter().map(|s| s.id.clone()));
+            symbols.extend(model.parameters.iter().map(|s| s.id.clone()));
+            symbols.extend(model.species.iter().map(|s| s.id.clone()));
+            for r in &model.reactions {
+                symbols.push(r.id.clone());
+                symbols.extend(
+                    r.reactants
+                        .iter()
+                        .chain(&r.products)
+                        .filter_map(|s| s.id.clone()),
+                );
+            }
+            for eq in &parsed {
+                symbols.extend(
+                    eq.reactants
+                        .iter()
+                        .chain(&eq.products)
+                        .filter_map(|s| s.id.clone()),
+                );
+            }
+            Scope::from_names(symbols, model.functions.iter().map(|f| f.id.clone()))
+        })
     };
     let mut x = Xml {
         fragments: Vec::new(),
         version: v,
-        scope,
+        scope: if model.level3_formulas {
+            Some(&infix_scope)
+        } else {
+            None
+        },
+        index: model
+            .packages
+            .is_empty()
+            .then(roxmltree::Generated::default),
         packages: model.packages.clone(),
         pending: None,
         suffixes: Vec::new(),
-        out: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".into(),
+        out: DECLARATION.into(),
     };
     x.open_math("sbml", &model.document)?;
-    write!(
-        x.out,
-        r#" xmlns="http://www.sbml.org/sbml/level3/version{v}/core" level="3" version="{v}""#
-    )
-    .unwrap();
+    x.attr(
+        "xmlns",
+        &format!("http://www.sbml.org/sbml/level3/version{v}/core"),
+    );
+    x.attr("level", "3");
+    x.attr("version", if v == 1 { "1" } else { "2" });
     extensions::declarations(&model.packages, model.qual_optional, &mut x.out)?;
     x.content();
-    x.out.push('\n');
+    x.newline();
     if model.document_notes.is_some()
         && model
             .document
@@ -709,6 +768,9 @@ pub(crate) fn prepare(model: &Model) -> Result<crate::Document> {
         let body = notes.trim();
         fragment(body, "http://www.w3.org/1999/xhtml", "body")?;
         writeln!(x.out, "<notes>{body}</notes>").unwrap();
+        if let Some(index) = &mut x.index {
+            index.content(&x.out);
+        }
     }
     model.start(&mut x, "model")?;
     x.sid("timeUnits", model.time_units.as_ref())?;
@@ -872,6 +934,9 @@ pub(crate) fn prepare(model: &Model) -> Result<crate::Document> {
                     .push_str("<message><p xmlns=\"http://www.w3.org/1999/xhtml\">");
                 x.escape(message);
                 x.out.push_str("</p></message>");
+                if let Some(index) = &mut x.index {
+                    index.content(&x.out);
+                }
             }
             x.close("constraint");
             Ok(())
@@ -892,7 +957,10 @@ pub(crate) fn prepare(model: &Model) -> Result<crate::Document> {
     )?;
     x.close("model");
     x.close("sbml");
-    let doc = crate::Document::parse(x.out)?;
+    let doc = match x.index {
+        Some(index) => crate::Document::generated(x.out, DECLARATION.len(), index)?,
+        None => crate::Document::parse(x.out)?,
+    };
     check_fragments(&doc, &x.fragments)?;
     Ok(doc)
 }
