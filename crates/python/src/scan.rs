@@ -393,8 +393,7 @@ impl ScanPlanner {
                     error.inner()
                 )))
             })?;
-        let description = model.map(|model| model.model.description().clone());
-        let mut descriptions = Vec::new();
+        let mut loaded = Vec::new();
         if let Some(models) = models {
             for (key, model) in models.iter() {
                 let key: String = key.extract().map_err(|_| {
@@ -403,11 +402,15 @@ impl ScanPlanner {
                 let model = model.cast::<LoadedModel>().map_err(|_| {
                     PyTypeError::new_err(format!("the model '{key}' is no LoadedModel"))
                 })?;
-                descriptions.push((key, model.get().model.description().clone()));
+                loaded.push((key, model.clone()));
             }
         }
+        let models = loaded
+            .iter()
+            .map(|(key, model)| (key.clone(), model.get()))
+            .collect();
         let scan = py
-            .detach(|| Scan::open_with_models(request, description, descriptions))
+            .detach(|| Scan::open_from_models(request, model, models))
             .map_err(scan_error)?;
         Ok(ScanPlanner {
             scan: Mutex::new(Some(scan)),

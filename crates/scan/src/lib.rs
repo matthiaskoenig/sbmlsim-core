@@ -225,6 +225,30 @@ pub struct Scan {
     failed: Option<ScanError>,
 }
 
+/// A source of model metadata for planning. A host that keeps a model loaded can
+/// share the immutable part of its [`ModelInfo`] across scans.
+pub trait ScanModel {
+    /// The description used for request validation.
+    fn description(&self) -> &ModelDescription;
+
+    /// A planner view of the same model, before any request-specific units.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`ModelInfo::new`] for an incompatible description.
+    fn model_info(&self) -> Result<ModelInfo, ScanError>;
+}
+
+impl ScanModel for ModelDescription {
+    fn description(&self) -> &ModelDescription {
+        self
+    }
+
+    fn model_info(&self) -> Result<ModelInfo, ScanError> {
+        ModelInfo::new(self)
+    }
+}
+
 impl Scan {
     /// Plans a scan of a model, the model of the run: [`Scan::open_with_models`] without a
     /// dimension of models.
@@ -258,6 +282,19 @@ impl Scan {
         description: Option<ModelDescription>,
         models: Vec<(String, ModelDescription)>,
     ) -> Result<Scan, ScanError> {
+        Self::open_from_models(request, description, models)
+    }
+
+    /// Like [`Self::open_with_models`] with model metadata supplied by the host.
+    ///
+    /// # Errors
+    ///
+    /// The same request, model and planning errors as [`Self::open_with_models`].
+    pub fn open_from_models<M: ScanModel>(
+        request: ScanRequest,
+        description: Option<M>,
+        models: Vec<(String, M)>,
+    ) -> Result<Scan, ScanError> {
         if request.contract != SCAN_CONTRACT {
             return Err(ScanError::request(format!(
                 "The contract of the request is '{}', not '{SCAN_CONTRACT}'.",
@@ -268,6 +305,7 @@ impl Scan {
             for desc in description
                 .iter()
                 .chain(models.iter().map(|(_, desc)| desc))
+                .map(ScanModel::description)
             {
                 if !desc.draws.is_empty() {
                     return Err(ScanError::request(format!(
@@ -992,19 +1030,19 @@ pub(crate) fn changes_of(
 /// not the ones of the dimension; settings (the keys of `model_settings`) or changes of a model
 /// which is none of the dimension; changes of the model of the run (`changes`) with a
 /// dimension of models, which replaces it.
-pub(crate) fn resolve_models(
+pub(crate) fn resolve_models<M: ScanModel>(
     scan: &ScanDefinition,
     model_settings: &[&str],
     changes: &Ordered<Value>,
     model_changes: &Ordered<Ordered<Value>>,
-    description: Option<ModelDescription>,
-    mut models: Vec<(String, ModelDescription)>,
+    description: Option<M>,
+    mut models: Vec<(String, M)>,
 ) -> Result<Models, ScanError> {
     let dimension = scan
         .dimensions
         .iter()
         .find(|d| d.kind == DimensionKind::Models);
-    let given = |models: &[(String, ModelDescription)]| -> Vec<String> {
+    let given = |models: &[(String, M)]| -> Vec<String> {
         models.iter().map(|(key, _)| key.clone()).collect()
     };
     let resolved = match dimension {
@@ -1021,7 +1059,7 @@ pub(crate) fn resolve_models(
                 ));
             };
             (
-                vec![ModelInfo::new(&description)?],
+                vec![description.model_info()?],
                 vec![None],
                 vec![String::new()],
             )
@@ -1046,7 +1084,7 @@ pub(crate) fn resolve_models(
             let mut infos = Vec::with_capacity(wanted.len());
             for key in &wanted {
                 if let Some(k) = models.iter().position(|(k, _)| k == key) {
-                    infos.push(ModelInfo::new(&models.swap_remove(k).1)?);
+                    infos.push(models.swap_remove(k).1.model_info()?);
                 }
             }
             if infos.len() != wanted.len() || !models.is_empty() {
