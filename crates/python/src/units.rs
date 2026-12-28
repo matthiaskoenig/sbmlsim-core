@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use numpy::PyArray1;
+use numpy::{PyArray1, PyReadonlyArray1};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use sbmlsim_units::Registry;
@@ -64,6 +65,37 @@ impl UnitRegistry {
             .convert(&mut values, from_, to)
             .map_err(unit_error)?;
         Ok(PyArray1::from_vec(py, values))
+    }
+
+    /// Convert consecutive slices of a contiguous float64 buffer in one call.
+    /// The input stays unchanged if a later group has incompatible units.
+    fn convert_groups<'py>(
+        &self,
+        py: Python<'py>,
+        values: PyReadonlyArray1<'py, f64>,
+        offsets: Vec<usize>,
+        conversions: Vec<(String, String)>,
+    ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        let input = values.as_slice()?;
+        if offsets.len() != conversions.len() + 1
+            || offsets.first() != Some(&0)
+            || offsets.last() != Some(&input.len())
+            || !offsets.is_sorted()
+        {
+            return Err(PyValueError::new_err(
+                "offsets must delimit one slice per conversion, from 0 to the length of values in nondecreasing order",
+            ));
+        }
+        let mut output = input.to_vec();
+        py.detach(|| {
+            for (bounds, (from, to)) in offsets.windows(2).zip(&conversions) {
+                self.registry
+                    .convert(&mut output[bounds[0]..bounds[1]], from, to)?;
+            }
+            Ok::<_, sbmlsim_units::UnitError>(())
+        })
+        .map_err(unit_error)?;
+        Ok(PyArray1::from_vec(py, output))
     }
 
     /// Defines a unit by an expression of the units of the registry.
