@@ -170,6 +170,8 @@ let chains = sampler.chains(); // the samples, the acceptance and the diagnostic
 
 A host which has the gradient of its log density samples with the No-U-Turn sampler the same way: `NutsSampler` of `sbmlsim_mcmc::nuts` asks for a batch of points and is told `Some(Gradient { density, gradient })` of every one, `None` where there is none.
 
+The sampling of a document is `analyses::posterior_sample` of `sbmlsim-fitproblem` on a source which answers every evaluation (`native::Engines`), and `analyses::Sampling` for a host which tells its evaluations: `Sampling::advance` runs to the next evaluation the source misses and goes on from there at its next call, which `AnalysisAsking` drives for a page.
+
 `sampler.stop()` ends a sampling at its next ask with the samples so far, and `sbmlsim_mcmc::diagnostics` has the Geweke test, the autocorrelation times and the effective sample sizes for chains of any origin.
 
 ## In a page
