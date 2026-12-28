@@ -79,7 +79,7 @@ pub use execution::{DEFAULT_EXECUTION_TIMEOUT, ExecutionClock};
 #[cfg(feature = "native")]
 pub use native::NativeInstance;
 #[cfg(feature = "native")]
-pub use sbmlsim_engine::{Readout, StepStats};
+pub use sbmlsim_engine::{EquilibrationBatch, Readout, StepStats};
 #[cfg(feature = "native")]
 pub use stepper::NativeStepper;
 

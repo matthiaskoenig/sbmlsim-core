@@ -327,17 +327,60 @@ pub(crate) struct Times<'a> {
     pub changes: &'a [f64],
 }
 
-/// Evaluates a part of a formula at one point.
-pub(crate) fn evaluate_part(
+/// A symbol resolved once when the graph is compiled. Reduction results
+/// are local to the formula. Missing inputs retain the named diagnostic.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Input {
+    Point(usize),
+    Reduction(usize),
+    Missing,
+}
+
+impl Input {
+    pub fn get<'a>(self, values: &'a [Option<Val>], reductions: &'a [Val]) -> Option<&'a Val> {
+        match self {
+            Self::Point(slot) => values[slot].as_ref(),
+            Self::Reduction(slot) => reductions.get(slot),
+            Self::Missing => None,
+        }
+    }
+}
+
+impl Reduced {
+    /// Bind in evaluation order, including nested reductions and the time of an `at`.
+    pub fn bind(&self, slot: impl Fn(&str) -> Input) -> Vec<Input> {
+        self.reductions
+            .iter()
+            .flat_map(|r| &r.arguments)
+            .chain(std::iter::once(&self.outer))
+            .flat_map(|part| part.symbols())
+            .map(|symbol| {
+                if Self::placeholder(symbol) {
+                    self.reductions
+                        .iter()
+                        .position(|r| &r.symbol == symbol)
+                        .map_or(Input::Missing, Input::Reduction)
+                } else {
+                    slot(symbol)
+                }
+            })
+            .collect()
+    }
+}
+
+/// Evaluates a part of a formula at one point, borrowing all its input columns.
+fn evaluate_part(
     part: &CompiledFormula,
-    scope: &dyn Fn(&str) -> Option<Val>,
+    inputs: &[Input],
+    point: &[Option<Val>],
+    reductions: &[Val],
     times: &Times<'_>,
     formula: &str,
 ) -> Result<Val, String> {
-    let mut values = Vec::with_capacity(part.symbols().len());
+    let mut values = Vec::with_capacity(inputs.len());
     let mut missing = Vec::new();
-    for symbol in part.symbols() {
-        match scope(symbol) {
+    for (&input, symbol) in inputs.iter().zip(part.symbols()) {
+        match input.get(point, reductions) {
             Some(value) => values.push(value),
             None => missing.push(symbol.clone()),
         }
@@ -366,32 +409,25 @@ pub(crate) fn evaluate_part(
 }
 
 /// Evaluates a formula with its reductions at one point, sbmlsim's `evaluate_reduced`.
-pub(crate) fn evaluate<'a>(
+pub(crate) fn evaluate(
     reduced: &Reduced,
-    scope: &dyn Fn(&str) -> Option<&'a Val>,
+    mut inputs: &[Input],
+    point: &[Option<Val>],
     times: &Times<'_>,
 ) -> Result<Val, String> {
-    let mut placeholders: Vec<(String, Val)> = Vec::new();
+    let mut results = Vec::with_capacity(reduced.reductions.len());
     for reduction in &reduced.reductions {
-        let lookup = |name: &str| {
-            placeholders
-                .iter()
-                .find(|(s, _)| s == name)
-                .map(|(_, v)| v.clone())
-                .or_else(|| scope(name).cloned())
-        };
-        // A reduction of a single selection can read its column directly. Do
-        // not clone the trajectory and evaluate an identity at every time.
         let arg = &reduction.arguments[0];
+        let (sources, rest) = inputs.split_at(arg.symbols().len());
+        inputs = rest;
         let computed;
         let x = if let Node::Symbol(_) = arg.node()
-            && let [symbol] = arg.symbols()
-            && !Reduced::placeholder(symbol)
-            && let Some(values) = scope(symbol)
+            && let [source] = sources
+            && let Some(values) = source.get(point, &results)
         {
             values
         } else {
-            computed = evaluate_part(arg, &lookup, times, &reduced.formula)?;
+            computed = evaluate_part(arg, sources, point, &results, times, &reduced.formula)?;
             &computed
         };
         let value = match reduction.function {
@@ -402,21 +438,24 @@ pub(crate) fn evaluate<'a>(
             | Function::MinFromZero => from_zero(reduction.function, x, times)?,
             Function::Mean => mean(x, times),
             Function::At => {
-                let when =
-                    evaluate_part(&reduction.arguments[1], &lookup, times, &reduced.formula)?;
+                let when = &reduction.arguments[1];
+                let (sources, rest) = inputs.split_at(when.symbols().len());
+                inputs = rest;
+                let when = evaluate_part(when, sources, point, &results, times, &reduced.formula)?;
                 at(x, &when, times)
             }
         };
-        placeholders.push((reduction.symbol.clone(), value));
+        results.push(value);
     }
-    let lookup = |name: &str| {
-        placeholders
-            .iter()
-            .find(|(s, _)| s == name)
-            .map(|(_, v)| v.clone())
-            .or_else(|| scope(name).cloned())
-    };
-    evaluate_part(&reduced.outer, &lookup, times, &reduced.formula)
+    debug_assert_eq!(inputs.len(), reduced.outer.symbols().len());
+    evaluate_part(
+        &reduced.outer,
+        inputs,
+        point,
+        &results,
+        times,
+        &reduced.formula,
+    )
 }
 
 /// Whether a value is constant in time, a number or a value of one row: a reduction returns it
@@ -496,6 +535,45 @@ fn at(x: &Val, when: &Val, times: &Times<'_>) -> Val {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evaluate<'a>(
+        reduced: &Reduced,
+        scope: &dyn Fn(&str) -> Option<&'a Val>,
+        times: &Times<'_>,
+    ) -> Result<Val, String> {
+        let names = reduced.symbols();
+        let point: Vec<_> = names.iter().map(|s| scope(s).cloned()).collect();
+        let inputs = reduced.bind(|s| Input::Point(names.iter().position(|n| n == s).unwrap()));
+        super::evaluate(reduced, &inputs, &point, times)
+    }
+
+    #[test]
+    fn indexed_inputs_distinguish_nested_reductions_and_missing_columns() {
+        let times = Times {
+            time: &[0., 1., 2.],
+            tolerance: 1e-9,
+            changes: &[],
+        };
+        let reduced = Reduced::new("max(x - min(y)) + at(x, t0)").unwrap();
+        let inputs = reduced.bind(|s| match s {
+            "x" => Input::Point(1),
+            "y" => Input::Point(2),
+            "t0" => Input::Point(0),
+            _ => panic!("unexpected symbol {s}"),
+        });
+        let mut point = [
+            Some(Val::Scalar(1.)),
+            Some(Val::Series(vec![3., 4., 5.])),
+            Some(Val::Series(vec![2., 1., 3.])),
+        ];
+        assert_eq!(
+            super::evaluate(&reduced, &inputs, &point, &times).unwrap(),
+            Val::Scalar(8.)
+        );
+        point[2] = None;
+        let error = super::evaluate(&reduced, &inputs, &point, &times).unwrap_err();
+        assert!(error.contains("reads ['y']"), "{error}");
+    }
 
     #[test]
     fn reductions_are_replaced_inner_first() {

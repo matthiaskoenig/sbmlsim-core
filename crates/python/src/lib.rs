@@ -156,6 +156,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         fitproblem::fitproblem_document_problem,
         m
     )?)?;
+    m.add_class::<scan::EquilibrationBatch>()?;
     m.add_class::<scan::ScanPlanner>()?;
     m.add_function(wrap_pyfunction!(scan::compile_plans, m)?)?;
     m.add("REFERENCES_CONTRACT", sbmlsim_scan::REFERENCES_CONTRACT)?;

@@ -89,24 +89,149 @@ pub fn group_means(
         statistics.resize(statistics_count, f64::NAN);
         return Ok((statistics, groups));
     }
-    // the members of a group after the ones of the group before, drawn as the group is summed
+    sample(&finite, size, groups, geometric, seed, |row| {
+        statistics.extend_from_slice(row)
+    });
+    Ok((statistics, groups))
+}
+
+// Draw the members in group order once for all measurements. Moving the log
+// outside the sampling loop keeps the summation order and its exact bits.
+fn sample(
+    finite: &[&[f64]],
+    size: usize,
+    groups: usize,
+    geometric: bool,
+    seed: u64,
+    mut emit: impl FnMut(&[f64]),
+) {
+    let points = finite[0].len();
+    let logs: Vec<f64> = if geometric {
+        finite
+            .iter()
+            .flat_map(|row| row.iter().map(|&x| libm::log(x)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut stream = Stream::new(seed);
     let mut sums = vec![0.0; points];
     for _ in 0..groups {
-        // the sums along the members, in their order, divided by their number
         sums.fill(0.0);
         for _ in 0..size {
-            let member = finite[stream.below(finite.len())];
+            let at = stream.below(finite.len());
+            let member = if geometric {
+                &logs[at * points..(at + 1) * points]
+            } else {
+                finite[at]
+            };
             for (sum, &x) in sums.iter_mut().zip(member) {
-                *sum += if geometric { libm::log(x) } else { x };
+                *sum += x;
             }
         }
-        statistics.extend(sums.iter().map(|sum| {
-            let mean = sum / size as f64;
-            if geometric { libm::exp(mean) } else { mean }
-        }));
+        for sum in &mut sums {
+            let mean = *sum / size as f64;
+            *sum = if geometric { libm::exp(mean) } else { mean };
+        }
+        emit(&sums);
     }
-    Ok((statistics, groups))
+}
+
+/// Pool virtual groups by measurement across studies with independent seeds.
+/// Each study provides a subject-major array of `width` measurements per row.
+/// Only the selected points determine subject eligibility. Return one band
+/// and its finite sample count for each selected point in the given order.
+///
+/// # Errors
+///
+/// Invalid shapes, indices, group sizes, quantiles or oversized arrays.
+pub fn pooled_bands<'a>(
+    studies: impl IntoIterator<Item = (&'a [f64], u64)>,
+    width: usize,
+    points: &[usize],
+    size: usize,
+    groups: usize,
+    geometric: bool,
+    qs: &[f64],
+) -> Result<Vec<(Vec<f64>, usize)>> {
+    if width == 0 || size == 0 || points.iter().any(|&p| p >= width) {
+        return Err(StatsError::value(
+            "Invalid group size or measurement index.".to_owned(),
+        ));
+    }
+    if points.is_empty() {
+        return Ok(Vec::new());
+    }
+    let full = points.iter().copied().eq(0..width);
+    let mut columns = filled(points.len(), Vec::<f64>::new())?;
+    for (values, seed) in studies {
+        if !values.len().is_multiple_of(width) {
+            return Err(StatsError::value("Incomplete subject row.".to_owned()));
+        }
+        let mut selected;
+        let data = if full {
+            values
+        } else {
+            selected = buffer(array_len::<f64>(&[values.len() / width, points.len()])?)?;
+            for row in values.chunks_exact(width) {
+                selected.extend(points.iter().map(|&j| row[j]));
+            }
+            &selected
+        };
+        let finite: Vec<_> = data
+            .chunks_exact(points.len())
+            .filter(|row| row.iter().all(|v| v.is_finite()))
+            .collect();
+        if finite.is_empty() {
+            continue;
+        }
+        let count = if size == 1 { finite.len() } else { groups };
+        if size > 1 {
+            array_len::<i64>(&[groups, size])?;
+        }
+        array_len::<f64>(&[points.len(), count])?;
+        for column in &mut columns {
+            column
+                .try_reserve(count)
+                .map_err(|_| crate::size::too_big())?;
+        }
+        let mut emit = |row: &[f64]| {
+            for (column, &x) in columns.iter_mut().zip(row) {
+                if x.is_finite() {
+                    column.push(x);
+                }
+            }
+        };
+        if size == 1 {
+            for row in finite {
+                emit(row);
+            }
+        } else {
+            sample(&finite, size, groups, geometric, seed, emit);
+        }
+    }
+    columns
+        .into_iter()
+        .map(|mut column| {
+            let mut band = filled(qs.len(), f64::NAN)?;
+            quantiles(&mut column, qs, &mut band)?;
+            Ok((band, column.len()))
+        })
+        .collect()
+}
+
+fn quantiles(column: &mut [f64], qs: &[f64], out: &mut [f64]) -> Result<()> {
+    if column.is_empty() {
+        return Ok(());
+    }
+    if !qs.iter().all(|q| (0.0..=1.0).contains(q)) {
+        return Err(StatsError::value(QUANTILES_RANGE.to_owned()));
+    }
+    column.sort_by(f64::total_cmp);
+    for (band, &q) in out.iter_mut().zip(qs) {
+        *band = numpy_quantile_sorted(column, q);
+    }
+    Ok(())
 }
 
 /// The bands of a distribution at every data point, the quantiles of `predictive_check`.
@@ -136,16 +261,11 @@ pub fn bands(distribution: &[f64], rows: usize, cols: usize, qs: &[f64]) -> Resu
             .map(|i| distribution[i * cols + j])
             .filter(|v| v.is_finite())
             .collect();
-        if column.is_empty() {
-            continue;
-        }
-        if !qs.iter().all(|q| (0.0..=1.0).contains(q)) {
-            return Err(StatsError::value(QUANTILES_RANGE.to_owned()));
-        }
-        column.sort_by(f64::total_cmp);
-        for (band, &q) in bands[j * qs.len()..(j + 1) * qs.len()].iter_mut().zip(qs) {
-            *band = numpy_quantile_sorted(&column, q);
-        }
+        quantiles(
+            &mut column,
+            qs,
+            &mut bands[j * qs.len()..(j + 1) * qs.len()],
+        )?;
     }
     Ok(bands)
 }

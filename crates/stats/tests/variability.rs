@@ -275,3 +275,65 @@ fn bands_too_many_to_hold_are_refused_not_wrapped() {
     let error = variability::bands(&[], 0, usize::MAX / 8, &[0.05, 0.95]).unwrap_err();
     assert_eq!(error.message, ARRAY_TOO_BIG);
 }
+
+#[test]
+fn pooled_columns_match_the_row_major_reference_with_missing_subjects() {
+    let mut values = predictions(13, 5);
+    values[1] = f64::NAN;
+    values[9] = f64::INFINITY;
+    values[15] = 0.0;
+    values[25] = -1.;
+    let qs = [0.05, 0.5, 0.95];
+    for points in [&[0, 1, 2, 3, 4][..], &[4, 0, 3][..]] {
+        let selected: Vec<_> = values
+            .chunks_exact(5)
+            .flat_map(|row| points.iter().map(|&j| row[j]))
+            .collect();
+        for geometric in [true, false] {
+            for size in [1, 4] {
+                let seeds = [23, 55, 81];
+                let pooled = variability::pooled_bands(
+                    seeds.map(|s| (values.as_slice(), s)),
+                    5,
+                    points,
+                    size,
+                    125,
+                    geometric,
+                    &qs,
+                )
+                .unwrap();
+                let mut reference = Vec::new();
+                for seed in seeds {
+                    let (rows, _) = variability::group_means(
+                        &selected,
+                        13,
+                        points.len(),
+                        size,
+                        125,
+                        geometric,
+                        seed,
+                    )
+                    .unwrap();
+                    reference.extend(rows);
+                }
+                let width = points.len();
+                let expected =
+                    variability::bands(&reference, reference.len() / width, width, &qs).unwrap();
+                for (j, (band, count)) in pooled.iter().enumerate() {
+                    assert_eq!(
+                        *count,
+                        reference
+                            .chunks_exact(width)
+                            .filter(|row| row[j].is_finite())
+                            .count()
+                    );
+                    assert!(
+                        band.iter()
+                            .zip(&expected[j * 3..])
+                            .all(|(a, b)| a.to_bits() == b.to_bits())
+                    );
+                }
+            }
+        }
+    }
+}

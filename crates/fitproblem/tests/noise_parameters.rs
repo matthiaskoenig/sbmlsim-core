@@ -262,6 +262,84 @@ fn an_unrecognized_scale_keeps_independent_integrations() {
     );
 }
 
+/// Compare with the raw fit request, whose solver has no proof that an
+/// estimated scale is independent. Include a rejected step and several
+/// starts so neither failed trials nor data from another run can leak.
+fn compare_trial_solves(document: FitProblem, models: Vec<ModelInput>, reuse: bool) {
+    let fit: FitOptions = serde_json::from_value(json!({"seed": 7, "size": 3})).unwrap();
+    let built = build_with(
+        &document,
+        &models,
+        &Options {
+            fit: Some(fit),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let analyses = Analyses::new(&document, &built).unwrap();
+    let models = loaded(&built.cost);
+    let mut engines = Engines::new(&analyses, models.clone(), None, Some(2), None);
+    let stop = sbmlsim_fit::Stop::new();
+    let reference = sbmlsim_fit::fit_reporting_models_hosted(
+        &built.cost.request,
+        models.clone(),
+        Some(2),
+        &stop,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let fit = fit_document(
+        &analyses,
+        &mut engines,
+        models,
+        Some(2),
+        &stop,
+        None,
+        None,
+        None,
+    )
+    .unwrap()
+    .fit;
+    assert_eq!(fit.residuals, reference.residuals);
+    assert_eq!(fit.runs.len(), 3);
+    for (run, original) in fit.runs.iter().zip(&reference.runs) {
+        assert_eq!(run.values, original.values);
+        assert_eq!(run.cost.to_bits(), original.cost.to_bits());
+        assert_eq!(run.jacobians, original.jacobians);
+        assert_eq!(run.evaluations, original.evaluations);
+        assert_eq!(run.status, original.status);
+    }
+    let jacobians = fit.runs.iter().map(|run| run.jacobians).sum::<u64>();
+    assert!(jacobians > 3);
+    if reuse {
+        assert!(fit.runs.iter().any(|run| run.evaluations > run.jacobians));
+        // Exactly one solve saved on every Jacobian, including the first
+        // combined batch and every subsequent accepted trial.
+        assert_eq!(
+            fit.simulations + jacobians * built.cost.request.conditions.len() as u64,
+            reference.simulations
+        );
+    } else {
+        assert_eq!(fit.simulations, reference.simulations);
+    }
+}
+
+#[test]
+fn trf_reuses_only_an_accepted_trials_observations() {
+    let (problem, models) = document();
+    compare_trial_solves(problem, models, true);
+}
+
+#[test]
+fn trf_falls_back_when_the_scale_cannot_be_proven_static() {
+    let (problem, models) = document_with(|doc| {
+        doc["mappings"][0]["noise"]["formula"] = json!("sqrt(sd^2 + exp(sigma_s)^2)");
+    });
+    compare_trial_solves(problem, models, false);
+}
+
 #[test]
 fn a_fit_recovers_the_shared_noise_of_synthetic_data() {
     let (document, models) = document();

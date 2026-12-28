@@ -13,6 +13,7 @@
 //! its own evaluation fails, as in sbmlsim, which evaluates a chunk point by point after a
 //! failure.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use sbmlsim_units::Registry;
@@ -22,7 +23,7 @@ use crate::error::ScanError;
 use crate::model::ModelInfo;
 use crate::pk::{self, DoseSpec, KernelUnit, PkNode, PkPoint};
 use crate::plan::{Plan, time_tolerance};
-use crate::reduce::{self, Reduced, Times, Val};
+use crate::reduce::{self, Input, Reduced, Times, Val};
 use crate::request::{Dose, Observable};
 use crate::text;
 use sbmlsim_abi::{HostObservables, HostObserved, HostPoint};
@@ -60,11 +61,84 @@ pub(crate) enum Node {
     Pk(Box<PkNode>),
 }
 
+/// A node reads indexed inputs and writes one value or a contiguous
+/// range of PK parameters starting at `output`.
+#[derive(Debug, Clone)]
+struct NodeSlots {
+    inputs: Vec<Input>,
+    output: usize,
+}
+
+/// Selections occupy the first slots in request order. The remaining
+/// slots follow the dependency order of the pruned graph.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Slots {
+    pub count: usize,
+    nodes: Vec<NodeSlots>,
+    pub timecourses: Vec<usize>,
+    pub scalars: Vec<usize>,
+}
+
+impl Slots {
+    fn new(
+        nodes: &[Node],
+        selections: &[String],
+        keep: &[String],
+        kinds: &HashMap<String, Kind>,
+    ) -> Self {
+        let mut slots: HashMap<String, usize> = selections
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, name)| (name, index))
+            .collect();
+        let mut count = selections.len();
+        let mut bindings = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let read = |s: &str| slots.get(s).copied().map_or(Input::Missing, Input::Point);
+            let inputs = match node {
+                Node::Formula { reduced, .. } => reduced.bind(read),
+                Node::Custom { symbols, .. } => symbols.iter().map(|name| read(name)).collect(),
+                Node::Pk(pk) => vec![read(&pk.selection)],
+            };
+            bindings.push(NodeSlots {
+                inputs,
+                output: count,
+            });
+            match node {
+                Node::Formula { id, .. } | Node::Custom { id, .. } => {
+                    slots.insert(id.clone(), count);
+                    count += 1;
+                }
+                Node::Pk(pk) => {
+                    for parameter in &pk.parameters {
+                        slots.insert(pk.output(parameter), count);
+                        count += 1;
+                    }
+                }
+            }
+        }
+        let kept = |kind| {
+            keep.iter()
+                .filter(|name| kinds[*name] == kind)
+                .map(|name| slots[name])
+                .collect()
+        };
+        Self {
+            count,
+            nodes: bindings,
+            timecourses: kept(Kind::Timecourse),
+            scalars: kept(Kind::Scalar),
+        }
+    }
+}
+
 /// The observables of a run, see the module.
 #[derive(Debug, Clone)]
 pub(crate) struct Graph {
     /// The observables the kept ones need, in the order of what they read.
     pub nodes: Vec<Node>,
+    pub slots: Slots,
     /// The selections the requests select, without `time`.
     pub selections: Vec<String>,
     /// The kind of every symbol and output.
@@ -137,6 +211,7 @@ fn identity(selections: &[String], model: &ModelInfo) -> Graph {
     }
     Graph {
         nodes: Vec::new(),
+        slots: Slots::default(),
         selections: names.clone(),
         kinds,
         units,
@@ -436,8 +511,10 @@ pub(crate) fn compile(
         .collect();
     let mut used: Vec<&String> = needed.iter().flat_map(|n| read[n].iter()).collect();
     used.extend(kept_selections.iter());
-    let selections = resolved.into_iter().filter(|s| used.contains(&s)).collect();
+    let selections: Vec<_> = resolved.into_iter().filter(|s| used.contains(&s)).collect();
+    let slots = Slots::new(&nodes, &selections, &kept, &kinds);
     Ok(Graph {
+        slots,
         nodes,
         selections,
         kinds,
@@ -726,7 +803,7 @@ pub(crate) struct PointRun {
     /// The time of every output row, in the time of the result.
     pub time: Vec<f64>,
     /// The selections and the outputs evaluated so far.
-    pub values: HashMap<String, Val>,
+    pub values: Vec<Option<Val>>,
     /// The failure of the point, which ends its evaluation.
     pub failed: Option<String>,
 }
@@ -780,6 +857,7 @@ impl Observation {
     /// [`Observation::question`]) or every node is evaluated; whether it is done.
     pub fn advance(&mut self, graph: &Graph) -> bool {
         while self.next < graph.nodes.len() {
+            let slots = &graph.slots.nodes[self.next];
             match &graph.nodes[self.next] {
                 Node::Formula {
                     id,
@@ -788,9 +866,9 @@ impl Observation {
                     factor,
                 } => {
                     for point in self.points.iter_mut().filter(|p| p.failed.is_none()) {
-                        match formula(point, reduced, *kind, *factor) {
+                        match formula(point, reduced, &slots.inputs, *kind, *factor) {
                             Ok(value) => {
-                                point.values.insert(id.clone(), value);
+                                point.values[slots.output] = Some(value);
                             }
                             Err(err) => {
                                 point.failed = Some(format!(
@@ -802,7 +880,7 @@ impl Observation {
                     self.next += 1;
                 }
                 Node::Pk(node) => {
-                    self.analyse(node);
+                    self.analyse(node, slots);
                     self.next += 1;
                 }
                 Node::Custom { .. } => {
@@ -831,11 +909,11 @@ impl Observation {
     /// The question of the host for custom nodes.
     fn question_of(&self, graph: &Graph, batch: &[usize]) -> HostObservables {
         let mut observables = Vec::new();
-        let mut symbols: Vec<&String> = Vec::new();
+        let mut symbols: Vec<(&String, Input)> = Vec::new();
         for &k in batch {
             if let Node::Custom { id, symbols: s, .. } = &graph.nodes[k] {
                 observables.push(id.clone());
-                symbols.extend(s.iter());
+                symbols.extend(s.iter().zip(graph.slots.nodes[k].inputs.iter().copied()));
             }
         }
         let points = self
@@ -848,13 +926,13 @@ impl Observation {
                     .collect();
                 let columns: BTreeMap<String, Vec<f64>> = symbols
                     .iter()
-                    .map(|s| {
-                        let values = match p.values.get(*s) {
+                    .map(|&(s, input)| {
+                        let values = match input.get(&p.values, &[]) {
                             Some(Val::Scalar(x)) => vec![*x],
                             Some(Val::Series(xs)) => rows.iter().map(|&r| xs[r]).collect(),
                             None => Vec::new(),
                         };
-                        ((*s).clone(), values)
+                        (s.clone(), values)
                     })
                     .collect();
                 HostPoint {
@@ -866,8 +944,8 @@ impl Observation {
             .collect();
         let mut scalars: Vec<String> = symbols
             .iter()
-            .filter(|s| graph.kinds.get(**s) == Some(&Kind::Scalar))
-            .map(|s| (*s).clone())
+            .filter(|(s, _)| graph.kinds.get(*s) == Some(&Kind::Scalar))
+            .map(|(s, _)| (*s).clone())
             .collect();
         scalars.sort();
         scalars.dedup();
@@ -908,6 +986,8 @@ impl Observation {
             let Node::Custom { id, kind, .. } = &graph.nodes[node] else {
                 unreachable!("a batch of the host has its observables only")
             };
+            let output = graph.slots.nodes[node].output;
+            let answers = &observed.values[id];
             for (i, &k) in alive.iter().enumerate() {
                 let point = &mut self.points[k];
                 if point.failed.is_some() {
@@ -924,14 +1004,14 @@ impl Observation {
                     point.failed = Some(fail(&error.message));
                     continue;
                 }
-                let values = &observed.values[id][i];
+                let values = &answers[i];
                 let rows: Vec<usize> = (0..point.time.len())
                     .filter(|&r| point.time[r].is_finite())
                     .collect();
                 match kind {
                     Kind::Scalar => {
                         if values.len() == 1 {
-                            point.values.insert(id.clone(), Val::Scalar(values[0]));
+                            point.values[output] = Some(Val::Scalar(values[0]));
                         } else {
                             point.failed = Some(fail(
                                 "TypeError: only length-1 arrays can be converted to Python \
@@ -945,7 +1025,7 @@ impl Observation {
                             for (&r, x) in rows.iter().zip(values) {
                                 series[r] = *x;
                             }
-                            point.values.insert(id.clone(), Val::Series(series));
+                            point.values[output] = Some(Val::Series(series));
                         } else {
                             point.failed = Some(fail(&format!(
                                 "ValueError: the function returned the shape ({},) for {} time \
@@ -962,28 +1042,27 @@ impl Observation {
     }
 
     /// Analyses the points of the chunk with a PK observable.
-    fn analyse(&mut self, node: &PkNode) {
+    fn analyse(&mut self, node: &PkNode, slots: &NodeSlots) {
         let alive: Vec<usize> = (0..self.points.len())
             .filter(|&k| self.points[k].failed.is_none())
             .collect();
-        let series: Vec<Vec<f64>> = alive
+        // A PK selection is a timecourse, checked at graph compilation.
+        // Borrow its column until the batch returns. Only incomplete host
+        // outputs need a synthesized column.
+        let points: Vec<PkPoint<'_>> = alive
             .iter()
             .map(|&k| {
                 let p = &self.points[k];
-                match p.values.get(&node.selection) {
-                    Some(Val::Series(xs)) => xs.clone(),
-                    Some(Val::Scalar(x)) => vec![*x; p.time.len()],
-                    None => vec![f64::NAN; p.time.len()],
+                let values = match slots.inputs[0].get(&p.values, &[]) {
+                    Some(Val::Series(xs)) => Cow::Borrowed(xs.as_slice()),
+                    Some(Val::Scalar(x)) => Cow::Owned(vec![*x; p.time.len()]),
+                    None => Cow::Owned(vec![f64::NAN; p.time.len()]),
+                };
+                PkPoint {
+                    time: &p.time,
+                    values,
+                    plan: &p.plan,
                 }
-            })
-            .collect();
-        let points: Vec<PkPoint<'_>> = alive
-            .iter()
-            .zip(&series)
-            .map(|(&k, values)| PkPoint {
-                time: &self.points[k].time,
-                values,
-                plan: &self.points[k].plan,
             })
             .collect();
         let results = pk::evaluate(node, &points);
@@ -991,10 +1070,8 @@ impl Observation {
             let point = &mut self.points[k];
             match result {
                 Ok(values) => {
-                    for (parameter, value) in node.parameters.iter().zip(values) {
-                        point
-                            .values
-                            .insert(node.output(parameter), Val::Scalar(value));
+                    for (index, value) in values.into_iter().enumerate() {
+                        point.values[slots.output + index] = Some(Val::Scalar(value));
                     }
                 }
                 Err(err) => point.failed = Some(err),
@@ -1004,11 +1081,16 @@ impl Observation {
 }
 
 /// Evaluates a formula at one point, sbmlsim's `_formula`.
-fn formula(point: &PointRun, reduced: &Reduced, kind: Kind, factor: f64) -> Result<Val, String> {
+fn formula(
+    point: &PointRun,
+    reduced: &Reduced,
+    inputs: &[Input],
+    kind: Kind,
+    factor: f64,
+) -> Result<Val, String> {
     let changes = point.changes();
     let times = point.times(&changes);
-    let scope = |name: &str| point.values.get(name);
-    let value = reduce::evaluate(reduced, &scope, &times)?;
+    let value = reduce::evaluate(reduced, inputs, &point.values, &times)?;
     let n = point.time.len();
     let value = match (kind, value) {
         (Kind::Scalar, Val::Scalar(x)) => Val::Scalar(x),

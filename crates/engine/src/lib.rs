@@ -76,6 +76,8 @@
 //!   `t + tol` (`tol` its root tolerance, `100 * 32 * eps * (|t| + |h|)`), which sbmlsim moves
 //!   to the time half way between them for a model with events.
 
+mod branches;
+pub use branches::EquilibrationBatch;
 mod changes;
 mod delay;
 mod events;
@@ -224,6 +226,7 @@ impl PreparedRequest {
 }
 
 struct Plan {
+    parent: Option<branches::Parent>,
     probe_equilibrium: bool,
     req: RunSettings,
     names: Vec<String>,
@@ -436,6 +439,25 @@ impl Engine {
     pub fn simulate(&mut self, req: &SimulationRequest) -> Result<SimulationResult, EngineError> {
         self.simulate_with_prefix(req, &|_| 0)
             .map(Recorded::into_result)
+    }
+
+    /// Simulate a sibling in an experiment, branching only after successful
+    /// equilibration. The dose, changes and requested outputs remain independent.
+    ///
+    /// # Errors
+    ///
+    /// The same errors as [`Engine::simulate`].
+    pub fn simulate_branch(
+        &mut self,
+        req: &SimulationRequest,
+        batch: &EquilibrationBatch,
+    ) -> Result<SimulationResult, EngineError> {
+        self.stats = SimulationStats::default();
+        self.ensure_ready()?;
+        let mut plan = prepare(&self.desc, &self.metadata, req, &[])?;
+        plan.parent = batch.parent(self, &plan);
+        let rows = self.execute_plan(&plan, &[], 0, &|_| 0)?;
+        Ok(rows.with_columns(plan.names).into_result())
     }
 
     /// The counters of the last simulation (also of one which failed; all 0 for one refused
@@ -1383,6 +1405,7 @@ fn prepare(
                 ..Default::default()
             });
     Ok(Plan {
+        parent: None,
         probe_equilibrium,
         req,
         names,
@@ -2108,7 +2131,9 @@ fn run_model<const DAE: bool, H: delay::Mode>(
             events.constraints = constraints.take();
             let guard_state = &mut root_guard;
             let mut integrate = || {
-                if let Some(steady) = &req.steady_state {
+                if let Some(state) = plan.parent.as_ref().and_then(|row| row.get()) {
+                    y0.copy_from_slice(state);
+                } else if let Some(steady) = &req.steady_state {
                     steady::steady_state(
                         Some(&mut *cvode),
                         &mut problem,
@@ -2123,6 +2148,10 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                         None,
                         recorder.sensitivities_mut(),
                     )?;
+                    if let Some(parent) = &plan.parent {
+                        model.check_error()?;
+                        let _ = parent.set(y0.clone());
+                    }
                     if H::ENABLED {
                         let mut state = history.shared().unwrap().borrow_mut();
                         state.rebase(start);
@@ -2192,7 +2221,9 @@ fn run_model<const DAE: bool, H: delay::Mode>(
         }
         mut cvode => {
             let mut integrate = || {
-                if let Some(steady) = &req.steady_state {
+                if let Some(state) = plan.parent.as_ref().and_then(|row| row.get()) {
+                    y0.copy_from_slice(state);
+                } else if let Some(steady) = &req.steady_state {
                     steady::steady_state(
                         cvode.as_deref_mut(),
                         &mut problem,
@@ -2207,6 +2238,10 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                         constraints.as_deref_mut(),
                         recorder.sensitivities_mut(),
                     )?;
+                    if let Some(parent) = &plan.parent {
+                        model.check_error()?;
+                        let _ = parent.set(y0.clone());
+                    }
                     if H::ENABLED {
                         let mut state = history.shared().unwrap().borrow_mut();
                         state.rebase(start);

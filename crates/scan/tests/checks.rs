@@ -325,3 +325,60 @@ fn scaled_model_units_are_named_and_converted_in_formulas() {
     assert!(result.units.contains(&("raw".into(), source.into())));
     assert!(result.units.contains(&("converted".into(), target.into())));
 }
+
+/// Inputs can arrive in an order different from the request. The series and
+/// scalar outputs kept by the caller also have their own order, independent
+/// of the evaluation order of the formulas and the host callback.
+#[test]
+fn observable_slots_follow_dependencies_and_preserve_host_names() {
+    use sbmlsim_abi::SimulationResult;
+    use sbmlsim_scan::{Ask, HostObserved};
+
+    let model = compile(&sbml(DEMO));
+    let observables = json!([
+        {"type": "Formula", "id": "out", "formula": "max(host + peak) - at(total, 0)"},
+        {"type": "Custom", "id": "host", "unit": "mol/m^3", "kind": "timecourse",
+         "symbols": ["total", "peak"], "function": "test:host"},
+        {"type": "Formula", "id": "peak", "formula": "max(total)"},
+        {"type": "Formula", "id": "total", "formula": "[e__A] + [e__B]"},
+        {"type": "Formula", "id": "unused", "formula": "min([c__A])"}
+    ]);
+    let request = request(
+        "formula_reductions",
+        &scan(&simulation(1.0, 1), &[]),
+        &[
+            ("observables", observables),
+            ("keep", json!(["out", "host", "[e__B]", "peak"])),
+        ],
+    );
+    let mut scan = Scan::open(request, model.description).unwrap();
+    assert!(matches!(scan.ask(), Ask::Simulate { .. }));
+    assert_eq!(scan.selections(), ["time", "[e__A]", "[e__B]"]);
+    scan.tell(vec![Ok(SimulationResult {
+        columns: vec!["time".into(), "[e__B]".into(), "[e__A]".into()],
+        n_rows: 2,
+        values: vec![0., 3., 1., 1., 5., 2.],
+        sensitivities: None,
+        local_errors: None,
+        root_guard: None,
+    })])
+    .unwrap();
+    let Ask::Observe(question) = scan.ask() else {
+        panic!("no host callback")
+    };
+    assert_eq!(question.observables, ["host"]);
+    assert_eq!(question.scalars, ["peak"]);
+    assert_eq!(question.points[0].columns["total"], [4., 7.]);
+    assert_eq!(question.points[0].columns["peak"], [7.]);
+    scan.tell_observed(HostObserved {
+        values: [("host".into(), vec![vec![2., 4.]])].into(),
+        errors: vec![],
+    })
+    .unwrap();
+    assert!(matches!(scan.ask(), Ask::Done));
+    let result = scan.result().unwrap();
+    assert_eq!(common::variable(&result, "out"), [7.]);
+    assert_eq!(common::variable(&result, "peak"), [7.]);
+    assert_eq!(common::variable(&result, "host"), [2., 4.]);
+    assert_eq!(common::variable(&result, "[e__B]"), [3., 5.]);
+}

@@ -876,3 +876,19 @@ def test_an_executor_and_models_together_are_refused() -> None:
             threads=1,
             executor=executor,
         )
+
+
+def test_sibling_scans_keep_their_own_doses_and_preconditions() -> None:
+    """A drug-free parent can branch without overwriting subsequent scans."""
+    f = fixture("presimulation_steady_state")
+    request = f["request"]
+    simulation = request["scan"]["simulation"]
+    loaded = model(f["model"])
+    parents = scan.EquilibrationBatch()
+    with loaded.batch_executor(threads=1) as executor:
+        for initial, dose in [(2.0, 5.0), (2.0, 3.0), (4.0, 1.0), (2.0, 5.0)]:
+            simulation["presimulation"]["preinit_changes"]["Vmax_bA"] = initial
+            simulation["changes"][0]["values"]["Vmax_bA"] = dose
+            reference = scan.run(request, loaded, threads=1)
+            sibling = scan.run(request, loaded, executor=executor, parents=parents)
+            same_result(sibling, reference)

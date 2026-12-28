@@ -74,6 +74,16 @@ impl NativeInstance {
         self.engine.simulate(req)
     }
 
+    /// Simulates a branch of a deterministic pre-dose scan.
+    pub fn simulate_branch(
+        &mut self,
+        req: &SimulationRequest,
+        batch: &crate::EquilibrationBatch,
+    ) -> Result<SimulationResult, EngineError> {
+        self.store.begin();
+        self.engine.simulate_branch(req, batch)
+    }
+
     /// Simulates a prepared request with one finite value per varying target, in their order.
     ///
     /// The engine resolves the request into a plan of its own the first time this instance

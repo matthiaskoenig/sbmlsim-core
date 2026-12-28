@@ -24,6 +24,9 @@ use crate::derive::NO_DERIVE;
 use crate::loss::ResidualLoss;
 use crate::reduction::{Column, Reduction};
 
+#[cfg(feature = "native")]
+pub(crate) mod trial;
+
 /// A time-independent selection evaluated at the full, linear parameter vector.
 #[cfg(feature = "native")]
 pub type NoiseScale = Box<dyn Fn(&[f64]) -> f64 + Send + Sync>;
@@ -1257,6 +1260,21 @@ impl Resolved {
         self.values.len() * if self.likelihood.is_some() { 2 } else { 1 }
     }
 
+    /// One likelihood evaluation per observation, writing its data and scale
+    /// into their two contiguous blocks in the original residual order.
+    fn write_likelihood(&self, out: &mut [f64], mut rows_of: impl FnMut(usize) -> Option<Rows>) {
+        let (data, scale) = out.split_at_mut(self.values.len());
+        for (i, (d, s)) in data.iter_mut().zip(scale).enumerate() {
+            if let Some(rows) = rows_of(i) {
+                *d = rows.data * self.weight;
+                *s = rows.scale_root * self.weight;
+            } else {
+                *d = FAILED_RESIDUAL;
+                *s = FAILED_RESIDUAL;
+            }
+        }
+    }
+
     /// The rows of the column of the curve in a table, with their times in the time of a
     /// reduction.
     fn column_of<'a>(&self, table: &'a SimulationResult, columns: usize, shift: f64) -> Column<'a> {
@@ -1957,31 +1975,19 @@ impl Point {
                 }
                 continue;
             };
-            // the rows of a measurement are made in both loops, which costs a division and
-            // a root and holds no buffer of the rows of the scales while the data is pushed
             let weights = curve.noise_weights(table, read.columns)?;
-            for (at, prediction) in predictions.iter().enumerate() {
-                let rows = curve.rows_of(
+            let start = out.len();
+            out.resize(start + curve.n_rows(), 0.0);
+            curve.write_likelihood(&mut out[start..], |at| {
+                curve.rows_of(
                     table,
                     read.columns,
                     likelihood,
                     weights.as_deref(),
                     at,
-                    *prediction,
-                );
-                out.push(rows.map_or(FAILED_RESIDUAL, |rows| rows.data * curve.weight));
-            }
-            for (at, prediction) in predictions.iter().enumerate() {
-                let rows = curve.rows_of(
-                    table,
-                    read.columns,
-                    likelihood,
-                    weights.as_deref(),
-                    at,
-                    *prediction,
-                );
-                out.push(rows.map_or(FAILED_RESIDUAL, |rows| rows.scale_root * curve.weight));
-            }
+                    predictions[at],
+                )
+            });
         }
         for node in read.nodes {
             out.extend(node.predictions(table, read.columns)?);

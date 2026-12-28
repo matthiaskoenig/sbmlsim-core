@@ -34,6 +34,19 @@ use crate::errors::{LoadError, PointError, scan_error, simulation_error};
 use crate::runtime::LoadedModel;
 use crate::simulate::{BatchExecutor, SimulationOutput};
 
+/// A bounded set of drug-free parent states for one experiment.
+#[pyclass(frozen, module = "sbmlsim_core")]
+#[derive(Default)]
+pub(crate) struct EquilibrationBatch(pub(crate) sbmlsim_host::EquilibrationBatch);
+
+#[pymethods]
+impl EquilibrationBatch {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// A scan planned against a loaded model: the state machine of `sbmlsim-scan`, asked for its
 /// rounds and told their answers.
 #[pyclass(frozen, module = "sbmlsim_core")]
@@ -476,7 +489,7 @@ impl ScanPlanner {
     /// points of the block which ran whenever more of them ran. With `observe` false the
     /// caller computes no observables of the host, and a round of them raises `ScanError` of
     /// the kind `request`.
-    #[pyo3(signature = (executor, on_batch=None, executors=None, observe=true))]
+    #[pyo3(signature = (executor, on_batch=None, executors=None, observe=true, parents=None))]
     fn advance<'py>(
         &self,
         py: Python<'py>,
@@ -484,6 +497,7 @@ impl ScanPlanner {
         on_batch: Option<&Bound<'py, PyAny>>,
         executors: Option<HashMap<String, PyRef<'py, BatchExecutor>>>,
         observe: bool,
+        parents: Option<PyRef<'py, EquilibrationBatch>>,
     ) -> PyResult<Bound<'py, PyTuple>> {
         let executors = executors.unwrap_or_default();
         loop {
@@ -519,7 +533,8 @@ impl ScanPlanner {
                     }
                 },
             };
-            let outcomes = executor.simulate_requests(py, &requests)?;
+            let outcomes =
+                executor.simulate_requests(py, &requests, parents.as_ref().map(|p| &p.0))?;
             drop(requests);
             let answers = outcomes.into_iter().map(answer_of_outcome).collect();
             self.with(|scan| py.detach(|| scan.tell(answers)).map_err(scan_error))?;
