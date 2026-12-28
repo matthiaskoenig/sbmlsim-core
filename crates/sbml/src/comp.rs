@@ -322,9 +322,19 @@ impl El {
         }
     }
 
+    /// Whether the element is a math, an annotation or the notes: what is below is no element
+    /// of the model, so no reference of the package resolves to it (see [`Scope::collect`] and
+    /// [`collect_replacements`]) and the search of a handle does not descend into it.
+    fn is_opaque(&self) -> bool {
+        self.is_math() || matches!(self.name.as_str(), "annotation" | "notes")
+    }
+
     fn find(&self, handle: usize) -> Option<&El> {
         if self.handle == handle {
             return Some(self);
+        }
+        if self.is_opaque() {
+            return None;
         }
         self.elements().find_map(|e| e.find(handle))
     }
@@ -333,11 +343,28 @@ impl El {
         if self.handle == handle {
             return Some(self);
         }
+        if self.is_opaque() {
+            return None;
+        }
         self.elements_mut().find_map(|e| e.find_mut(handle))
+    }
+
+    /// Whether the element is a list of SBML which lost its last member. In Level 3 Version 1
+    /// such a list is removed with its last member; unrelated lists and metadata stay.
+    fn is_emptied_list(&self) -> bool {
+        self.name.starts_with("listOf")
+            && self.ns.as_deref().is_some_and(is_sbml_ns)
+            && self
+                .children
+                .iter()
+                .all(|c| matches!(c, Item::Text(t) if t.trim().is_empty()))
     }
 
     /// Removes the element of a handle below this one, `false` when there is none.
     fn remove(&mut self, handle: usize) -> bool {
+        if self.is_opaque() {
+            return false;
+        }
         for i in 0..self.children.len() {
             let Item::El(child) = &mut self.children[i] else {
                 continue;
@@ -347,21 +374,59 @@ impl El {
                 return true;
             }
             if child.remove(handle) {
-                // In Level 3 Version 1, deleting the last member must also
-                // remove its list. Preserve unrelated lists and metadata.
-                if child.name.starts_with("listOf")
-                    && child.ns.as_deref().is_some_and(is_sbml_ns)
-                    && child
-                        .children
-                        .iter()
-                        .all(|c| matches!(c, Item::Text(t) if t.trim().is_empty()))
-                {
+                if child.is_emptied_list() {
                     self.children.remove(i);
                 }
                 return true;
             }
         }
         false
+    }
+
+    /// Removes the element at the end of a path of handles below this one, see [`Parents`],
+    /// `false` when the path leads to none.
+    fn remove_at(&mut self, path: &[usize]) -> bool {
+        let Some((first, rest)) = path.split_first() else {
+            return false;
+        };
+        for i in 0..self.children.len() {
+            let Item::El(child) = &mut self.children[i] else {
+                continue;
+            };
+            if child.handle != *first {
+                continue;
+            }
+            if rest.is_empty() {
+                self.children.remove(i);
+                return true;
+            }
+            if child.remove_at(rest) {
+                if child.is_emptied_list() {
+                    self.children.remove(i);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The element at the end of a path of handles below this one, see [`Parents`].
+    fn at(&self, path: &[usize]) -> Option<&El> {
+        let Some((first, rest)) = path.split_first() else {
+            return Some(self);
+        };
+        self.elements()
+            .filter(|e| e.handle == *first)
+            .find_map(|e| e.at(rest))
+    }
+
+    fn at_mut(&mut self, path: &[usize]) -> Option<&mut El> {
+        let Some((first, rest)) = path.split_first() else {
+            return Some(self);
+        };
+        self.elements_mut()
+            .filter(|e| e.handle == *first)
+            .find_map(|e| e.at_mut(rest))
     }
 
     /// Removes the elements and attributes of the package.
@@ -903,6 +968,100 @@ impl Renaming {
         for c in e.elements_mut() {
             self.math(c, shadowed);
         }
+    }
+}
+
+/// The renamings of the replacements of a model which the tree has yet to take.
+///
+/// A replacement makes every reference to the replaced element a reference to the element which
+/// replaces it. Renaming the tree for each replacement walks the whole model once per
+/// replacement, which is quadratic in the size of a composed model. The renamings are composed
+/// here instead: the tree keeps the names it had after the last [`Pending::flush`] and
+/// `renaming` maps each of them to the name it has by now, so one walk renames the tree for all
+/// replacements.
+#[derive(Default)]
+struct Pending {
+    /// The names the tree still holds, by kind, and the names they have by now.
+    renaming: Renaming,
+    /// The inverse of `renaming.sids`: the names of the tree by the name they have by now.
+    sid_sources: HashMap<String, Vec<String>>,
+    /// The inverse of `renaming.units`.
+    unit_sources: HashMap<String, Vec<String>>,
+}
+
+impl Pending {
+    /// The id an element has by now. The id of a local parameter is never renamed, see
+    /// [`Renaming::apply`], so the tree holds it.
+    fn id(&self, e: &El) -> Option<String> {
+        e.attr("id").map(|id| {
+            if e.is_core("localParameter") {
+                id.to_string()
+            } else if e.is_core("unitDefinition") {
+                self.renaming.unit(id).to_string()
+            } else {
+                self.renaming.sid(id).to_string()
+            }
+        })
+    }
+
+    /// The class of an element, with the id it has by now.
+    fn class(&self, e: &El) -> Class {
+        let mut class = Class::of(e);
+        if let Some(id) = self.id(e) {
+            class.id = id;
+        }
+        class
+    }
+
+    /// Makes every name which is `old` by now `new`.
+    fn rename(&mut self, old: &str, new: &str, unit: bool) {
+        if old == new {
+            return;
+        }
+        let (names, sources) = if unit {
+            (&mut self.renaming.units, &mut self.unit_sources)
+        } else {
+            (&mut self.renaming.sids, &mut self.sid_sources)
+        };
+        // the names of the tree which are `old` by now: the ones renamed to it, and `old`
+        // itself unless it was renamed away
+        let mut renamed = sources.remove(old).unwrap_or_default();
+        if !names.contains_key(old) {
+            renamed.push(old.to_string());
+        }
+        for name in &renamed {
+            names.insert(name.clone(), new.to_string());
+        }
+        sources.entry(new.to_string()).or_default().extend(renamed);
+    }
+
+    /// Renames the tree, which holds the names it has by now afterwards.
+    fn flush(&mut self, model: &mut El) {
+        if !self.renaming.sids.is_empty() || !self.renaming.units.is_empty() {
+            self.renaming.apply(model);
+        }
+        *self = Pending::default();
+    }
+
+    /// Makes the references to `old` references to `new`; with a conversion factor a math reads
+    /// `new / factor` and an assignment assigns its math times the factor.
+    fn replace_references(
+        &mut self,
+        model: &mut El,
+        old: &str,
+        new: &str,
+        factor: Option<&str>,
+        unit: bool,
+    ) {
+        if let Some(factor) = factor
+            && !unit
+        {
+            // the math is rewritten by the name the element has by now
+            self.flush(model);
+            replace_ci(model, old, &|x| apply("divide", vec![x, ci(factor)]));
+            scale_assignments(model, old, factor);
+        }
+        self.rename(old, new, unit);
     }
 }
 
@@ -1450,6 +1609,8 @@ impl Flattener<'_> {
         let mut replacing: Vec<(usize, El)> = Vec::new();
         let mut replaced_by: Vec<(usize, El)> = Vec::new();
         collect_replacements(model, &mut replacing, &mut replaced_by);
+        let mut pending = Pending::default();
+        let parents = Parents::of(model);
         for (parent, replaced) in replacing {
             let submodel = replaced
                 .comp_attr("submodelRef")
@@ -1461,14 +1622,11 @@ impl Flattener<'_> {
                 .ok_or_else(|| err(format!("'{submodel}' of a replaced element is no submodel")))?;
             let factor = replaced.comp_attr("conversionFactor").map(str::to_string);
             // the element of the model which replaces, gone when it was replaced itself
-            let Some(new) = model.find(parent) else {
+            let Some(new) = parents.find(model, parent) else {
                 continue;
             };
-            let (new_id, new_unit) = (
-                new.attr("id").map(str::to_string),
-                new.is_core("unitDefinition"),
-            );
-            let new_class = Class::of(new);
+            let (new_id, new_unit) = (pending.id(new), new.is_core("unitDefinition"));
+            let new_class = pending.class(new);
             if let Some(deletion) = replaced.comp_attr("deletion") {
                 let deleted = scope
                     .deleted
@@ -1480,7 +1638,7 @@ impl Flattener<'_> {
                     })?
                     .clone();
                 if let (Some(old), Some(new)) = (deleted, new_id) {
-                    replace_references(model, &old, &new, factor.as_deref(), new_unit);
+                    pending.replace_references(model, &old, &new, factor.as_deref(), new_unit);
                 }
                 continue;
             }
@@ -1488,17 +1646,14 @@ impl Flattener<'_> {
             if handle == parent {
                 continue;
             }
-            let old = model
-                .find(handle)
+            let old = parents
+                .find(model, handle)
                 .ok_or_else(|| err("a replaced element is no element of the flattened model"))?;
-            let (old_id, unit) = (
-                old.attr("id").map(str::to_string),
-                old.is_core("unitDefinition"),
-            );
-            new_class.replaces(&Class::of(old), &submodel)?;
-            model.remove(handle);
+            let (old_id, unit) = (pending.id(old), old.is_core("unitDefinition"));
+            new_class.replaces(&pending.class(old), &submodel)?;
+            parents.remove(model, handle);
             if let (Some(old), Some(new)) = (old_id, &new_id) {
-                replace_references(model, &old, new, factor.as_deref(), unit);
+                pending.replace_references(model, &old, new, factor.as_deref(), unit);
             }
             self.replaced.insert(handle, parent);
         }
@@ -1512,25 +1667,35 @@ impl Flattener<'_> {
                 .get(&submodel)
                 .ok_or_else(|| err(format!("'{submodel}' of a replacedBy is no submodel")))?;
             let handle = self.resolve(sub_scope, &Ref::of(&replacement)?)?;
-            let Some(old) = model.find(parent) else {
+            let Some(old) = parents.find(model, parent) else {
                 continue;
             };
-            let (id, metaid) = (
+            let (held, id, metaid) = (
                 old.attr("id").map(str::to_string),
+                pending.id(old),
                 old.attr("metaid").map(str::to_string),
             );
-            let old_class = Class::of(old);
-            let element = model
-                .find(handle)
+            let old_class = pending.class(old);
+            let renamed = |e: &El| !e.is_core("localParameter");
+            let old_kind = (renamed(old), old.is_core("unitDefinition"));
+            let element = parents
+                .find(model, handle)
                 .ok_or_else(|| err("a replacement is no element of the flattened model"))?;
-            Class::of(element).replaces(&old_class, &submodel)?;
-            model.remove(parent);
-            let element = model
-                .find_mut(handle)
+            pending.class(element).replaces(&old_class, &submodel)?;
+            // the replacement takes the id as the tree holds it, which the pending renaming
+            // makes the id as it is by now, like every reference to it; where the two ids are
+            // not renamed alike, the tree is renamed first and takes the id as it is
+            let alike = old_kind == (renamed(element), element.is_core("unitDefinition"));
+            if !alike {
+                pending.flush(model);
+            }
+            parents.remove(model, parent);
+            let element = parents
+                .find_mut(model, handle)
                 .ok_or_else(|| err("a replacement is no element of the flattened model"))?;
             let unit = element.is_core("unitDefinition");
-            let previous = element.attr("id").map(str::to_string);
-            if let Some(id) = &id {
+            let previous = pending.id(element);
+            if let Some(id) = if alike { &held } else { &id } {
                 element.set_attr("id", id);
             }
             // without one the replacement keeps its own, which its annotation names
@@ -1538,15 +1703,16 @@ impl Flattener<'_> {
                 set_metaid(element, metaid);
             }
             if let (Some(previous), Some(id)) = (previous, &id) {
-                replace_references(model, &previous, id, None, unit);
+                pending.replace_references(model, &previous, id, None, unit);
             }
             self.replaced.insert(parent, handle);
         }
+        pending.flush(model);
         for (items, time, extent) in conversions {
             // the reactions of the submodel which were not replaced
             let reactions = items
                 .iter()
-                .filter_map(|&h| model.find(h))
+                .filter_map(|&h| parents.find(model, h))
                 .filter(|e| e.is_core("reaction"))
                 .filter_map(|e| e.attr("id"))
                 .map(str::to_string)
@@ -1557,13 +1723,73 @@ impl Flattener<'_> {
                 reactions,
             };
             for handle in items {
-                if let Some(element) = model.find_mut(handle) {
+                if let Some(element) = parents.find_mut(model, handle) {
                     conversion.apply(element);
                 }
             }
         }
         model.strip_comp();
         Ok(scope)
+    }
+}
+
+/// The parents of the elements of a model by their handles, as they were when it was built.
+///
+/// The replacements of a model look up, read and remove elements by their handles. A search of
+/// the tree for each of them walks the whole model once per replacement, so the path from the
+/// model to an element is read here instead. The tree is what holds the truth: a path which no
+/// longer leads to the element (it was removed, or the tree changed since) falls back to the
+/// search.
+struct Parents(HashMap<usize, usize>);
+
+impl Parents {
+    fn of(model: &El) -> Parents {
+        fn collect(e: &El, parents: &mut HashMap<usize, usize>) {
+            if e.is_opaque() {
+                return;
+            }
+            for c in e.elements() {
+                parents.insert(c.handle, e.handle);
+                collect(c, parents);
+            }
+        }
+        let mut parents = HashMap::new();
+        collect(model, &mut parents);
+        Parents(parents)
+    }
+
+    /// The handles from below the model down to an element.
+    fn path(&self, model: &El, handle: usize) -> Option<Vec<usize>> {
+        let mut path = Vec::new();
+        let mut at = handle;
+        while at != model.handle {
+            path.push(at);
+            at = *self.0.get(&at)?;
+            if path.len() > self.0.len() {
+                return None;
+            }
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    fn find<'a>(&self, model: &'a El, handle: usize) -> Option<&'a El> {
+        self.path(model, handle)
+            .and_then(|path| model.at(&path))
+            .or_else(|| model.find(handle))
+    }
+
+    fn find_mut<'a>(&self, model: &'a mut El, handle: usize) -> Option<&'a mut El> {
+        match self.path(model, handle) {
+            Some(path) if model.at(&path).is_some() => model.at_mut(&path),
+            _ => model.find_mut(handle),
+        }
+    }
+
+    fn remove(&self, model: &mut El, handle: usize) -> bool {
+        self.path(model, handle)
+            .is_some_and(|path| model.remove_at(&path))
+            || model.remove(handle)
     }
 }
 
@@ -1649,23 +1875,6 @@ fn prefix_metaids(e: &mut El, prefix: &str) {
     for c in e.elements_mut() {
         prefix_metaids(c, prefix);
     }
-}
-
-/// Makes the references to `old` references to `new`; with a conversion factor a math reads
-/// `new / factor` and an assignment assigns its math times the factor.
-fn replace_references(model: &mut El, old: &str, new: &str, factor: Option<&str>, unit: bool) {
-    let mut renaming = Renaming::default();
-    if unit {
-        renaming.units.insert(old.to_string(), new.to_string());
-        renaming.apply(model);
-        return;
-    }
-    if let Some(factor) = factor {
-        replace_ci(model, old, &|x| apply("divide", vec![x, ci(factor)]));
-        scale_assignments(model, old, factor);
-    }
-    renaming.sids.insert(old.to_string(), new.to_string());
-    renaming.apply(model);
 }
 
 /// The replaced elements and the replacements of the elements of a model, by the handles of
@@ -1756,7 +1965,7 @@ pub(crate) fn flatten_bounded(
     sources: Option<Sources>,
     remaining: Option<usize>,
 ) -> Result<String, ReadError> {
-    let mut root = El::from_xml(doc.root_element());
+    let root = El::from_xml(doc.root_element());
     let core = root.ns.clone().unwrap_or_default();
     let model = root
         .elements()
@@ -1767,7 +1976,7 @@ pub(crate) fn flatten_bounded(
         sources,
         core: core.clone(),
         docs: vec![Doc {
-            root: root.clone(),
+            root,
             base: String::new(),
         }],
         paths: HashMap::new(),
@@ -1779,6 +1988,8 @@ pub(crate) fn flatten_bounded(
     };
     let (mut flat, _) = flattener.flatten(0, model)?;
     flat.move_to_core(&core);
+    // the main document, which the model definitions were read from
+    let mut root = flattener.docs.swap_remove(0).root;
     root.attrs.retain(|a| !is_comp(a.ns.as_deref()));
     root.decls.retain(|(_, uri)| !is_comp(Some(uri)));
     root.children
