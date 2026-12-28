@@ -74,16 +74,35 @@ function assertSameChains(page, native, label) {
   assert.deepEqual(page.swapRates, Float64Array.from(native.swap_rates), label);
   assert.equal(page.diagnostics.burnIn, native.diagnostics.burn_in, label);
   assert.deepEqual(page.diagnostics.ess, Float64Array.from(native.diagnostics.ess), label);
+  if (native.nuts === undefined) {
+    assert.equal(page.nuts, undefined, label);
+  } else {
+    assert.deepEqual(
+      page.nuts,
+      {
+        tuned: native.nuts.tuned,
+        divergences: native.nuts.divergences,
+        stepSize: Float64Array.from(native.nuts.step_size),
+        gradients: native.nuts.gradients,
+      },
+      label,
+    );
+  }
 }
 
 /** The settings of a request of `sample/1` and the options of `sample` of a method. */
 function settingsOf(method, samples) {
-  const metropolis = method !== "ensemble";
+  const metropolis = method !== "ensemble" && method !== "nuts";
   const settings = { method: method.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), samples, seed: 9 };
   const options = { method, samples, seed: 9 };
   if (metropolis) {
     settings.proposal = { cov0: 0.001 };
     options.proposal = { cov0: 0.001 };
+  }
+  if (method === "nuts") {
+    // two chains of a short adaptation, the gradients of the forward sensitivities
+    settings.nuts = { chains: 2, tune: 60, mass_matrix: "diagonal" };
+    options.nuts = { chains: 2, tune: 60, massMatrix: "diagonal" };
   }
   return { settings, options };
 }

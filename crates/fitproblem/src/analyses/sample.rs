@@ -22,7 +22,8 @@
 //! gradient of the log density, `-J'r / sigma2` of the jacobian of the forward sensitivities
 //! of the residuals of the data plus the gradient of the log prior (central differences of its
 //! density), so it needs a source which has the sensitivities of the problem, and is refused
-//! where there are none (a host which simulates the conditions itself, as a page does). A
+//! where there are none. A host which simulates the conditions itself (a page) is asked for
+//! the simulations with their sensitivities, whose tables carry them. A
 //! batch of it is the next leapfrog step of every chain: the residuals of its points are one
 //! call of the source and their sensitivities another, so the chains are simulated next to
 //! each other. Its mass matrix starts at the covariance of the Laplace approximation of the
@@ -99,51 +100,49 @@ pub struct PosteriorSample {
 }
 
 /// The target of a sampling: the log density of a residual vector and of its point.
-pub(crate) struct Target<'a> {
-    analyses: &'a Analyses,
+struct Target {
     prior: Option<JointPrior>,
     /// The variance the cost is divided by.
-    pub(crate) sigma2: f64,
+    sigma2: f64,
 }
 
-impl<'a> Target<'a> {
+impl Target {
     /// The target of a document whose cost is divided by `sigma2`.
-    pub(crate) fn new(analyses: &'a Analyses, sigma2: f64) -> Result<Target<'a>, FitProblemError> {
+    fn new(analyses: &Analyses, sigma2: f64) -> Result<Target, FitProblemError> {
         let document = analyses.document();
         let with_priors = document.settings.objective == Objective::Posterior
             && document.parameters.iter().any(|p| p.prior.is_some());
         Ok(Target {
-            analyses,
             prior: with_priors.then(|| JointPrior::new(document)).transpose()?,
             sigma2,
         })
     }
 
     /// The log prior of a point of the search space, 0 without priors.
-    pub(crate) fn log_prior(&self, x: &[f64]) -> f64 {
+    fn log_prior(&self, analyses: &Analyses, x: &[f64]) -> f64 {
         self.prior
             .as_ref()
-            .map_or(0.0, |prior| prior.log_density(&self.analyses.from_scale(x)))
+            .map_or(0.0, |prior| prior.log_density(&analyses.from_scale(x)))
     }
 
     /// The density of a point of its residual vector, rejected where its simulations failed
     /// or its cost is not finite.
-    pub(crate) fn density(&self, x: &[f64], rows: &super::Rows) -> LogDensity {
+    fn density(&self, analyses: &Analyses, x: &[f64], rows: &super::Rows) -> LogDensity {
         if rows.failed {
             return LogDensity::REJECTED;
         }
-        let posterior = -self.analyses.cost_of(&rows.values) / self.sigma2;
+        let posterior = -analyses.cost_of(&rows.values) / self.sigma2;
         if !posterior.is_finite() {
             return LogDensity::REJECTED;
         }
-        LogDensity::new(posterior, self.log_prior(x))
+        LogDensity::new(posterior, self.log_prior(analyses, x))
     }
 }
 
 /// The variance of the residuals of a sampling at the point `z` of a parameter set, and the
 /// data points of the cost: 1 of a likelihood or a posterior, the estimate of the Fisher
 /// information of a least squares.
-pub(crate) fn variance(
+fn variance(
     analyses: &Analyses,
     source: &mut dyn Source,
     z: &[f64],
@@ -215,138 +214,317 @@ fn searched_starts(
         .collect()
 }
 
-/// Samples the posterior of a document from a parameter set, see the module: the chains start
-/// at the starts of the options or else at the parameter set, and every batch of the sampler is
-/// one call of the source, whose points a host evaluates together, so the chains are the same
-/// on any number of threads.
+/// A sampling of the posterior of a document from a parameter set, see the module, which goes
+/// on where an evaluation its source missed stopped it: [`Sampling::advance`] runs it to its
+/// end on a source which answers every evaluation (the batch of a native host), and to the next
+/// evaluation a host has not told otherwise ([`Miss::Pending`]), from which the next call goes
+/// on once the host told it, without sampling an iteration twice. The chains are the same
+/// either way.
+pub struct Sampling {
+    set: ParameterSet,
+    settings: SampleSettings,
+    /// The values of the parameter set in their units, and on their scales.
+    values: Vec<f64>,
+    z: Vec<f64>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    starts: Vec<Vec<f64>>,
+    /// The seconds of the source when the sampling was made, `None` without a clock.
+    began: Option<f64>,
+    /// The target and the data points of the cost, once the variance of the residuals of the
+    /// parameter set is known.
+    target: Option<(Target, u64)>,
+    /// Whether the source answered the sensitivities of the parameter set, which the sampler
+    /// `nuts` is refused without.
+    probed: bool,
+    /// Whether the mass matrix of the sampler `nuts` was started.
+    metric: bool,
+    nuts: Option<Box<NutsSampler>>,
+    plain: Option<Box<Sampler>>,
+    /// The points of the batch whose evaluations the source missed.
+    asked: Option<Vec<Vec<f64>>>,
+}
+
+impl std::fmt::Debug for Sampling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sampling")
+            .field("sid", &self.set.sid)
+            .field("iterations", &self.iterations())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Sampling {
+    /// The sampling of the posterior of a document from a parameter set: the chains start at
+    /// the starts of the options or else at the parameter set.
+    ///
+    /// # Errors
+    ///
+    /// A parameter of equal bounds, a start outside of the bounds, and a time limit of a host
+    /// which has no clock and does not watch the time itself ([`Source::watches_time`]).
+    pub fn new(
+        analyses: &Analyses,
+        source: &dyn Source,
+        set: &ParameterSet,
+        options: &SampleOptions,
+    ) -> Result<Sampling, FitProblemError> {
+        let document = analyses.document();
+        let id = &document.id;
+        let values = analyses.values_of(set)?;
+        let z = analyses.to_scale(&values);
+        let (lower, upper) = analyses.scaled_bounds();
+        if let Some(fixed) = document.parameters.iter().find(|p| p.lower == p.upper) {
+            return Err(FitProblemError::analysis(format!(
+                "'{id}': the parameter '{}' has equal bounds, so the posterior has no samples of \
+                 it.",
+                fixed.id
+            )));
+        }
+        let settings = &options.settings;
+        if settings.max_seconds.is_some() && source.seconds().is_none() && !source.watches_time() {
+            return Err(FitProblemError::analysis(format!(
+                "'{id}': the host of the sampling has no clock, so `max_seconds` cannot stop it."
+            )));
+        }
+        let starts = if options.starts.is_empty() {
+            searched_starts(analyses, std::slice::from_ref(&values), &lower, &upper)?
+        } else {
+            searched_starts(analyses, &options.starts, &lower, &upper)?
+        };
+        Ok(Sampling {
+            set: set.clone(),
+            settings: settings.clone(),
+            values,
+            z,
+            lower,
+            upper,
+            starts,
+            began: source.seconds(),
+            target: None,
+            probed: false,
+            metric: false,
+            nuts: None,
+            plain: None,
+            asked: None,
+        })
+    }
+
+    /// The iterations the sampling completed.
+    #[must_use]
+    pub fn iterations(&self) -> usize {
+        match (&self.nuts, &self.plain) {
+            (Some(sampler), _) => sampler.iterations(),
+            (_, Some(sampler)) => sampler.iterations(),
+            _ => 0,
+        }
+    }
+
+    /// The evaluations of the density the sampler was told, of the sampler `nuts` the ones of
+    /// its gradient.
+    #[must_use]
+    pub fn evaluations(&self) -> usize {
+        match (&self.nuts, &self.plain) {
+            (Some(sampler), _) => sampler.evaluations(),
+            (_, Some(sampler)) => sampler.evaluations(),
+            _ => 0,
+        }
+    }
+
+    /// Whether the time limit of the settings passed, on the clock of the source.
+    fn passed(&self, source: &dyn Source) -> bool {
+        match (self.settings.max_seconds, self.began, source.seconds()) {
+            (Some(limit), Some(began), Some(now)) => now - began >= limit,
+            _ => false,
+        }
+    }
+
+    /// Runs the sampling on, to its samples: every batch of the sampler is one call of the
+    /// source, whose points a host evaluates together, so the chains are the same on any number
+    /// of threads. The source is told after every batch that the sampling is done with its
+    /// evaluations ([`Source::forget`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Miss::Pending`] for an evaluation a host has not told, from which the next call goes
+    /// on; a parameter set whose simulations fail, a least squares without degrees of freedom,
+    /// the settings the sampler refuses (kind `analysis`), and a gradient sampler of a source
+    /// without the sensitivities of the problem (kind `unsupported`).
+    pub fn advance(
+        &mut self,
+        analyses: &Analyses,
+        source: &mut dyn Source,
+    ) -> Result<PosteriorSample, Miss> {
+        let document = analyses.document();
+        let id = &document.id;
+        let refused = |error: sbmlsim_mcmc::McmcError| {
+            Miss::Failed(FitProblemError::analysis(format!("'{id}': {error}")))
+        };
+        if self.target.is_none() {
+            let (sigma2, n) = variance(analyses, source, &self.z, &self.set.sid)?;
+            self.target = Some((Target::new(analyses, sigma2)?, n));
+        }
+        let nuts = self.settings.method == Method::Nuts;
+        if nuts && !self.probed {
+            // the sensitivities of the problem, asked once at the parameter set: a source
+            // without them refuses the sampler, while a point whose sensitivities fail later
+            // is rejected
+            if let Err(miss) = analyses.sensitivity_jacobian(source, &self.z) {
+                let Miss::Failed(error) = miss else {
+                    return Err(Miss::Pending);
+                };
+                return Err(Miss::Failed(FitProblemError::unsupported(format!(
+                    "'{id}': the sampler nuts reads the gradient of the forward sensitivities \
+                     of the engine, which the problem has not: {}.",
+                    error.message
+                ))));
+            }
+            self.probed = true;
+        }
+        if nuts && self.nuts.is_none() {
+            let sampler = NutsSampler::new(&self.settings, &self.lower, &self.upper, &self.starts)
+                .map_err(refused)?;
+            self.nuts = Some(Box::new(sampler));
+        }
+        if !nuts && self.plain.is_none() {
+            let sampler = Sampler::new(&self.settings, &self.lower, &self.upper, &self.starts)
+                .map_err(refused)?;
+            self.plain = Some(Box::new(sampler));
+        }
+        if nuts && !self.metric {
+            // the mass matrix starts at the covariance of the Laplace approximation of the
+            // parameter set, where it has one: the scales and the correlations of the
+            // parameters the adaptation would otherwise find from the unit matrix
+            match super::posterior_laplace(analyses, source, &self.set, None, &Default::default()) {
+                Ok(laplace) => {
+                    if let Some(sampler) = &mut self.nuts {
+                        sampler.start_at_covariance(&laplace.covariance);
+                    }
+                }
+                Err(Miss::Pending) => return Err(Miss::Pending),
+                Err(Miss::Failed(_)) => {}
+            }
+            self.metric = true;
+            source.forget();
+        }
+        let (target, n) = self.target.as_ref().expect("made above");
+        loop {
+            let late = self.passed(source) || source.stopped();
+            let points = match self.asked.take() {
+                Some(points) => points,
+                None => {
+                    let ask = match (&mut self.nuts, &mut self.plain) {
+                        (Some(sampler), _) => {
+                            if late {
+                                sampler.stop();
+                            }
+                            sampler.ask()
+                        }
+                        (_, Some(sampler)) => {
+                            if late {
+                                sampler.stop();
+                            }
+                            sampler.ask()
+                        }
+                        _ => unreachable!("a sampler was made above"),
+                    };
+                    let Ask::Evaluate(points) = ask else {
+                        break;
+                    };
+                    points
+                }
+            };
+            if let Some(sampler) = &mut self.nuts {
+                let answers =
+                    match target.gradients(analyses, source, &points, &self.lower, &self.upper) {
+                        Ok(answers) => answers,
+                        Err(miss) => {
+                            self.asked = Some(points);
+                            return Err(miss);
+                        }
+                    };
+                sampler.tell(&answers).map_err(refused)?;
+            } else if let Some(sampler) = &mut self.plain {
+                let rows = match analyses.residual_vectors(source, &points) {
+                    Ok(rows) => rows,
+                    Err(miss) => {
+                        self.asked = Some(points);
+                        return Err(miss);
+                    }
+                };
+                let densities: Vec<LogDensity> = points
+                    .iter()
+                    .zip(&rows)
+                    .map(|(x, rows)| target.density(analyses, x, rows))
+                    .collect();
+                sampler.tell(&densities).map_err(refused)?;
+            }
+            source.forget();
+        }
+        let (chains, resolved) = match (&self.nuts, &self.plain) {
+            (Some(sampler), _) => (sampler.chains(), sampler.settings().clone()),
+            (_, Some(sampler)) => (sampler.chains(), sampler.settings().clone()),
+            _ => unreachable!("a sampler was made above"),
+        };
+        let seconds = match (self.began, source.seconds()) {
+            (Some(began), Some(now)) => now - began,
+            _ => 0.0,
+        };
+        Ok(PosteriorSample {
+            contract: CONTRACT.to_string(),
+            opid: id.clone(),
+            sid: self.set.sid.clone(),
+            objective: document.settings.objective,
+            pids: document.parameters.iter().map(|p| p.id.clone()).collect(),
+            targets: document
+                .parameters
+                .iter()
+                .map(|p| p.target.clone())
+                .collect(),
+            values: self.values.clone(),
+            units: analyses.units(),
+            scales: analyses.scale_names(),
+            lower_bounds: document.parameters.iter().map(|p| p.lower).collect(),
+            upper_bounds: document.parameters.iter().map(|p| p.upper).collect(),
+            n: *n,
+            sigma2: target.sigma2,
+            chains,
+            settings: resolved,
+            seconds,
+        })
+    }
+}
+
+/// Samples the posterior of a document from a parameter set, see the module: a
+/// [`Sampling`] run to its end, on a source which answers every evaluation.
 ///
 /// # Errors
 ///
-/// [`Miss::Pending`] for an evaluation a host has not told; a parameter of equal bounds, a
-/// start outside of the bounds, a time limit of a host without a clock, a parameter set whose
-/// simulations fail, a least squares without degrees of freedom, the settings the sampler
-/// refuses (kind `analysis`), and a gradient sampler of a source without the sensitivities of
-/// the problem (kind `unsupported`).
+/// As [`Sampling::new`] and [`Sampling::advance`]; [`Miss::Pending`] for an evaluation a host
+/// has not told, which a host which tells its evaluations drives a [`Sampling`] by instead.
 pub fn posterior_sample(
     analyses: &Analyses,
     source: &mut dyn Source,
     set: &ParameterSet,
     options: &SampleOptions,
 ) -> Result<PosteriorSample, Miss> {
-    let document = analyses.document();
-    let id = &document.id;
-    let values = analyses.values_of(set)?;
-    let z = analyses.to_scale(&values);
-    let (lower, upper) = analyses.scaled_bounds();
-    if let Some(fixed) = document.parameters.iter().find(|p| p.lower == p.upper) {
-        return Err(Miss::Failed(FitProblemError::analysis(format!(
-            "'{id}': the parameter '{}' has equal bounds, so the posterior has no samples of it.",
-            fixed.id
-        ))));
-    }
-    let settings = &options.settings;
-    if settings.max_seconds.is_some() && source.seconds().is_none() {
-        return Err(Miss::Failed(FitProblemError::analysis(format!(
-            "'{id}': the host of the sampling has no clock, so `max_seconds` cannot stop it."
-        ))));
-    }
-    let starts = if options.starts.is_empty() {
-        searched_starts(analyses, std::slice::from_ref(&values), &lower, &upper)?
-    } else {
-        searched_starts(analyses, &options.starts, &lower, &upper)?
-    };
-    let began = source.seconds();
-    let (sigma2, n) = variance(analyses, source, &z, &set.sid)?;
-    let target = Target::new(analyses, sigma2)?;
-    let refused = |error: sbmlsim_mcmc::McmcError| {
-        Miss::Failed(FitProblemError::analysis(format!("'{id}': {error}")))
-    };
-    let passed = |source: &dyn Source| match (settings.max_seconds, began, source.seconds()) {
-        (Some(limit), Some(began), Some(now)) => now - began >= limit,
-        _ => false,
-    };
-    let (chains, resolved) = if settings.method == Method::Nuts {
-        // the sensitivities of the problem, asked once at the parameter set: a source without
-        // them refuses the sampler, while a point whose sensitivities fail later is rejected
-        if let Err(Miss::Failed(error)) = analyses.sensitivity_jacobian(source, &z) {
-            return Err(Miss::Failed(FitProblemError::unsupported(format!(
-                "'{id}': the sampler nuts reads the gradient of the forward sensitivities of \
-                 the engine, which the problem has not: {}.",
-                error.message
-            ))));
-        }
-        let mut sampler = NutsSampler::new(settings, &lower, &upper, &starts).map_err(refused)?;
-        // the mass matrix starts at the covariance of the Laplace approximation of the
-        // parameter set, where it has one: the scales and the correlations of the parameters
-        // the adaptation would otherwise find from the unit matrix
-        match super::posterior_laplace(analyses, source, set, None, &Default::default()) {
-            Ok(laplace) => {
-                sampler.start_at_covariance(&laplace.covariance);
-            }
-            Err(Miss::Pending) => return Err(Miss::Pending),
-            Err(Miss::Failed(_)) => {}
-        }
-        while let Ask::Evaluate(points) = sampler.ask() {
-            let answers = target.gradients(source, &points, &lower, &upper)?;
-            sampler.tell(&answers).map_err(refused)?;
-            if passed(source) || source.stopped() {
-                sampler.stop();
-            }
-        }
-        (sampler.chains(), sampler.settings().clone())
-    } else {
-        let mut sampler = Sampler::new(settings, &lower, &upper, &starts).map_err(refused)?;
-        while let Ask::Evaluate(points) = sampler.ask() {
-            let rows = analyses.residual_vectors(source, &points)?;
-            let densities: Vec<LogDensity> = points
-                .iter()
-                .zip(&rows)
-                .map(|(x, rows)| target.density(x, rows))
-                .collect();
-            sampler.tell(&densities).map_err(refused)?;
-            if passed(source) || source.stopped() {
-                sampler.stop();
-            }
-        }
-        (sampler.chains(), sampler.settings().clone())
-    };
-    let seconds = match (began, source.seconds()) {
-        (Some(began), Some(now)) => now - began,
-        _ => 0.0,
-    };
-    Ok(PosteriorSample {
-        contract: CONTRACT.to_string(),
-        opid: id.clone(),
-        sid: set.sid.clone(),
-        objective: document.settings.objective,
-        pids: document.parameters.iter().map(|p| p.id.clone()).collect(),
-        targets: document
-            .parameters
-            .iter()
-            .map(|p| p.target.clone())
-            .collect(),
-        values,
-        units: analyses.units(),
-        scales: analyses.scale_names(),
-        lower_bounds: document.parameters.iter().map(|p| p.lower).collect(),
-        upper_bounds: document.parameters.iter().map(|p| p.upper).collect(),
-        n,
-        sigma2,
-        chains,
-        settings: resolved,
-        seconds,
-    })
+    Sampling::new(analyses, source, set, options)?.advance(analyses, source)
 }
 
 /// The step of the central differences of the log prior, relative to the larger of the
 /// parameter on its scale and 1.
 pub const PRIOR_GRADIENT_STEP: f64 = 1e-6;
 
-impl Target<'_> {
+impl Target {
     /// The gradient of the log prior at a point of the search space, zeros without priors:
     /// central differences of the step [`PRIOR_GRADIENT_STEP`], a stencil which would leave
     /// the bounds moved inside them.
-    fn prior_gradient(&self, x: &[f64], lower: &[f64], upper: &[f64]) -> Vec<f64> {
+    fn prior_gradient(
+        &self,
+        analyses: &Analyses,
+        x: &[f64],
+        lower: &[f64],
+        upper: &[f64],
+    ) -> Vec<f64> {
         if self.prior.is_none() {
             return vec![0.0; x.len()];
         }
@@ -357,7 +535,7 @@ impl Target<'_> {
                 let at = |value: f64| {
                     let mut point = x.to_vec();
                     point[j] = value;
-                    self.log_prior(&point)
+                    self.log_prior(analyses, &point)
                 };
                 (at(center + h) - at(center - h)) / (2.0 * h)
             })
@@ -369,17 +547,17 @@ impl Target<'_> {
     /// the source, and the sensitivities of the ones which have a density another.
     fn gradients(
         &self,
+        analyses: &Analyses,
         source: &mut dyn Source,
         points: &[Vec<f64>],
         lower: &[f64],
         upper: &[f64],
     ) -> Result<Vec<Option<Gradient>>, Miss> {
-        let analyses = self.analyses;
         let rows = analyses.residual_vectors(source, points)?;
         let densities: Vec<LogDensity> = points
             .iter()
             .zip(&rows)
-            .map(|(x, rows)| self.density(x, rows))
+            .map(|(x, rows)| self.density(analyses, x, rows))
             .collect();
         let finite: Vec<usize> = (0..points.len())
             .filter(|&at| densities[at].is_finite())
@@ -395,7 +573,7 @@ impl Target<'_> {
             };
             let x = &points[at];
             let k = x.len();
-            let mut gradient = self.prior_gradient(x, lower, upper);
+            let mut gradient = self.prior_gradient(analyses, x, lower, upper);
             for (j, g) in gradient.iter_mut().enumerate() {
                 let data_gradient = sbmlsim_stats::numpy::numpy_sum(data, |i| {
                     rows[at].values[i] * jacobian[i * k + j]

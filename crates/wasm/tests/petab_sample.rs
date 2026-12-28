@@ -73,8 +73,20 @@ fn preinit(request: &SimulationRequest, id: &str) -> f64 {
         .unwrap_or_else(|| panic!("no preinit {id}"))
 }
 
+/// The derivatives of `A(t)` in `k1` and `k2`.
+fn da_of(k1: f64, k2: f64, t: f64) -> [f64; 2] {
+    let s = k1 + k2;
+    let decay = (-s * t).exp();
+    let moved = k1 / s * t * decay;
+    [
+        -k2 / (s * s) * (1.0 - decay) - moved,
+        k1 / (s * s) * (1.0 - decay) - moved,
+    ]
+}
+
 /// The host: the result of every request from the solution of the model, as a page gives
-/// results, `{"results": [...]}` and the bytes of their values.
+/// results, `{"results": [...]}` and the bytes of their values, the table of a request and
+/// then the forward sensitivities it asks for.
 fn simulate(requests: &[Value]) -> (Value, Vec<u8>) {
     let mut shapes = Vec::new();
     let mut values = Vec::new();
@@ -85,19 +97,41 @@ fn simulate(requests: &[Value]) -> (Value, Vec<u8>) {
         let Output::Times(times) = &request.output else {
             panic!("the output is the times")
         };
+        // the sign of a column in `A`, 0 of the time
+        let sign = |column: &str| match column {
+            "time" => 0.0,
+            // the observables in the order of the table, A and B
+            "__petab_observable_0" | "A" | "[A]" => 1.0,
+            "__petab_observable_1" | "B" | "[B]" => -1.0,
+            other => panic!("no column {other}"),
+        };
         for &t in times {
             let a = a_of(k1, k2, t);
             for column in &request.selections {
-                values.push(match column.as_str() {
-                    "time" => t,
-                    // the observables in the order of the table, A and B
-                    "__petab_observable_0" | "A" | "[A]" => a,
-                    "__petab_observable_1" | "B" | "[B]" => 1.0 - a,
-                    other => panic!("no column {other}"),
+                values.push(match sign(column) {
+                    0.0 => t,
+                    1.0 => a,
+                    _ => 1.0 - a,
                 });
             }
         }
-        shapes.push(json!({ "columns": request.selections, "n_rows": times.len() }));
+        if request.sensitivities.is_empty() {
+            shapes.push(json!({ "columns": request.selections, "n_rows": times.len() }));
+            continue;
+        }
+        for &t in times {
+            let da = da_of(k1, k2, t);
+            for column in &request.selections {
+                for target in &request.sensitivities {
+                    values.push(sign(column) * da[usize::from(target == "k2")]);
+                }
+            }
+        }
+        shapes.push(json!({
+            "columns": request.selections,
+            "n_rows": times.len(),
+            "sensitivities": request.sensitivities,
+        }));
     }
     let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();
     (json!({ "results": shapes }), bytes)
@@ -202,6 +236,77 @@ fn a_page_samples_the_posterior_around_the_parameters_of_the_data() {
     assert_eq!(stopped["iterations"], 49);
     let prefix: Vec<Value> = x[..50].to_vec();
     assert_eq!(stopped["chains"][0]["x"], Value::Array(prefix));
+    sbmlsim_wasm::petab::close(handle);
+}
+
+#[test]
+fn a_page_samples_with_the_no_u_turn_sampler_of_the_sensitivities_of_its_host() {
+    let handle = open();
+    let request = json!({
+        "x": [0.5, 0.3],
+        "request": {
+            "contract": "sample/1",
+            "settings": { "method": "nuts", "samples": 300, "seed": 3,
+                          "nuts": { "chains": 2, "tune": 150 } },
+        },
+    });
+    let (done, progress) = run(handle, &request, None);
+    assert_eq!(done["method"], "nuts");
+    assert_eq!(done["iterations"], 300);
+    assert_eq!(done["stopped"], false);
+    assert_eq!(done["settings"]["nuts"]["mass_matrix"], "dense");
+    assert_eq!(done["settings"]["nuts"]["max_depth"], 8);
+    let chains = done["chains"].as_array().unwrap();
+    assert_eq!(chains.len(), 2);
+    // what the sampler reports of its chains
+    let nuts = &done["nuts"];
+    assert_eq!(nuts["tuned"], 150);
+    assert_eq!(nuts["divergences"], json!([0, 0]));
+    assert!(floats(&nuts["step_size"]).iter().all(|step| *step > 0.0));
+    let gradients: u64 = nuts["gradients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|count| count.as_u64().unwrap())
+        .sum();
+    assert_eq!(done["evaluations"].as_u64().unwrap(), gradients + 2);
+    // a batch per leapfrog step of the chains, the starts first
+    assert_eq!(progress[0]["iterations"], 0);
+    assert_eq!(progress[0]["evaluations"], 2);
+    assert_eq!(progress[0]["x"].as_array().unwrap().len(), 2);
+    let last = progress.last().unwrap();
+    assert_eq!(last["iterations"], 300);
+    assert_eq!(last["evaluations"], done["evaluations"]);
+    assert_eq!(floats(&last["acceptance"]).len(), 2);
+    assert_eq!(last["x"][0], chains[0]["x"][300]);
+    // the data are those of k1 = 0.5, k2 = 0.3 without noise, which the posterior is around
+    for j in 0..2 {
+        let samples: Vec<f64> = done["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|chain| chain.as_array().unwrap()[1..].iter().map(|v| floats(v)[j]))
+            .collect();
+        let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+        let truth = [0.5, 0.3][j];
+        assert!((mean - truth).abs() < 0.02 * truth, "{j}: {mean}");
+    }
+    assert!(
+        floats(&done["diagnostics"]["rhat"])
+            .iter()
+            .all(|r| *r < 1.05)
+    );
+    // a seed gives its chains, and a sampling which is stopped the iterations it completed
+    let (again, _) = run(handle, &request, None);
+    assert_eq!(again["chains"], done["chains"]);
+    let (stopped, _) = run(handle, &request, Some(progress.len() - 30));
+    assert_eq!(stopped["stopped"], true);
+    let n = stopped["iterations"].as_u64().unwrap() as usize + 1;
+    assert!(n > 1 && n < 301, "{n}");
+    assert_eq!(
+        stopped["chains"][1]["x"].as_array().unwrap()[..],
+        chains[1]["x"].as_array().unwrap()[..n]
+    );
     sbmlsim_wasm::petab::close(handle);
 }
 

@@ -11,7 +11,7 @@ use sbmlsim_petab::analyses::{ProfileRequest, Profiles};
 use sbmlsim_petab::results::{
     ENSEMBLE, EnsemblePrediction, FIT, Identity, PROFILE, Results, SAMPLE, Tree,
 };
-use sbmlsim_petab::sample::{Method, SampleAnswer, SampleSettings};
+use sbmlsim_petab::sample::{Method, NutsSettings, SampleAnswer, SampleSettings};
 use sbmlsim_petab::starts::{FitRuns, StartSampling};
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
 
@@ -75,6 +75,25 @@ fn the_answers_of_the_analyses_read_back_to_the_bit() {
         .push(PROFILE, Some("at the best fit"), &profiles)
         .unwrap();
     results.push(SAMPLE, None, &sample).unwrap();
+    // the chains of the No-U-Turn sampler, with what it reports of them
+    let nuts = executor
+        .sample(
+            std::slice::from_ref(&x),
+            &SampleSettings {
+                method: Method::Nuts,
+                samples: 20,
+                seed: 3,
+                nuts: Some(NutsSettings {
+                    chains: 2,
+                    tune: 20,
+                    ..NutsSettings::default()
+                }),
+                ..SampleSettings::default()
+            },
+        )
+        .unwrap();
+    assert!(nuts.chains.nuts.is_some());
+    results.push(SAMPLE, Some("nuts"), &nuts).unwrap();
     let text = results.to_json();
     let read = Results::from_json(&text).unwrap();
     assert_eq!(read.problem, Identity::of(executor.plan()));
@@ -87,6 +106,9 @@ fn the_answers_of_the_analyses_read_back_to_the_bit() {
     assert!(read.get::<Profiles>(PROFILE, Some("elsewhere")).is_none());
     let sample_read: SampleAnswer = read.get(SAMPLE, None).unwrap().unwrap();
     assert_eq!(bits(&sample_read), bits(&sample));
+    let nuts_read: SampleAnswer = read.get(SAMPLE, Some("nuts")).unwrap().unwrap();
+    assert_eq!(bits(&nuts_read), bits(&nuts));
+    assert_eq!(nuts_read.chains.nuts, nuts.chains.nuts);
     // the whole store again is the same text
     assert_eq!(read.to_json(), text);
     // the samples are columns of base64: about 10.7 bytes per double of a chain

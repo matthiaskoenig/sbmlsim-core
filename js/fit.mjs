@@ -20,8 +20,10 @@
 // `{columns, nRows, values}` (or `{error, kind}`) of every one; `observe(question, models)`
 // answers the observables of the host of the simulations told last. The answers are the ones of
 // python: the shapes of `to_dict()` and of the tables of sbmlsim 0.57, a `NaN` of a table `null`
-// and an infinity the string `"inf"`/`"-inf"`, as the records of sbmlsim write them. Fisher
-// analysis in a page uses central differences.
+// and an infinity the string `"inf"`/`"-inf"`, as the records of sbmlsim write them. The
+// jacobian of a Fisher information and the gradient of the sampler `nuts` are the forward
+// sensitivities of the engine: `simulate` is asked for requests with `sensitivities`, whose
+// tables carry them (`sensitivities` of a table of `simulate` of the loader and of a pool).
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
@@ -48,9 +50,9 @@ function open(compiler, document, models, request, fitted, draws) {
 }
 
 /** Runs the analyses of a handle ask/tell, and closes it. */
-async function run(compiler, handle, { simulate, observe }) {
+async function run(compiler, handle, { simulate, observe, stop, asked }) {
   try {
-    return await askTell(compiler, "fitproblem_analysis", handle, { simulate, observe, fail, noObserve });
+    return await askTell(compiler, "fitproblem_analysis", handle, { simulate, observe, stop, asked, fail, noObserve });
   } finally {
     compiler.exports.fitproblem_analysis_close(handle);
   }
@@ -62,7 +64,7 @@ async function run(compiler, handle, { simulate, observe }) {
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
  * @param {object} request `{parameter_set: {sid, values}, fisher, posterior, metrics, profile,
- *   predictive_check}`, each absent where it is not asked for, see the page Fit problems
+ *   predictive_check, sample}`, each absent where it is not asked for, see the page Fit problems
  * @param {{compiler: {exports: object}, simulate: Function, observe?: Function, drawSeed?:
  *   bigint|number}} host the compiler of `compile.mjs`, the host of the simulations and the seed
  *   of the draws of distrib of the models
@@ -132,6 +134,53 @@ export function profile(document, models, values, options = {}) {
   return one("profile", document, models, values, options, ({ pids = [], ...settings }) => ({
     profile: { settings, pids },
   }));
+}
+
+/**
+ * The samples of the posterior at a parameter set (pid to value) by Markov chain Monte Carlo,
+ * `sample` of python: the samplers run in `compiler.wasm` and every batch of their points is one
+ * call of `simulate`, so a pool simulates the chains next to each other. `options.settings` are
+ * the settings of `sample/1` (`method`, `samples`, `seed`, `max_seconds` and the block of the
+ * method: `proposal`, `tempering`, `ensemble` or `nuts`) and `options.starts` the points the
+ * chains start from, the values of the parameters in their units, the parameter set without. The
+ * method `nuts`, the No-U-Turn sampler, reads the gradient of the forward sensitivities of the
+ * engine, which `simulate` is asked for. `max_seconds` is watched on the clock of the page, and
+ * `options.signal` stops the sampling alike: at its next batch, with the samples of the
+ * iterations it completed (`stopped`). `options.onProgress({iterations, evaluations, seconds})`
+ * is called after every batch which completed an iteration, and at the end.
+ *
+ * @returns {Promise<object>} the answer `posteriorsample/1`: the chains in the space the
+ *   optimizer searches, their `diagnostics`, and `nuts` for the method `nuts`
+ */
+export async function sample(document, models, values, options = {}) {
+  const { compiler, simulate, observe, sid, drawSeed: draws, starts = [], settings = {}, onProgress, signal, ...rest } =
+    options;
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+  if (typeof simulate !== "function") throw new TypeError("the analyses are given the function simulate");
+  const limit = settings.max_seconds;
+  if (limit !== undefined && limit !== null && !(limit >= 0)) throw new TypeError("max_seconds is a number of seconds");
+  signal?.throwIfAborted();
+  const request = { parameter_set: parameterSet(values, sid), sample: { starts, settings } };
+  const handle = open(compiler, document, models, request, undefined, draws);
+  const began = performance.now();
+  const seconds = () => (performance.now() - began) / 1000;
+  let reported = -1;
+  const report = ({ iterations, evaluations }) => {
+    if (iterations === reported) return;
+    reported = iterations;
+    onProgress?.({ iterations, evaluations, seconds: seconds() });
+  };
+  const answer = await run(compiler, handle, {
+    simulate,
+    observe,
+    stop: () => signal?.aborted || (typeof limit === "number" && seconds() >= limit),
+    asked: ({ progress }) => {
+      if (progress !== undefined) report(progress);
+    },
+  });
+  report(answer.sample);
+  return { ...answer.sample, seconds: seconds() };
 }
 
 /**

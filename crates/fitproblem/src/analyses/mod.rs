@@ -41,7 +41,7 @@ mod run;
 mod sample;
 mod seeds;
 
-pub use asking::{AnalysisAsk, AnalysisAsking, Told};
+pub use asking::{AnalysisAsk, AnalysisAsking, Told, refused_sensitivities};
 #[cfg(feature = "native")]
 pub(crate) use fisher::jacobian_of;
 pub use fisher::{FisherInformation, FisherOptions, JacobianOf, fisher_information};
@@ -54,7 +54,7 @@ pub use profile::{
     Identifiability, IdentifiabilityResult, ParameterProfile, ProfileSettings, profile_likelihood,
 };
 pub use run::{AnalysisAnswer, AnalysisRequest, PredictiveRequest, ProfileRequest, run_analyses};
-pub use sample::{PosteriorSample, SampleOptions, posterior_sample};
+pub use sample::{PosteriorSample, SampleOptions, Sampling, posterior_sample};
 pub use seeds::seed_sequence_u64;
 
 use sbmlsim_fit::{FitError, FitRequest, NoiseKind, Scale};
@@ -162,6 +162,17 @@ pub trait Source {
     fn stopped(&self) -> bool {
         false
     }
+
+    /// Whether the host watches the time limit of a sampling itself and stops it by
+    /// [`Source::stopped`], as a page does, whose compiler has no clock.
+    fn watches_time(&self) -> bool {
+        false
+    }
+
+    /// The analysis reads the evaluations it was answered so far no more: a sampling after
+    /// every batch of it, whose chains go on from their states alone. A source which keeps
+    /// what a host told it drops it here.
+    fn forget(&mut self) {}
 }
 
 /// The residuals of a point of a request and whether the integration of a condition of the point

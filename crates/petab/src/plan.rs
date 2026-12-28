@@ -1467,6 +1467,39 @@ impl Plan {
         results: &[Result<SimulationResult, String>],
         links: &[Vec<SensitivityLink>],
     ) -> Vec<f64> {
+        self.column_sensitivities(results, links, |m| Some(m.column.as_str()))
+    }
+
+    /// The derivatives of the scales of the noise of the measurements in the estimated
+    /// parameters, as [`Plan::simulated_sensitivities`] gives the ones of their simulated
+    /// values: zeros for a noise which is a number, and the derivatives of its column for a
+    /// noise formula which reads the simulation or a parameter, e.g. an estimated noise
+    /// parameter.
+    ///
+    /// # Panics
+    ///
+    /// For results or links which are not one per simulation.
+    #[must_use]
+    pub fn noise_sensitivities(
+        &self,
+        results: &[Result<SimulationResult, String>],
+        links: &[Vec<SensitivityLink>],
+    ) -> Vec<f64> {
+        self.column_sensitivities(results, links, |m| match &m.noise {
+            Noise::Number(_) => None,
+            Noise::Column(name) => Some(name.as_str()),
+        })
+    }
+
+    /// The derivatives of a column of every measurement in the estimated parameters, row
+    /// major: zeros for a measurement of no column, `NaN` for one whose simulation failed or
+    /// carries no sensitivities, or whose time or column its table has not.
+    fn column_sensitivities<'a>(
+        &'a self,
+        results: &[Result<SimulationResult, String>],
+        links: &[Vec<SensitivityLink>],
+        column_of: impl Fn(&'a PlannedMeasurement) -> Option<&'a str>,
+    ) -> Vec<f64> {
         assert_eq!(
             results.len(),
             self.simulations.len(),
@@ -1487,14 +1520,18 @@ impl Plan {
                 .collect();
             for &k in &planned.measurements {
                 let m = &self.measurements[k];
+                let derivatives = &mut out[k * n..(k + 1) * n];
+                let Some(name) = column_of(m) else {
+                    derivatives.fill(0.0);
+                    continue;
+                };
                 let (Some(row), Some(column)) = (
                     row_of(m.time, &times, m.after),
-                    table.columns.iter().position(|c| *c == m.column),
+                    table.columns.iter().position(|c| c == name),
                 ) else {
                     continue;
                 };
                 let at = (row * width + column) * n_targets;
-                let derivatives = &mut out[k * n..(k + 1) * n];
                 derivatives.fill(0.0);
                 for link in links {
                     derivatives[link.parameter] +=

@@ -44,7 +44,7 @@ fn answer_json(answer: &SampleAnswer) -> Value {
     let chains = &answer.chains;
     let diagnostics = &chains.diagnostics;
     let as_numbers = |values: &[usize]| values.iter().map(|&v| json!(v)).collect::<Vec<_>>();
-    json!({
+    let mut value = json!({
         "contract": answer.contract,
         "method": chains.method,
         "parameters": answer.parameters,
@@ -73,7 +73,16 @@ fn answer_json(answer: &SampleAnswer) -> Value {
         },
         "settings": answer.settings,
         "seconds": number(answer.seconds),
-    })
+    });
+    if let Some(nuts) = &chains.nuts {
+        value["nuts"] = json!({
+            "tuned": nuts.tuned,
+            "divergences": nuts.divergences,
+            "step_size": numbers(&nuts.step_size),
+            "gradients": nuts.gradients,
+        });
+    }
+    value
 }
 
 /// What [`sample_open`] reads: the request of `sample/1` and the point of the analysis, the
@@ -107,7 +116,7 @@ pub fn sample_open(handle: usize, input: &[u8]) -> Result<String, String> {
         };
         SampleAsking::new(plan, &starts, &input.request.settings).map_err(|err| err.to_string())
     })?;
-    let settings = asking.sampling().sampler().settings().clone();
+    let settings = asking.sampling().settings().clone();
     let id = SAMPLINGS.with(|samplings| {
         let mut samplings = samplings.borrow_mut();
         samplings.push(Some(asking));
@@ -133,14 +142,13 @@ fn with_sampling<T>(
 /// The progress of a sampling: the `iterations` and `evaluations` so far and the
 /// `acceptance`, the point `x` and the `log_posterior` of every chain.
 fn progress(asking: &SampleAsking) -> Value {
-    let sampler = asking.sampling().sampler();
-    let latest = sampler.latest();
+    let progress = asking.sampling().progress();
     json!({
-        "iterations": sampler.iterations(),
-        "evaluations": sampler.evaluations(),
-        "acceptance": numbers(&sampler.acceptance()),
-        "x": latest.iter().map(|(x, _)| numbers(x)).collect::<Vec<_>>(),
-        "log_posterior": latest.iter().map(|(_, density)| number(density.posterior)).collect::<Vec<_>>(),
+        "iterations": progress.iterations,
+        "evaluations": progress.evaluations,
+        "acceptance": numbers(&progress.acceptance),
+        "x": progress.latest.iter().map(|(x, _)| numbers(x)).collect::<Vec<_>>(),
+        "log_posterior": progress.latest.iter().map(|(_, density)| number(density.posterior)).collect::<Vec<_>>(),
     })
 }
 
