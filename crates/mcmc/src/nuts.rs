@@ -786,6 +786,16 @@ impl NutsChain {
         self.trace.log_posterior.len().saturating_sub(1)
     }
 
+    /// The mean acceptance rate of the leapfrog steps of the samples of the chain, 0 without
+    /// samples.
+    fn acceptance(&self) -> f64 {
+        if self.samples() == 0 {
+            0.0
+        } else {
+            self.rates / self.samples() as f64
+        }
+    }
+
     /// Takes the answer of the host of the step asked and prepares the next one.
     fn tell(
         &mut self,
@@ -1132,6 +1142,23 @@ impl NutsSampler {
         self.evaluations
     }
 
+    /// The point and density of every chain now, none before the starts are told.
+    #[must_use]
+    pub fn latest(&self) -> Vec<(Vec<f64>, LogDensity)> {
+        self.chains
+            .iter()
+            .filter_map(|chain| chain.current.as_ref())
+            .map(|state| (state.x.clone(), state.density))
+            .collect()
+    }
+
+    /// The mean acceptance rate of the leapfrog steps of the samples of every chain so far,
+    /// 0 during its adaptation.
+    #[must_use]
+    pub fn acceptance(&self) -> Vec<f64> {
+        self.chains.iter().map(NutsChain::acceptance).collect()
+    }
+
     /// Whether the sampling is done: its iterations are complete or it was stopped.
     #[must_use]
     pub fn done(&self) -> bool {
@@ -1218,11 +1245,7 @@ impl NutsSampler {
                     log_posterior: chain.trace.log_posterior[..n].to_vec(),
                     log_prior: chain.trace.log_prior[..n].to_vec(),
                     beta: 1.0,
-                    acceptance: if chain.samples() == 0 {
-                        0.0
-                    } else {
-                        chain.rates / chain.samples() as f64
-                    },
+                    acceptance: chain.acceptance(),
                 })
                 .collect()
         } else {
@@ -1730,14 +1753,25 @@ mod tests {
         )
         .unwrap();
         let mut batches = 0;
+        // no chain has a point before the starts are told
+        assert!(sampler.latest().is_empty());
+        assert_eq!(sampler.acceptance(), [0.0; 4]);
         while let Ask::Evaluate(points) = sampler.ask() {
             // an ask without a tell asks again
             assert_eq!(sampler.ask(), Ask::Evaluate(points.clone()));
             assert!(points.len() <= 4);
             batches += 1;
             sampler.tell(&correlated(&points).unwrap()).unwrap();
+            assert_eq!(sampler.latest().len(), 4);
         }
         assert_eq!(sampler.chains(), whole);
+        // the progress of the chains at their end is their last sample and their rate
+        for ((x, density), chain) in sampler.latest().iter().zip(&whole.chains) {
+            assert_eq!(x, chain.x.last().unwrap());
+            assert_eq!(density.posterior, *chain.log_posterior.last().unwrap());
+        }
+        let rates: Vec<f64> = whole.chains.iter().map(|chain| chain.acceptance).collect();
+        assert_eq!(sampler.acceptance(), rates);
         assert!(sampler.evaluations() > batches);
         assert_eq!(
             whole.nuts.as_ref().unwrap().gradients.iter().sum::<u64>() + 4,

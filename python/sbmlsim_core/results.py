@@ -240,6 +240,20 @@ def _stored_sample(sample: Mapping[str, Any]) -> dict[str, Any]:
     betas = np.asarray(sample["betas"], dtype=float)
     acceptance = np.asarray(sample["acceptance"], dtype=float)
     diagnostics = sample["diagnostics"]
+    nuts = sample.get("nuts")
+    # what the No-U-Turn sampler reports of its chains, which only its answers have
+    reported = (
+        {}
+        if nuts is None
+        else {
+            "nuts": {
+                "tuned": int(nuts["tuned"]),
+                "divergences": [int(count) for count in nuts["divergences"]],
+                "step_size": np.asarray(nuts["step_size"], dtype=float),
+                "gradients": [int(count) for count in nuts["gradients"]],
+            }
+        }
+    )
     return {
         "contract": sample.get("contract", _SAMPLE_CONTRACT),
         "parameters": list(sample["parameters"]),
@@ -269,6 +283,7 @@ def _stored_sample(sample: Mapping[str, Any]) -> dict[str, Any]:
             "ess": np.asarray(diagnostics["ess"], dtype=float),
             "rhat": np.asarray(diagnostics["rhat"], dtype=float),
         },
+        **reported,
         "values": np.asarray(sample["values"], dtype=float),
         "settings": sample["settings"],
         "seconds": float(sample["seconds"]),
@@ -294,6 +309,19 @@ def _sample_value(stored: Any) -> dict[str, Any]:
         return np.stack([_array(chain[key], shape) for chain in chains])
 
     diagnostics = value["diagnostics"]
+    nuts = value.get("nuts")
+    reported = (
+        {}
+        if nuts is None
+        else {
+            "nuts": {
+                "tuned": int(nuts["tuned"]),
+                "divergences": [int(count) for count in nuts["divergences"]],
+                "step_size": _array(nuts["step_size"]),
+                "gradients": [int(count) for count in nuts["gradients"]],
+            }
+        }
+    )
     return {
         "contract": value["contract"],
         "method": value["method"],
@@ -323,6 +351,7 @@ def _sample_value(stored: Any) -> dict[str, Any]:
         },
         "settings": _decode(stored["settings"], arrays=False),
         "seconds": float(value["seconds"]),
+        **reported,
     }
 
 

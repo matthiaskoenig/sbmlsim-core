@@ -199,6 +199,23 @@ test("a store reads back every answer of a page to the bit", async () => {
   }
 });
 
+test("a store keeps what the No-U-Turn sampler reports of its chains", async () => {
+  const problem = await open();
+  try {
+    const fit = await problem.fit({ starts: 1, seed: 1 });
+    const sample = await problem.sample(fit.x, { method: "nuts", samples: 20, seed: 2, nuts: { chains: 2, tune: 30 } });
+    assert.equal(sample.nuts.tuned, 30);
+    const text = saveResults({ problem, entries: [{ kind: "sample", value: sample }] });
+    const read = loadResults(text, { problem });
+    same(read.entries[0].value, sample, "sample");
+    assert.ok(read.entries[0].value.nuts.stepSize instanceof Float64Array);
+    assert.equal(read.entries[0].value.settings.nuts.massMatrix, "dense");
+    assert.equal(saveResults(read), text);
+  } finally {
+    problem.close();
+  }
+});
+
 test("a page reads the store of python and its own fixture", async () => {
   const problem = await open();
   try {

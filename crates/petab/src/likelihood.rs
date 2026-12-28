@@ -97,6 +97,61 @@ impl NoiseDistribution {
             NoiseDistribution::LogLaplace => -libm::log(2.0 * sigma * measured) - r.abs(),
         }
     }
+
+    /// The derivatives of [`NoiseDistribution::log_density`] in the simulated value and in the
+    /// scale of the noise, which the gradient of a log-likelihood sums over its measurements
+    /// times the sensitivities of the two: with the residual `r`, `r / sigma` and
+    /// `(r^2 - 1) / sigma` of a normal distribution and `sign(r) / sigma` and
+    /// `(abs(r) - 1) / sigma` of a Laplace one, the first over the simulated value for a
+    /// logarithmic distribution. The density of a Laplace distribution has a kink at a residual
+    /// of zero, where its derivative in the simulated value is taken as zero.
+    #[must_use]
+    pub fn log_density_gradient(self, measured: f64, simulated: f64, sigma: f64) -> (f64, f64) {
+        let r = self.residual(measured, simulated, sigma);
+        let (location, scale) = match self {
+            NoiseDistribution::Normal | NoiseDistribution::LogNormal => {
+                (r / sigma, (r * r - 1.0) / sigma)
+            }
+            NoiseDistribution::Laplace | NoiseDistribution::LogLaplace => {
+                (sign(r) / sigma, (r.abs() - 1.0) / sigma)
+            }
+        };
+        if self.logarithmic() {
+            (location / simulated, scale)
+        } else {
+            (location, scale)
+        }
+    }
+
+    /// The Fisher information of a measurement in the simulated value and in the scale of its
+    /// noise, the expectations of the squares of [`NoiseDistribution::log_density_gradient`]
+    /// (their product has the expectation zero): `1 / sigma^2` and `2 / sigma^2` of a normal
+    /// distribution and `1 / sigma^2` both of a Laplace one, the first over the square of the
+    /// simulated value for a logarithmic distribution.
+    #[must_use]
+    pub fn information(self, simulated: f64, sigma: f64) -> (f64, f64) {
+        let unit = 1.0 / (sigma * sigma);
+        let location = if self.logarithmic() {
+            unit / (simulated * simulated)
+        } else {
+            unit
+        };
+        match self {
+            NoiseDistribution::Normal | NoiseDistribution::LogNormal => (location, 2.0 * unit),
+            NoiseDistribution::Laplace | NoiseDistribution::LogLaplace => (location, unit),
+        }
+    }
+}
+
+/// The sign of a number, zero of zero (and of `NaN` the `NaN`).
+fn sign(value: f64) -> f64 {
+    if value > 0.0 {
+        1.0
+    } else if value < 0.0 {
+        -1.0
+    } else {
+        value
+    }
 }
 
 /// The distribution of the prior of a parameter, the ones of PEtab v2.
@@ -452,6 +507,31 @@ impl Prior {
         }
         self.untruncated_log_density(x) - self.log_mass
     }
+
+    /// The derivative of [`Prior::log_density`] in the value, inside the bounds and the support
+    /// of the kind, where the truncation is a constant: the gradient of the log prior of a
+    /// sampler which reads one. The density of a Laplace kind has a kink at its location,
+    /// where the derivative is taken as zero.
+    #[must_use]
+    pub fn log_density_gradient(&self, x: f64) -> f64 {
+        let p = &self.parameters;
+        match self.kind {
+            PriorKind::Normal => -(x - p[0]) / (p[1] * p[1]),
+            PriorKind::LogNormal => -((libm::log(x) - p[0]) / (p[1] * p[1]) + 1.0) / x,
+            PriorKind::Laplace => -sign(x - p[0]) / p[1],
+            PriorKind::LogLaplace => -(sign(libm::log(x) - p[0]) / p[1] + 1.0) / x,
+            PriorKind::Cauchy => {
+                let z = (x - p[0]) / p[1];
+                -2.0 * z / (p[1] * (1.0 + z * z))
+            }
+            PriorKind::Uniform => 0.0,
+            PriorKind::LogUniform => -1.0 / x,
+            PriorKind::Exponential => -1.0 / p[0],
+            PriorKind::Rayleigh => 1.0 / x - x / (p[0] * p[0]),
+            PriorKind::Gamma => power_slope(p[0] - 1.0, x) - 1.0 / p[1],
+            PriorKind::ChiSquare => power_slope(p[0] / 2.0 - 1.0, x) - 0.5,
+        }
+    }
 }
 
 /// `a * ln(x)`, zero for `a = 0` at every `x`: the power of the value in the density of a gamma
@@ -459,6 +539,11 @@ impl Prior {
 /// where the density is the one of an exponential kind and finite at `x = 0`.
 fn power_term(a: f64, x: f64) -> f64 {
     if a == 0.0 { 0.0 } else { a * libm::log(x) }
+}
+
+/// The derivative of [`power_term`] in `x`, `a / x`, zero for `a = 0` at every `x`.
+fn power_slope(a: f64, x: f64) -> f64 {
+    if a == 0.0 { 0.0 } else { a / x }
 }
 
 /// The distribution function of the standard normal distribution, exact in the lower tail.
@@ -599,5 +684,106 @@ mod tests {
         assert_eq!(prior.log_mass, 0.0);
         let truncated = Prior::new(PriorKind::Normal, vec![4.0, 2.0], 0.0, 10.0).unwrap();
         assert!(truncated.log_mass < 0.0);
+    }
+
+    /// The central difference of a function at `x`.
+    fn difference(f: impl Fn(f64) -> f64, x: f64) -> f64 {
+        let h = 1e-6 * x.abs().max(1.0);
+        (f(x + h) - f(x - h)) / (2.0 * h)
+    }
+
+    #[test]
+    fn the_gradients_of_the_noise_densities_are_their_differences() {
+        for distribution in [
+            NoiseDistribution::Normal,
+            NoiseDistribution::LogNormal,
+            NoiseDistribution::Laplace,
+            NoiseDistribution::LogLaplace,
+        ] {
+            for (measured, simulated, sigma) in [(1.3, 0.8, 0.4), (0.6, 2.5, 1.7)] {
+                let (location, scale) =
+                    distribution.log_density_gradient(measured, simulated, sigma);
+                let d_location =
+                    difference(|y| distribution.log_density(measured, y, sigma), simulated);
+                let d_scale =
+                    difference(|s| distribution.log_density(measured, simulated, s), sigma);
+                let name = distribution.name();
+                assert!((location - d_location).abs() < 1e-8, "{name} {location}");
+                assert!((scale - d_scale).abs() < 1e-8, "{name} {scale}");
+            }
+        }
+        // the kink of a Laplace density
+        let (location, scale) = NoiseDistribution::Laplace.log_density_gradient(1.0, 1.0, 0.5);
+        assert_eq!((location, scale), (0.0, -2.0));
+    }
+
+    #[test]
+    fn the_information_of_a_noise_is_the_expected_square_of_its_gradient() {
+        // the quadrature of the square of the gradient over the density of the measurement
+        for distribution in [
+            NoiseDistribution::Normal,
+            NoiseDistribution::LogNormal,
+            NoiseDistribution::Laplace,
+            NoiseDistribution::LogLaplace,
+        ] {
+            let (simulated, sigma) = (1.7_f64, 0.3_f64);
+            let n = 1_000_000;
+            let (mut location, mut scale) = (0.0, 0.0);
+            for k in 0..n {
+                // the residual `r` over 30 scales on both sides
+                let r = -30.0 + 60.0 * (k as f64 + 0.5) / n as f64;
+                let measured = if distribution.logarithmic() {
+                    (simulated.ln() + r * sigma).exp()
+                } else {
+                    simulated + r * sigma
+                };
+                let weight = match distribution {
+                    NoiseDistribution::Normal | NoiseDistribution::LogNormal => {
+                        (-0.5 * r * r).exp() / (2.0 * std::f64::consts::PI).sqrt()
+                    }
+                    _ => 0.5 * (-r.abs()).exp(),
+                } * 60.0
+                    / n as f64;
+                let (a, b) = distribution.log_density_gradient(measured, simulated, sigma);
+                location += weight * a * a;
+                scale += weight * b * b;
+            }
+            let (a, b) = distribution.information(simulated, sigma);
+            let name = distribution.name();
+            assert!((location / a - 1.0).abs() < 1e-4, "{name} {location} {a}");
+            assert!((scale / b - 1.0).abs() < 1e-4, "{name} {scale} {b}");
+        }
+    }
+
+    #[test]
+    fn the_gradient_of_a_prior_is_the_difference_of_its_density() {
+        let priors = [
+            (PriorKind::Cauchy, vec![1.0, 0.5]),
+            (PriorKind::ChiSquare, vec![3.0]),
+            (PriorKind::ChiSquare, vec![2.0]),
+            (PriorKind::Exponential, vec![0.7]),
+            (PriorKind::Gamma, vec![2.5, 0.8]),
+            (PriorKind::Gamma, vec![1.0, 0.8]),
+            (PriorKind::Laplace, vec![1.0, 0.5]),
+            (PriorKind::LogLaplace, vec![0.2, 0.5]),
+            (PriorKind::LogNormal, vec![0.2, 0.5]),
+            (PriorKind::LogUniform, vec![0.1, 8.0]),
+            (PriorKind::Normal, vec![1.0, 0.5]),
+            (PriorKind::Rayleigh, vec![1.5]),
+            (PriorKind::Uniform, vec![0.1, 8.0]),
+        ];
+        for (kind, parameters) in priors {
+            // truncated at bounds inside the support of every kind
+            let prior = Prior::new(kind, parameters, 0.2, 6.0).unwrap();
+            for x in [0.4, 0.9, 2.3, 5.1] {
+                let gradient = prior.log_density_gradient(x);
+                let expected = difference(|x| prior.log_density(x), x);
+                assert!(
+                    (gradient - expected).abs() < 1e-7,
+                    "{} at {x}: {gradient} {expected}",
+                    kind.name()
+                );
+            }
+        }
     }
 }

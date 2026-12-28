@@ -199,7 +199,8 @@ struct PetabArgs {
     hierarchical: bool,
     /// Samples the posterior with a request of the contract `sample/1`, a JSON file (its
     /// starts the best fit with `--fit`, else the nominal values without), and writes the
-    /// answer as JSON.
+    /// answer as JSON. The method `nuts` reads the gradient of the forward sensitivities of
+    /// the engine, which `--parameter-jacobian` integrates with the analytic `df/dp`.
     #[arg(long, value_name = "REQUEST")]
     sample: Option<PathBuf>,
     /// Predicts the bands of an ensemble with a request, a JSON file `{"members": [[...]],
@@ -223,6 +224,11 @@ struct PetabArgs {
     /// The absolute tolerance of the integrator; the one of the problem, else `1e-12`.
     #[arg(long)]
     absolute_tolerance: Option<f64>,
+    /// Compiles the models with the analytic parameter Jacobian (`model_jac_p`), which the
+    /// forward sensitivities of a sampling of the method `nuts` integrate instead of a
+    /// difference quotient of `df/dp`.
+    #[arg(long)]
+    parameter_jacobian: bool,
     /// The threads of a fit and a selection; the CPUs of the machine without.
     #[arg(short, long)]
     threads: Option<usize>,
@@ -609,7 +615,10 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
     let (relative, absolute) = (args.relative_tolerance, args.absolute_tolerance);
     let started = std::time::Instant::now();
     let read = sbmlsim_petab::PetabProblem::from_path(&args.problem)?;
-    let mut options = sbmlsim_petab::Options::default();
+    let mut options = sbmlsim_petab::Options {
+        parameter_jacobian: args.parameter_jacobian,
+        ..sbmlsim_petab::Options::default()
+    };
     if relative.is_some() || absolute.is_some() {
         let mut settings = sbmlsim_abi::IntegratorSettings {
             relative_tolerance: 1e-8,
@@ -738,6 +747,15 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
             chains.diagnostics.burn_in,
             chains.diagnostics.ess
         );
+        if let Some(nuts) = &chains.nuts {
+            eprintln!(
+                "nuts: {} iterations of adaptation, {} divergences, step sizes {:?}, {} gradients",
+                nuts.tuned,
+                nuts.divergences.iter().sum::<usize>(),
+                nuts.step_size,
+                nuts.gradients.iter().sum::<u64>()
+            );
+        }
         results.push(sbmlsim_petab::results::SAMPLE, None, &answer)?;
         write_answer(args.output.as_deref(), &serde_json::to_string(&answer)?)?;
     }

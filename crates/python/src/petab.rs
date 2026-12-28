@@ -733,13 +733,23 @@ impl PetabProblemPy {
     /// `starts`: one chain per start of `"adaptive_metropolis"`, one start per chain of a
     /// parallel tempering, the first walkers of an ensemble; `draw_starts(n, sampling="prior")`
     /// draws them from the priors. `method` is
-    /// `"adaptive_metropolis"`, `"parallel_tempering"`, `"adaptive_parallel_tempering"` or
-    /// `"ensemble"`, `samples` the iterations, `proposal` the adaptive proposal of the
-    /// Metropolis chains (`decay_constant`, `threshold_sample`, `reg_factor`, `cov0`,
+    /// `"adaptive_metropolis"`, `"parallel_tempering"`, `"adaptive_parallel_tempering"`,
+    /// `"ensemble"` or `"nuts"`, `samples` the iterations, `proposal` the adaptive proposal of
+    /// the Metropolis chains (`decay_constant`, `threshold_sample`, `reg_factor`, `cov0`,
     /// `target_acceptance_rate`), `tempering` the temperatures (`chains`, `betas`,
-    /// `beta_init`, `alpha`, `max_temp`, `exponent`, `eta`, `nu`, `temper_log_posterior`) and
-    /// `ensemble` the walkers (`walkers`, `stretch`, `ball`). A sampling of `max_seconds` stops
-    /// after the batch which passes them, with the samples of the iterations it completed.
+    /// `beta_init`, `alpha`, `max_temp`, `exponent`, `eta`, `nu`, `temper_log_posterior`),
+    /// `ensemble` the walkers (`walkers`, `stretch`, `ball`) and `nuts` the No-U-Turn sampler
+    /// (`chains`, `tune`, `max_depth`, `target_accept`, `mass_matrix` `"dense"` or
+    /// `"diagonal"`). A sampling of `max_seconds` stops after the batch which passes them,
+    /// with the samples of the iterations it completed.
+    ///
+    /// The method `"nuts"` reads the gradient of the log posterior out of the forward
+    /// sensitivities of the engine: every point of its chains (one start for all or one per
+    /// chain) is simulated with them, a point whose simulations or sensitivities fail is a
+    /// divergence, and its mass matrix starts at the covariance of the Laplace approximation of
+    /// the posterior at the first start where it has one. A problem opened with
+    /// `parameter_jacobian=True` integrates the sensitivities with the analytic `df/dp`. Its
+    /// `samples` follow the `tune` iterations of its adaptation, which are not kept.
     ///
     /// Gives a dict of the samples as arrays of numpy: `x` (in the space of the sampling) and
     /// `values` (in the units of the model) of the shape `(chains, iterations + 1, parameters)`,
@@ -748,8 +758,10 @@ impl PetabProblemPy {
     /// `diagnostics` of the chains of the posterior (`burn_in`, `burn_ins`, `converged`,
     /// `autocorrelation`, `ess`), the `parameters`, `scales`, `lower` and `upper` bounds of the
     /// space, `iterations`, `evaluations`, `stopped`, the `settings` with the defaults of the
-    /// method and the `seconds`.
-    #[pyo3(signature = (x=None, *, starts=None, method="adaptive_metropolis", samples=1000, seed=0, zscore=2.0, max_seconds=None, proposal=None, tempering=None, ensemble=None))]
+    /// method and the `seconds`; of the method `"nuts"` also `nuts`, what the sampler reports
+    /// of every chain: the iterations `tuned`, the `divergences`, the `step_size` at its end
+    /// and the `gradients` it evaluated.
+    #[pyo3(signature = (x=None, *, starts=None, method="adaptive_metropolis", samples=1000, seed=0, zscore=2.0, max_seconds=None, proposal=None, tempering=None, ensemble=None, nuts=None))]
     #[allow(clippy::too_many_arguments)]
     fn sample<'py>(
         &self,
@@ -764,6 +776,7 @@ impl PetabProblemPy {
         proposal: Option<&Bound<'_, PyAny>>,
         tempering: Option<&Bound<'_, PyAny>>,
         ensemble: Option<&Bound<'_, PyAny>>,
+        nuts: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         use sbmlsim_petab::sample::{Method, SampleSettings};
         let method = match Method::from_name(method) {
@@ -793,7 +806,7 @@ impl PetabProblemPy {
             proposal: optional_python(proposal, "proposal")?,
             tempering: optional_python(tempering, "tempering")?,
             ensemble: optional_python(ensemble, "ensemble")?,
-            nuts: None,
+            nuts: optional_python(nuts, "nuts")?,
         };
         let answer = py
             .detach(|| self.executor.sample(&starts, &settings))
@@ -1138,6 +1151,14 @@ fn sample_dict(
     diagnostics.set_item("ess", PyArray1::from_vec(py, found.ess.clone()))?;
     diagnostics.set_item("rhat", PyArray1::from_vec(py, found.rhat.clone()))?;
     out.set_item("diagnostics", diagnostics)?;
+    if let Some(nuts) = &chains.nuts {
+        let reported = PyDict::new(py);
+        reported.set_item("tuned", nuts.tuned)?;
+        reported.set_item("divergences", &nuts.divergences)?;
+        reported.set_item("step_size", PyArray1::from_vec(py, nuts.step_size.clone()))?;
+        reported.set_item("gradients", &nuts.gradients)?;
+        out.set_item("nuts", reported)?;
+    }
     out.set_item("settings", to_python(py, &answer.settings)?)?;
     out.set_item("seconds", answer.seconds)?;
     Ok(out)

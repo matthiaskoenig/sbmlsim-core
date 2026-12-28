@@ -11,8 +11,8 @@ use sbmlsim_abi::SimulationResult;
 use sbmlsim_fit::Settings;
 use sbmlsim_host::{LoadedModel, ModuleCache, NativeRuntime};
 use sbmlsim_petab::sample::{
-    Covariance, EnsembleSettings, Method, ProposalSettings, SampleAnswer, SampleAsk, SampleAsking,
-    SampleRequest, SampleSettings, TemperingSettings,
+    Covariance, EnsembleSettings, Method, NutsSettings, ProposalSettings, SampleAnswer, SampleAsk,
+    SampleAsking, SampleRequest, SampleSettings, TemperingSettings,
 };
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
 
@@ -53,6 +53,339 @@ k2\t0.01\t10\t0.25\ttrue\tlog-normal\t-1.2;0.2
         .to_vec(),
     );
     plan_of(&files)
+}
+
+/// The conversion problem with the scale of the noise of both observables estimated, `sd`
+/// searched as itself, and a Laplace noise of the second observable.
+fn with_noise() -> InMemory {
+    let mut files = files_of(&root().join("docs/demo/conversion"));
+    files.insert(
+        "observables.tsv".into(),
+        b"observableId\tobservableFormula\tnoiseFormula\tnoiseDistribution
+obs_a\tA\tsd\tlog-normal
+obs_b\tB\tsd * (0.5 + obs_b)\tlaplace
+"
+        .to_vec(),
+    );
+    files.insert(
+        "parameters.tsv".into(),
+        b"parameterId\tlowerBound\tupperBound\tnominalValue\testimate
+k1\t0.01\t10\t0.6\ttrue
+k2\t0.01\t10\t0.25\ttrue
+sd\t0\t2\t0.1\ttrue
+"
+        .to_vec(),
+    );
+    files
+}
+
+/// The conversion problem with the priors `priors` (their kind and parameters) of its two rates.
+fn with_many_priors(priors: [&str; 2]) -> InMemory {
+    let mut files = files_of(&root().join("docs/demo/conversion"));
+    files.insert(
+        "parameters.tsv".into(),
+        format!(
+            "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\tpriorDistribution\tpriorParameters
+k1\t0.01\t10\t0.6\ttrue\t{}
+k2\t0.01\t10\t0.25\ttrue\t{}
+",
+            priors[0], priors[1]
+        )
+        .into_bytes(),
+    );
+    files
+}
+
+/// A plan of tolerances of the integrator far below the differences of a test.
+fn tight(files: &InMemory) -> Plan {
+    let problem = PetabProblem::read("problem.yaml", files).unwrap();
+    let options = Options {
+        integrator: Some(sbmlsim_abi::IntegratorSettings {
+            relative_tolerance: 1e-12,
+            absolute_tolerance: sbmlsim_abi::Tolerance::Scalar(1e-14),
+            ..sbmlsim_abi::IntegratorSettings::default()
+        }),
+        ..Options::default()
+    };
+    Plan::new(&problem, &options).unwrap()
+}
+
+/// The gradient of the log posterior of a sampling at the values `x`, and the central
+/// differences of the log posterior of the evaluations of the problem in the space of the
+/// sampling.
+fn gradient_and_differences(executor: &Executor, x: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let space = executor.plan().search_space();
+    let u = space.to_search(x);
+    let answer = executor.log_posterior_gradient(x).unwrap().unwrap();
+    // the density of the gradient is the one of the evaluation of the point
+    let evaluation = executor.evaluate(x);
+    let posterior = evaluation.unnorm_log_posterior();
+    assert!(
+        (answer.density.posterior - posterior).abs() < 1e-8 * posterior.abs().max(1.0),
+        "{} {posterior}",
+        answer.density.posterior
+    );
+    assert_eq!(answer.density.prior, evaluation.log_prior);
+    let differences = (0..x.len())
+        .map(|j| {
+            let h = 1e-5 * u[j].abs().max(1.0);
+            let at = |shift: f64| {
+                let mut point = u.clone();
+                point[j] += shift;
+                executor
+                    .evaluate(&space.to_model(&point))
+                    .unnorm_log_posterior()
+            };
+            (at(h) - at(-h)) / (2.0 * h)
+        })
+        .collect();
+    (answer.gradient, differences)
+}
+
+fn assert_close(gradient: &[f64], differences: &[f64], context: &str) {
+    for (g, d) in gradient.iter().zip(differences) {
+        assert!(
+            (g - d).abs() < 1e-5 * d.abs().max(1.0),
+            "{context}: {gradient:?} {differences:?}"
+        );
+    }
+}
+
+#[test]
+fn the_gradient_of_a_sampling_is_the_one_of_its_log_posterior() {
+    // an estimated scale of the noise, of a parameter searched as itself, in a noise formula
+    // which reads the simulation, of a logarithmic and of a Laplace distribution
+    let plan = tight(&with_noise());
+    assert_eq!(plan.search_space().scales[2], sbmlsim_fit::Scale::Lin);
+    let executor = Executor::new(plan).unwrap();
+    for x in [[0.6, 0.25, 0.1], [0.9, 0.12, 0.35], [0.2, 1.4, 0.05]] {
+        let (gradient, differences) = gradient_and_differences(&executor, &x);
+        assert!(
+            differences.iter().all(|d| d.abs() > 1e-3),
+            "{differences:?}"
+        );
+        assert_close(&gradient, &differences, "noise");
+    }
+    // the priors, read at the values of parameters searched on a logarithmic scale
+    for priors in [
+        ["normal\t0.5;0.05", "log-normal\t-1.2;0.2"],
+        ["laplace\t0.5;0.1", "log-laplace\t-1.2;0.3"],
+        ["cauchy\t0.5;0.1", "gamma\t2.5;0.2"],
+        ["chisquare\t3", "exponential\t0.4"],
+        ["rayleigh\t0.5", "log-uniform\t0.02;5"],
+        ["uniform\t0.02;5", "normal\t0.3;0.1"],
+    ] {
+        let executor = Executor::new(tight(&with_many_priors(priors))).unwrap();
+        for x in [[0.6, 0.25], [0.31, 0.7]] {
+            let (gradient, differences) = gradient_and_differences(&executor, &x);
+            assert_close(&gradient, &differences, &priors.join(" "));
+        }
+    }
+    // a failed simulation has no gradient
+    let executor = Executor::new(conversion()).unwrap();
+    assert!(
+        executor
+            .log_posterior_gradient(&[f64::NAN, 0.25])
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// The settings of a sampling of the No-U-Turn sampler of two chains.
+fn nuts_of(samples: usize, tune: usize) -> SampleSettings {
+    SampleSettings {
+        method: Method::Nuts,
+        samples,
+        seed: 11,
+        nuts: Some(NutsSettings {
+            chains: 2,
+            tune,
+            ..NutsSettings::default()
+        }),
+        ..SampleSettings::default()
+    }
+}
+
+#[test]
+fn the_no_u_turn_sampler_samples_the_posterior_of_the_other_samplers() {
+    let executor = Executor::new(with_priors()).unwrap();
+    let x = vec![0.5, 0.3];
+    let nuts = executor
+        .sample(std::slice::from_ref(&x), &nuts_of(600, 300))
+        .unwrap();
+    let statistics = nuts.chains.nuts.as_ref().expect("the statistics of nuts");
+    assert_eq!(nuts.chains.method, Method::Nuts);
+    assert_eq!(nuts.chains.chains.len(), 2);
+    assert_eq!(nuts.chains.iterations, 600);
+    assert_eq!(statistics.tuned, 300);
+    assert_eq!(statistics.divergences, [0, 0]);
+    assert!(statistics.step_size.iter().all(|step| *step > 0.0));
+    // the gradients of the chains and the starts are the evaluations
+    assert_eq!(
+        statistics.gradients.iter().sum::<u64>() + 2,
+        nuts.chains.evaluations as u64
+    );
+    assert_eq!(nuts.settings.nuts.as_ref().unwrap().max_depth, 8);
+    // the samples keep to the bounds and the density of a sample is its evaluation
+    for (chain, values) in nuts.chains.chains.iter().zip(&nuts.values) {
+        assert_eq!(chain.x.len(), 601);
+        for k in [0, 300, 600] {
+            let evaluation = executor.evaluate(&values[k]);
+            let posterior = evaluation.unnorm_log_posterior();
+            assert!((chain.log_posterior[k] - posterior).abs() < 1e-6, "{k}");
+            assert_eq!(chain.log_prior[k], evaluation.log_prior);
+        }
+        assert!(chain.x.iter().flatten().all(|v| *v > -2.0 && *v < 1.0));
+        assert!(
+            chain.acceptance > 0.6 && chain.acceptance < 0.99,
+            "{}",
+            chain.acceptance
+        );
+    }
+    let diagnostics = &nuts.chains.diagnostics;
+    assert!(
+        diagnostics.rhat.iter().all(|rhat| *rhat < 1.05),
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics.ess.iter().all(|ess| *ess > 200.0),
+        "{diagnostics:?}"
+    );
+    // the moments of the posterior are the ones of a long ensemble
+    let ensemble = executor
+        .sample(
+            std::slice::from_ref(&x),
+            &settings_of(Method::Ensemble, 4000),
+        )
+        .unwrap();
+    let moments = |answer: &SampleAnswer, j: usize, from: usize| {
+        let values: Vec<f64> = answer
+            .chains
+            .chains
+            .iter()
+            .flat_map(|chain| chain.x[from..].iter().map(|x| x[j]))
+            .collect();
+        let n = values.len() as f64;
+        let mean = values.iter().sum::<f64>() / n;
+        let variance = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0);
+        (mean, variance.sqrt())
+    };
+    for j in 0..2 {
+        let (mean, sd) = moments(&nuts, j, 1);
+        let (expected, expected_sd) = moments(&ensemble, j, 1000);
+        assert!(
+            (mean - expected).abs() < 0.2 * expected_sd,
+            "{j}: {mean} {expected}"
+        );
+        assert!(
+            (sd / expected_sd - 1.0).abs() < 0.15,
+            "{j}: {sd} {expected_sd}"
+        );
+    }
+    // the answer is JSON of the contract and back, with the statistics of the sampler
+    let text = serde_json::to_string(&nuts).unwrap();
+    assert!(
+        text.contains("\"nuts\":{\"tuned\":300"),
+        "{}",
+        &text[text.len() - 600..]
+    );
+    let back: SampleAnswer = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, nuts);
+}
+
+#[test]
+fn the_mass_matrix_starts_at_the_covariance_of_the_posterior_at_the_start() {
+    // the covariance of the Laplace approximation at the best fit is the one of the samples
+    // of the posterior, of rates with priors and of an estimated scale of the noise, whose
+    // information is the one of its distribution
+    for plan in [with_priors(), plan_of(&with_noise())] {
+        let executor = Executor::new(plan).unwrap();
+        let x = fitted(&executor);
+        let d = x.len();
+        let covariance = executor.laplace_covariance(&x).unwrap().unwrap();
+        let answer = executor
+            .sample(std::slice::from_ref(&x), &nuts_of(1000, 200))
+            .unwrap();
+        assert_eq!(answer.chains.nuts.as_ref().unwrap().divergences, [0, 0]);
+        let samples: Vec<&Vec<f64>> = answer
+            .chains
+            .chains
+            .iter()
+            .flat_map(|chain| &chain.x[1..])
+            .collect();
+        let n = samples.len() as f64;
+        let mean: Vec<f64> = (0..d)
+            .map(|j| samples.iter().map(|x| x[j]).sum::<f64>() / n)
+            .collect();
+        let sampled = |i: usize, j: usize| {
+            samples
+                .iter()
+                .map(|x| (x[i] - mean[i]) * (x[j] - mean[j]))
+                .sum::<f64>()
+                / (n - 1.0)
+        };
+        for i in 0..d {
+            let (sd, expected) = (covariance[i][i].sqrt(), sampled(i, i).sqrt());
+            assert!((sd / expected - 1.0).abs() < 0.25, "{i}: {sd} {expected}");
+            for j in 0..i {
+                let correlation = covariance[i][j] / (sd * covariance[j][j].sqrt());
+                let expected = sampled(i, j) / (expected * sampled(j, j).sqrt());
+                assert!(
+                    (correlation - expected).abs() < 0.15,
+                    "{i} {j}: {correlation} {expected}"
+                );
+            }
+        }
+    }
+    // a posterior with a direction which nothing holds has none: the unit matrix is kept
+    let mut files = files_of(&root().join("docs/demo/conversion"));
+    files.insert(
+        "observables.tsv".into(),
+        b"observableId\tobservableFormula\tnoiseFormula\tnoiseDistribution
+obs_a\tA + B\t0.04\tnormal
+obs_b\tA + B\t0.04\tnormal
+"
+        .to_vec(),
+    );
+    let executor = Executor::new(plan_of(&files)).unwrap();
+    assert!(executor.laplace_covariance(&[0.6, 0.25]).unwrap().is_none());
+    let answer = executor
+        .sample(&[vec![0.6, 0.25]], &nuts_of(20, 20))
+        .unwrap();
+    assert_eq!(answer.chains.iterations, 20);
+}
+
+#[test]
+fn a_start_without_a_gradient_and_a_tell_of_densities_are_refused_by_nuts() {
+    let plan = conversion();
+    let executor = Executor::new(plan.clone()).unwrap();
+    // settings of another method
+    let refused = executor
+        .sample(
+            &[vec![0.5, 0.3]],
+            &SampleSettings {
+                tempering: Some(TemperingSettings::default()),
+                ..nuts_of(10, 10)
+            },
+        )
+        .unwrap_err();
+    assert!(refused.to_string().contains("tempering"), "{refused}");
+    // a gradient sampler is told the results of its simulations
+    let mut asking = SampleAsking::new(&plan, &[vec![0.5, 0.3]], &nuts_of(10, 10)).unwrap();
+    assert!(asking.sampling().gradients());
+    let SampleAsk::Simulate(simulations) = asking.ask() else {
+        panic!("the starts are asked");
+    };
+    assert_eq!(simulations.len(), 2, "the start of every chain");
+    assert_eq!(simulations[0].request.sensitivities, ["k1", "k2"]);
+    // a start whose simulation fails names the failure
+    let failed = vec![Err("no steps".to_string()); 2];
+    let refused = asking.tell(&failed).unwrap_err().to_string();
+    assert!(
+        refused.contains("the start 0 has no finite log posterior and gradient")
+            && refused.contains("no steps"),
+        "{refused}"
+    );
 }
 
 /// The best fit of a plan.
@@ -184,6 +517,11 @@ fn a_sampling_is_the_same_on_any_number_of_threads() {
         assert_eq!(one.chains, four.chains, "{}", method.name());
         assert_eq!(one.values, four.values);
     }
+    let settings = nuts_of(60, 60);
+    let one = sampled_on(1, &plan, &x, &settings);
+    let four = sampled_on(4, &plan, &x, &settings);
+    assert_eq!(one.chains, four.chains, "nuts");
+    assert_eq!(one.values, four.values);
 }
 
 /// The models of a plan loaded as the executor loads them.
@@ -258,6 +596,37 @@ fn the_chains_of_a_page_are_the_ones_of_the_batch_to_the_bit() {
         let n = stopped.chains.iterations + 1;
         assert!(n > 20 && n < 60, "{} {n}", method.name());
         for (a, b) in stopped.chains.chains.iter().zip(&native.chains.chains) {
+            assert_eq!(a.x[..], b.x[..n]);
+        }
+    }
+}
+
+#[test]
+fn the_chains_of_nuts_of_a_page_are_the_ones_of_the_batch_to_the_bit() {
+    // the priors and the estimated noise, whose gradients read every part of a sensitivity
+    for plan in [with_priors(), plan_of(&with_noise())] {
+        let executor = Executor::new(plan.clone()).unwrap();
+        let x = executor.plan().nominal();
+        let settings = nuts_of(80, 60);
+        let native = executor
+            .sample(std::slice::from_ref(&x), &settings)
+            .unwrap();
+        let page = asked(&plan, std::slice::from_ref(&x), &settings, None);
+        assert_eq!(page.chains, native.chains);
+        assert_eq!(page.values, native.values);
+        assert_eq!(page.settings, native.settings);
+        assert!(page.chains.nuts.is_some());
+        // a page which stops during the adaptation has the starts, and one which stops after
+        // it the iterations all chains completed, the start of the chains of the batch
+        let early = asked(&plan, std::slice::from_ref(&x), &settings, Some(20));
+        assert!(early.chains.stopped);
+        assert_eq!(early.chains.iterations, 0);
+        let asks = native.chains.evaluations / 2;
+        let late = asked(&plan, std::slice::from_ref(&x), &settings, Some(asks - 20));
+        assert!(late.chains.stopped);
+        let n = late.chains.iterations + 1;
+        assert!(n > 1 && n < 81, "{n}");
+        for (a, b) in late.chains.chains.iter().zip(&native.chains.chains) {
             assert_eq!(a.x[..], b.x[..n]);
         }
     }
