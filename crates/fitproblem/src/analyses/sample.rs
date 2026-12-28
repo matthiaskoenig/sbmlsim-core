@@ -25,7 +25,9 @@
 //! where there are none (a host which simulates the conditions itself, as a page does). A
 //! batch of it is the next leapfrog step of every chain: the residuals of its points are one
 //! call of the source and their sensitivities another, so the chains are simulated next to
-//! each other.
+//! each other. Its mass matrix starts at the covariance of the Laplace approximation of the
+//! parameter set ([`super::posterior_laplace`]) where there is one, and at the unit matrix
+//! otherwise.
 
 use serde::{Deserialize, Serialize};
 
@@ -274,6 +276,16 @@ pub fn posterior_sample(
             ))));
         }
         let mut sampler = NutsSampler::new(settings, &lower, &upper, &starts).map_err(refused)?;
+        // the mass matrix starts at the covariance of the Laplace approximation of the
+        // parameter set, where it has one: the scales and the correlations of the parameters
+        // the adaptation would otherwise find from the unit matrix
+        match super::posterior_laplace(analyses, source, set, None, &Default::default()) {
+            Ok(laplace) => {
+                sampler.start_at_covariance(&laplace.covariance);
+            }
+            Err(Miss::Pending) => return Err(Miss::Pending),
+            Err(Miss::Failed(_)) => {}
+        }
         while let Ask::Evaluate(points) = sampler.ask() {
             let answers = target.gradients(source, &points, &lower, &upper)?;
             sampler.tell(&answers).map_err(refused)?;

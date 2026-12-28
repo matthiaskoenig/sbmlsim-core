@@ -199,6 +199,27 @@ impl Metric {
         }
     }
 
+    /// The metric of a covariance of the free parameters, row major: its diagonal or the
+    /// whole of it; `None` of a covariance which is not positive definite.
+    fn of(covariance: &[f64], d: usize, of: MassMatrix) -> Option<Metric> {
+        match of {
+            MassMatrix::Diagonal => {
+                let variances: Vec<f64> = (0..d).map(|j| covariance[j * d + j]).collect();
+                variances
+                    .iter()
+                    .all(|v| v.is_finite() && *v > 0.0)
+                    .then_some(Metric::Diagonal(variances))
+            }
+            MassMatrix::Dense => {
+                let factor = sbmlsim_stats::linalg::cholesky(covariance, d)?;
+                Some(Metric::Dense {
+                    covariance: covariance.to_vec(),
+                    factor,
+                })
+            }
+        }
+    }
+
     /// The velocity of a momentum, the inverse of the mass matrix times it.
     fn velocity(&self, r: &[f64]) -> Vec<f64> {
         match self {
@@ -1050,6 +1071,45 @@ impl NutsSampler {
         })
     }
 
+    /// Starts the mass matrix of every chain at a covariance of the parameters in the box
+    /// (`rows` of one value per parameter), instead of the unit matrix: what a host knows of
+    /// the density before the sampling, as the covariance of the Laplace approximation of a
+    /// posterior, with which the adaptation starts at the scales and the correlations of the
+    /// parameters and its first step sizes are the ones of the density. The covariance is
+    /// mapped to the unbounded space at the start of every chain; the windows of the
+    /// adaptation replace it by the one of the draws.
+    ///
+    /// `false`, with the unit matrix kept, of a covariance which is not one finite row per
+    /// parameter or not positive definite, and of a sampler whose starts were told.
+    pub fn start_at_covariance(&mut self, rows: &[Vec<f64>]) -> bool {
+        let d = self.space.lower.len();
+        if rows.len() != d || rows.iter().any(|row| row.len() != d) {
+            return false;
+        }
+        let mut metrics = Vec::with_capacity(self.chains.len());
+        for chain in &self.chains {
+            let (Stage::Start, Some(pending)) = (&chain.stage, &chain.pending) else {
+                return false;
+            };
+            // the derivative of the box in the free parameters at the start
+            let mut covariance = vec![0.0; d * d];
+            for i in 0..d {
+                for j in 0..d {
+                    let value = 0.5 * (rows[i][j] + rows[j][i]);
+                    covariance[i * d + j] = value / (pending.slope[i] * pending.slope[j]);
+                }
+            }
+            let Some(metric) = Metric::of(&covariance, d, self.nuts.mass_matrix) else {
+                return false;
+            };
+            metrics.push(metric);
+        }
+        for (chain, metric) in self.chains.iter_mut().zip(metrics) {
+            chain.metric = metric;
+        }
+        true
+    }
+
     /// The settings with the defaults of the method filled in.
     #[must_use]
     pub fn settings(&self) -> &SampleSettings {
@@ -1501,6 +1561,67 @@ mod tests {
             gradients(&dense),
             gradients(&diagonal)
         );
+    }
+
+    #[test]
+    fn a_covariance_of_the_host_starts_the_mass_matrix() {
+        // the covariance of the target: the first step size is the one of a unit normal, and
+        // a short adaptation of the step size alone samples the target
+        let covariance = vec![vec![0.25, 0.8], vec![0.8, 4.0]];
+        let run = |mass_matrix, known: bool| {
+            let settings = SampleSettings {
+                samples: 1000,
+                nuts: Some(NutsSettings {
+                    mass_matrix,
+                    tune: 15,
+                    ..NutsSettings::default()
+                }),
+                ..settings(mass_matrix)
+            };
+            let mut sampler = NutsSampler::new(
+                &settings,
+                &[-50.0, f64::NEG_INFINITY],
+                &[50.0, f64::INFINITY],
+                &[vec![0.1, -0.2]],
+            )
+            .unwrap();
+            if known {
+                assert!(sampler.start_at_covariance(&covariance));
+            }
+            while let Ask::Evaluate(points) = sampler.ask() {
+                sampler.tell(&correlated(&points).unwrap()).unwrap();
+            }
+            sampler.chains()
+        };
+        let gradients =
+            |chains: &Chains| chains.nuts.as_ref().unwrap().gradients.iter().sum::<u64>();
+        let (unit, known) = (run(MassMatrix::Dense, false), run(MassMatrix::Dense, true));
+        assert!(2 * gradients(&known) < gradients(&unit));
+        assert!(known.diagnostics.ess.iter().all(|ess| *ess > 2000.0));
+        for (j, sd) in [(0, 0.5), (1, 2.0)] {
+            let (mean, spread) = moments(&known, j);
+            assert!(mean.abs() < 0.1 * sd, "{j}: mean {mean}");
+            assert!((spread / sd - 1.0).abs() < 0.1, "{j}: sd {spread}");
+        }
+        // the variances of the covariance for a diagonal mass matrix
+        let diagonal = run(MassMatrix::Diagonal, true);
+        assert!(gradients(&diagonal) < gradients(&run(MassMatrix::Diagonal, false)));
+        // what is no covariance of the parameters is not taken, nor one after the starts
+        let mut sampler = NutsSampler::new(
+            &settings(MassMatrix::Dense),
+            &[-50.0, -50.0],
+            &[50.0, 50.0],
+            &[vec![0.1, -0.2]],
+        )
+        .unwrap();
+        assert!(!sampler.start_at_covariance(&[vec![1.0, 2.0], vec![2.0, 1.0]]));
+        assert!(!sampler.start_at_covariance(&[vec![1.0]]));
+        assert!(!sampler.start_at_covariance(&[vec![f64::NAN, 0.0], vec![0.0, 1.0]]));
+        let Ask::Evaluate(points) = sampler.ask() else {
+            panic!("the starts are asked");
+        };
+        sampler.tell(&correlated(&points).unwrap()).unwrap();
+        assert!(!sampler.start_at_covariance(&covariance));
     }
 
     #[test]

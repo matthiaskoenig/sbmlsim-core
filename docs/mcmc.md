@@ -121,9 +121,11 @@ The chains start at `starts` or at the parameter set. A point whose simulations 
 | `tune` | 500 | the iterations of the adaptation before the samples of a chain, which are no samples; fewer than 20 adapt the step size alone |
 | `max_depth` | 8 | the depth of the tree of an iteration, which takes fewer than `2^max_depth` gradients |
 | `target_accept` | 0.8 | the acceptance rate the step size adapts to |
-| `mass_matrix` | `diagonal` | `diagonal`, the variance of every parameter, or `dense`, the covariance of the draws, for correlated parameters |
+| `mass_matrix` | `dense` | `dense`, the covariance of the draws, which follows the correlations of the parameters of a model, or `diagonal`, the variance of every parameter, for a posterior of very many parameters |
 
 The sampler samples an unbounded space, so a parameter of two finite bounds is sampled by the logit of its place between them (one finite bound: the logarithm of its distance from it) with the derivative of that map in the density; the samples are the ones of the density in the box. The answer has `nuts`: the iterations `tuned`, and per chain the `divergences` (samples whose trajectory diverged; more than a few say the sampler does not follow the posterior there, raise `target_accept`), the `step_size` and the `gradients` evaluated. The `acceptance` of a chain is the mean acceptance rate of the leapfrog steps of its samples.
+
+**It starts at the Laplace approximation.** The mass matrix of every chain starts at the covariance of the [Laplace approximation](fitproblem.md#the-analyses-of-a-document) of the parameter set, so the first step sizes are already the ones of the scales and the correlations of the posterior and the adaptation refines them with the draws; a parameter set which has no such approximation (a direction neither the data nor the priors constrain) starts at the unit matrix. On a posterior of two parameters of a correlation of -0.98 this is a quarter of the gradients of an iteration and three times the effective samples.
 
 **One batch per step.** The tree of an iteration is built a leapfrog step at a time ([Phan et al. 2019](references.md#phan2019)), so a batch of the sampler is the next step of every chain: the residuals of its points are one batch of the engine and their sensitivities another, and the chains are simulated next to each other on its threads. The chains advance independently, so one whose trajectories are shorter completes earlier, and a sampling which is stopped has the samples of the iterations all chains completed.
 

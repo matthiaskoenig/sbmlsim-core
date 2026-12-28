@@ -772,7 +772,7 @@ def test_the_samples_of_the_posterior_of_a_document(method: str) -> None:
     assert np.all(np.abs(spread / sd - 1) < 0.4)
     if method == "nuts":
         assert sample["nuts"]["tuned"] == 200
-        assert sample["settings"]["nuts"]["mass_matrix"] == "diagonal"
+        assert sample["settings"]["nuts"]["mass_matrix"] == "dense"
     else:
         assert "nuts" not in sample
     # the settings of another method are refused naming it

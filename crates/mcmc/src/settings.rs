@@ -140,10 +140,11 @@ pub struct SampleSettings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MassMatrix {
-    /// A scale per parameter.
-    #[default]
+    /// The variance of every parameter, for a posterior of very many parameters.
     Diagonal,
-    /// The covariance of the draws, for a posterior of correlated parameters.
+    /// The covariance of the draws, which follows the correlations of the parameters of a
+    /// model: the default.
+    #[default]
     Dense,
 }
 
@@ -171,7 +172,7 @@ impl Default for NutsSettings {
             tune: 500,
             max_depth: 8,
             target_accept: 0.8,
-            mass_matrix: MassMatrix::Diagonal,
+            mass_matrix: MassMatrix::Dense,
         }
     }
 }
