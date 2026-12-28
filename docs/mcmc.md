@@ -157,7 +157,7 @@ The sampler samples an unbounded space, so a parameter of two finite bounds is s
 
 **The same chains everywhere.** The draws are the streams of sbmlsim-core and every function is the one of libm, as for the other samplers, so a seed gives the same chains on any number of threads, and for a log density of the same bits on every target (the tests hold the hashes of chains natively and under wasmtime).
 
-**It needs the sensitivities.** The sampler is refused (kind `unsupported`) for a problem whose curves carry no forward sensitivities, naming why, and for a host which simulates the conditions itself (a page), whose tables carry none. A point whose simulations or sensitivities fail to integrate is a divergence.
+**It needs the sensitivities.** The sampler is refused (kind `unsupported`) for a problem whose curves or conditions carry no forward sensitivities (a value the host derives, an observable of the host, an interpolation over another column than the time on the steps of the integrator), naming why; the other samplers sample such a problem. A host which simulates the conditions itself (a page) is asked for the simulations with their sensitivities. A point whose simulations or sensitivities fail to integrate is a divergence.
 
 ## In Rust
 
