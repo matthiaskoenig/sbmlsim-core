@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["sbmlutils-core", "third_party/roxmltree"]
+exclude = ["sbmlutils-core", "third_party/roxmltree", "crates/burn-tch"]
 members = [
     "crates/abi",
     "crates/document",
@@ -118,5 +118,8 @@ opt-level = 3
 # the standard library under its name instead, see `crates/web-time`
 [patch.crates-io]
 web-time = { path = "crates/web-time" }
+# the LibTorch backend of burn, which nothing here builds and which locks a vulnerable zip,
+# see `crates/burn-tch`
+burn-tch = { path = "crates/burn-tch" }
 # Keep transitive users on the same XML node implementation.
 roxmltree = { path = "third_party/roxmltree" }

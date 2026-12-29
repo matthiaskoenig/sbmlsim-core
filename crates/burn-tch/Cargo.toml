@@ -1,0 +1,16 @@
+[package]
+# the LibTorch backend of burn, left out: see `src/lib.rs`
+name = "burn-tch"
+# the version of burn-tch which burn-dispatch asks for, which `[patch.crates-io]` of the
+# workspace replaces with this crate; raise it together with burn-core
+version = "0.22.1"
+edition = "2024"
+publish = false
+license = "MIT"
+authors = ["Matthias König"]
+description = "The place of the LibTorch backend of burn, which sbmlsim-core does not use"
+
+[features]
+default = ["std"]
+std = []
+tracing = []
