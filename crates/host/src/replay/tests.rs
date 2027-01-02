@@ -60,7 +60,9 @@ fn columns_and_remainder_lanes_follow_their_own_gain() {
     for (r, t) in requests.iter().zip(tables) {
         let gain = r.preinit[0].1;
         assert_eq!(t.columns, r.selections);
-        for row in t.values.chunks_exact(4) {
+        let (rows, remainder) = t.values.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        for row in rows {
             assert_eq!(row[1], 1.);
             assert!((row[2] - gain * row[0]).abs() < 1e-9);
             assert!((row[3] - gain * (1. + row[0])).abs() < 1e-9);
