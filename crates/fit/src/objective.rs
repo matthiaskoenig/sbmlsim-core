@@ -54,17 +54,19 @@ impl Objective for ProblemObjective<'_> {
     type Error = FitError;
 
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
-        if let Some(noise) = &mut self.noise
-            && let Some(rows) = noise.probes(points)?
-        {
-            return Ok(rows);
+        match &mut self.noise {
+            Some(noise) => Ok(noise
+                .probes(points)?
+                .into_iter()
+                .map(|(rows, _)| rows)
+                .collect()),
+            None => self.problem.residuals_many(points),
         }
-        self.problem.residuals_many(points)
     }
 
     fn trial(&mut self, x: &[f64]) -> Result<Vec<f64>, FitError> {
         match &mut self.noise {
-            Some(noise) => noise.trial(x),
+            Some(noise) => Ok(noise.trial(x)?.0),
             None => self.problem.residuals(x),
         }
     }

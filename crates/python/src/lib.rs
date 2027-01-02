@@ -110,6 +110,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // pending then would abort that import as a panic; build one here, where none of ours can
     // be pending, so a Ctrl-C during the first batch is a KeyboardInterrupt
     drop(numpy::PyArray1::<f64>::zeros(m.py(), 0, false));
+    m.add("REPLAY_RATE_RULES", true)?;
     m.add("MODEL_CONTRACT", MODEL_CONTRACT)?;
     m.add("SIMULATION_CONTRACT", SIMULATION_CONTRACT)?;
     m.add("FIT_CONTRACT", sbmlsim_fit::FIT_CONTRACT)?;

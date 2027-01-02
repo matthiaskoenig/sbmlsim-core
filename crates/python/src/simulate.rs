@@ -518,6 +518,20 @@ impl BatchExecutor {
         py.detach(|| state.pool.ensure(requests.len()))
             .map_err(batch_error)?;
         let workers = state.pool.workers().expect("the pool of a batch which ran");
+        if requests.len() > 1
+            && requests[0].settings.replay_rate_rules
+            && matches!(requests[0].output, sbmlsim_abi::Output::IntegratorSteps)
+            && let Some(results) = py.detach(|| {
+                workers
+                    .model()
+                    .instantiate_native()
+                    .ok()?
+                    .rate_rule_batch(requests)
+            })
+        {
+            py.check_signals()?;
+            return Ok(results.into_iter().map(Ok).collect());
+        }
         py.detach(|| {
             workers.map_fed(
                 requests.len(),

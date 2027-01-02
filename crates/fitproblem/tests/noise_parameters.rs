@@ -341,6 +341,91 @@ fn trf_falls_back_when_the_scale_cannot_be_proven_static() {
 }
 
 #[test]
+fn failed_noise_trials_propagate_the_flag_and_expire_after_one_batch() {
+    use sbmlsim_fit::profiling::NoiseTrial;
+    use sbmlsim_fitproblem::analyses::{Of, Source};
+    let (mut document, models) = document();
+    // Leave the nominal rate simulatable when preparing the problem. A
+    // much faster decay exhausts the step budget before the first sample.
+    document.groups[0].scan.settings.maximum_num_steps = 200;
+    let built = build(&document, &models).unwrap();
+    let analyses = Analyses::new(&document, &built).unwrap();
+    let mut engines = Engines::new(&analyses, loaded(&built.cost), None, Some(1), None);
+    let points = [0.1_f64, 0.2].map(|s| analyses.engine_point(&[1e6_f64.log10(), s.log10()]));
+    let expected = engines.residuals(Of::Cost, &points).unwrap();
+    assert!(expected.iter().all(|row| row.failed));
+    let problem = engines.profile_cost().unwrap();
+    let mut trial = NoiseTrial::new(problem).unwrap();
+    assert_eq!(
+        trial.trial(&points[0]).unwrap(),
+        (expected[0].values.clone(), true)
+    );
+    let before = problem.simulations();
+    let probes = trial.probes(&points[1..]).unwrap();
+    assert_eq!(probes, [(expected[1].values.clone(), true)]);
+    assert_eq!(problem.simulations(), before);
+    assert_eq!(trial.probes(&points[1..]).unwrap(), probes);
+    assert!(problem.simulations() > before);
+}
+
+/// A host without a native cost problem recomputes every difference batch.
+/// Compare against that path, including the case where the noise itself is held.
+#[test]
+fn profile_walks_reuse_accepted_noise_trials_only_with_free_noise() {
+    use sbmlsim_fitproblem::analyses::{Miss, Of, Rows, Source, profile_likelihood};
+
+    struct Host<'a>(&'a mut Engines);
+    impl Source for Host<'_> {
+        fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
+            self.0.residuals(of, points)
+        }
+
+        fn sensitivities(&mut self, point: &[f64]) -> Result<Vec<f64>, Miss> {
+            self.0.sensitivities(point)
+        }
+    }
+
+    let (document, models) = document();
+    let built = build(&document, &models).unwrap();
+    let analyses = Analyses::new(&document, &built).unwrap();
+    let models = loaded(&built.cost);
+    let set = ParameterSet {
+        sid: "fit".to_string(),
+        values: Ordered(vec![
+            ("k".to_string(), RATE),
+            ("sigma_s".to_string(), SIGMA),
+        ]),
+    };
+    let settings = ProfileSettings {
+        max_points: 5,
+        ..ProfileSettings::default()
+    };
+    for pid in ["k", "sigma_s"] {
+        let pids = [pid.to_string()];
+        let run = |source: &mut dyn Source| {
+            profile_likelihood(&analyses, source, &set, &settings, &pids).unwrap()
+        };
+        let engines = |n| Engines::new(&analyses, models.clone(), None, Some(n), None);
+        let mut host = engines(1);
+        let baseline = run(&mut Host(&mut host));
+        let reference = host.profile_cost().unwrap().simulations();
+        for workers in [1, 2] {
+            let mut native = engines(workers);
+            assert_eq!(run(&mut native), baseline);
+            let count = native.profile_cost().unwrap().simulations();
+            if pid == "k" {
+                assert!(
+                    count < reference,
+                    "{count} integrations, expected fewer than {reference}"
+                );
+            } else {
+                assert_eq!(count, reference);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_fit_recovers_the_shared_noise_of_synthetic_data() {
     let (document, models) = document();
     let options: FitOptions = serde_json::from_value(json!({"seed": 7, "size": 3})).unwrap();

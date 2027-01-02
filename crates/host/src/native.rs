@@ -39,6 +39,7 @@ use crate::{MAX_MEMORY_BYTES, MemoryLimit, Runtime, linker_without_wasi, wasm_ad
 /// A model loaded into the native engine ([`Runtime::instantiate_native`],
 /// [`crate::LoadedModel::instantiate_native`]).
 pub struct NativeInstance {
+    pub(crate) equations: Option<Arc<sbmlsim_ir::Model>>,
     engine: sbmlsim_engine::Engine,
     store: StoreHandle,
     /// The loaded model this instance is of, which a prepared request is checked against.
@@ -109,6 +110,17 @@ impl NativeInstance {
     ) -> Result<SimulationResult, EngineError> {
         self.store.begin();
         let plan = self.plan_of(prepared)?;
+        let input = &prepared.inner;
+        if input.request.settings.replay_rate_rules
+            && matches!(input.request.output, sbmlsim_abi::Output::Times(_))
+            && let Some(trajectory) = input.replay.get_or_init(|| {
+                crate::replay::Trajectory::prepare(self, &input.request, &input.varying)
+                    .map(Box::new)
+            })
+            && let Some(result) = trajectory.evaluate(values)
+        {
+            return Ok(result);
+        }
         self.engine.simulate_prepared_at(&plan, values, point)
     }
 
@@ -230,6 +242,11 @@ fn native_instance(loaded: &crate::LoadedModel) -> anyhow::Result<NativeInstance
         .map_err(|e| anyhow::anyhow!("{e}"))?
         .with_max_output_values(max_memory / size_of::<f64>());
     Ok(NativeInstance {
+        equations: match &loaded.code {
+            crate::ModelCode::Native(code) => code.equations.clone(),
+            #[cfg(feature = "wasm-runtime")]
+            crate::ModelCode::Wasm(_) => None,
+        },
         engine,
         store,
         identity: loaded.identity().clone(),

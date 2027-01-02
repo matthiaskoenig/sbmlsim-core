@@ -7,7 +7,7 @@ use super::{FitError, JacobianChoice, NoiseKind, NoiseScale, Problem, Shot, meas
 /// For a direct observation the likelihood can be evaluated from the selected
 /// value alone. Interpolation also needs the weights at the actual sample times,
 /// so those curves and any model with a dynamic scale keep the normal batch.
-pub(crate) struct NoiseTrial<'a> {
+pub struct NoiseTrial<'a> {
     problem: &'a Problem,
     physical: Vec<usize>,
     scales: Vec<Vec<(NoiseKind, &'a NoiseScale)>>,
@@ -22,7 +22,10 @@ struct Predictions {
 }
 
 impl<'a> NoiseTrial<'a> {
-    pub(crate) fn new(problem: &'a Problem) -> Option<Self> {
+    /// Prepare one walk's workspace if the noise scales are static and every
+    /// residual is a direct observation. Other problems keep the ordinary batch.
+    #[must_use]
+    pub fn new(problem: &'a Problem) -> Option<Self> {
         let plan = problem.noise.as_ref()?;
         if problem.jacobian != JacobianChoice::DifferenceQuotient
             || problem.inner.is_some()
@@ -61,8 +64,13 @@ impl<'a> NoiseTrial<'a> {
         })
     }
 
-    /// The caller discards rejected trials before the next request.
-    pub(crate) fn trial(&mut self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+    /// Evaluate a trial, replacing any rejected trial. The flag distinguishes a
+    /// failed integration from a finite residual that happens to equal the penalty.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals_failed`].
+    pub fn trial(&mut self, x: &[f64]) -> Result<(Vec<f64>, bool), FitError> {
         self.pending = None;
         let values = self.problem.values(x);
         let shots = self
@@ -99,12 +107,14 @@ impl<'a> NoiseTrial<'a> {
 
     /// Consume the trial once. The coupled model runs for all other columns,
     /// preserving the optimizer's order even when the scales come first.
-    pub(crate) fn probes(
-        &mut self,
-        points: &[Vec<f64>],
-    ) -> Result<Option<Vec<Vec<f64>>>, FitError> {
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals_failed`], which evaluates the whole batch when
+    /// there is no trial (for instance the initial difference quotient).
+    pub fn probes(&mut self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, FitError> {
         let Some(trial) = self.pending.take() else {
-            return Ok(None);
+            return self.problem.residuals_failed(points);
         };
         let mut solve = vec![];
         let mut rows = Vec::with_capacity(points.len());
@@ -121,20 +131,21 @@ impl<'a> NoiseTrial<'a> {
                 rows.push(None);
             }
         }
-        let mut solved = self.problem.residuals_many(&solve)?.into_iter();
-        Ok(Some(
-            rows.into_iter()
-                .map(|r| r.unwrap_or_else(|| solved.next().expect("one solve per physical probe")))
-                .collect(),
-        ))
+        let mut solved = self.problem.residuals_failed(&solve)?.into_iter();
+        Ok(rows
+            .into_iter()
+            .map(|r| r.unwrap_or_else(|| solved.next().expect("one solve per physical probe")))
+            .collect())
     }
 
-    pub(crate) fn discard(&mut self) {
+    /// Release any unconsumed predictions at the end of a step.
+    pub fn discard(&mut self) {
         self.pending = None;
     }
 
-    fn score(&self, trial: &Predictions, values: &[f64]) -> Vec<f64> {
+    fn score(&self, trial: &Predictions, values: &[f64]) -> (Vec<f64>, bool) {
         let mut out = vec![0.0; self.problem.n_residuals];
+        let mut failed = false;
         for ((point, scales), observations) in self
             .problem
             .points
@@ -143,6 +154,7 @@ impl<'a> NoiseTrial<'a> {
             .zip(&trial.observations)
         {
             let Some(data) = observations else {
+                failed = true;
                 point.write_failed(&mut out);
                 continue;
             };
@@ -163,6 +175,6 @@ impl<'a> NoiseTrial<'a> {
         // No inner problem or host observables on this path. Apply the same
         // residual loss, leaving the priors alone.
         self.problem.finish(values, &mut out, &[]);
-        out
+        (out, failed)
     }
 }

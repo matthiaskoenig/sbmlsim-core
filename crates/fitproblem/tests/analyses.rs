@@ -1397,3 +1397,65 @@ fn a_predictive_check_simulates_the_groups_of_its_mappings_alone() {
         );
     }
 }
+
+/// A measurement at the end of the short arm precedes a dose in the long arm.
+/// Measurements at earlier doses see the state after the dose in both arms.
+#[test]
+fn subjects_share_only_compatible_dose_prefixes() {
+    use sbmlsim_fitproblem::analyses::{Of, Source};
+    use serde_json::json;
+
+    let case = Case::read("toy_decay");
+    let models = case.models();
+    let mut doc = case.problem()["problem"].clone();
+    doc["settings"]["data_at_change"] = json!("after");
+    doc["parameters"][0]["groups"] = json!([0, 1]);
+    let group = doc["groups"][0].clone();
+    doc["groups"].as_array_mut().unwrap().push(group);
+    doc["groups"][1]["id"] = json!("ToyDecay|short");
+    doc["groups"][1]["simulation"] = json!("short");
+    doc["groups"][1]["mappings"] = json!([1]);
+    let mapping = doc["mappings"][0].clone();
+    doc["mappings"].as_array_mut().unwrap().push(mapping);
+    doc["mappings"][1]["id"] = json!("ToyDecay.short");
+    doc["mappings"][1]["mapping"] = json!("short");
+    doc["mappings"][1]["group"] = json!(1);
+    doc["mappings"][1]["data"]["x"] = json!([0, 1, 2, 3, 4]);
+    for (group, end) in [(0, 8), (1, 4)] {
+        let sim = &mut doc["groups"][group]["scan"]["scan"]["simulation"];
+        sim["end"] = json!(end);
+        sim["steps"] = Value::Null;
+        let times: Vec<_> = (0..end).collect();
+        sim["changes"] = json!([{"times": times, "values": {"A": 1.0}}]);
+    }
+    let variability = serde_json::from_value(json!({"factors": {}})).unwrap();
+    let evaluate = |doc: &Value, indices: Option<&[usize]>| {
+        let document = serde_json::from_value(doc.clone()).unwrap();
+        let built = build(&document, &models).unwrap();
+        let analyses = Analyses::new(&document, &built)
+            .unwrap()
+            .with_variability(&models, &variability, indices)
+            .unwrap();
+        let mut engines = Engines::new(
+            &analyses,
+            loaded(&built.cost),
+            built.evaluation.as_ref().ok().map(loaded),
+            Some(1),
+            None,
+        );
+        let rows = engines.residuals(Of::Subjects, &[vec![0.2]]).unwrap();
+        assert!(!rows[0].failed);
+        (
+            analyses.request(Of::Subjects).unwrap().conditions.len(),
+            rows[0].values.clone(),
+        )
+    };
+    let (n, together) = evaluate(&doc, None);
+    let mut separate = evaluate(&doc, Some(&[0])).1;
+    separate.extend(evaluate(&doc, Some(&[1])).1);
+    assert_eq!(together, separate);
+    assert!(together[2] > together[9]);
+    assert_eq!(n, 1);
+    doc["groups"][1]["scan"]["scan"]["simulation"]["changes"][0]["values"]["A"] = json!(2.0);
+    assert_eq!(evaluate(&doc, None).0, 2);
+}

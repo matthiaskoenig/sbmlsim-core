@@ -189,6 +189,43 @@ fn first_steps(
         .collect())
 }
 
+#[cfg(feature = "native")]
+impl super::CostSource for sbmlsim_fit::profiling::NoiseTrial<'_> {
+    fn cost_rows(&mut self, points: &[Vec<f64>]) -> Result<Vec<super::Rows>, Miss> {
+        Ok(self
+            .probes(points)?
+            .into_iter()
+            .map(|(values, failed)| super::Rows { values, failed })
+            .collect())
+    }
+
+    fn cost_trial(&mut self, point: Vec<f64>) -> Result<super::Rows, Miss> {
+        let (values, failed) = self.trial(&point)?;
+        Ok(super::Rows { values, failed })
+    }
+
+    fn completed(&mut self) {
+        self.discard();
+    }
+}
+
+/// Each direction owns its trial and consumes it before the next step. The cost
+/// adapter still converts units and puts the engine rows in document order.
+#[cfg(feature = "native")]
+fn native_walk(
+    analyses: &Analyses,
+    mut problem: &sbmlsim_fit::Problem,
+    scans: &Scans,
+    scan: &mut Scan,
+) -> Result<(), Miss> {
+    let mut trial = sbmlsim_fit::profiling::NoiseTrial::new(problem);
+    let source: &mut dyn super::CostSource = match &mut trial {
+        Some(noise) => noise,
+        None => &mut problem,
+    };
+    scan.run(scans, &mut CostResiduals { analyses, source })
+}
+
 /// Walk independent sides on the same worker pool as their condition evaluations.
 /// Each step still depends on the preceding point of its own side. Indexed collection
 /// keeps errors in request order, just as the final classification reads both sides
@@ -205,16 +242,7 @@ fn parallel_walks(
     let results: Vec<_> = problem.install(|| {
         walks
             .par_iter_mut()
-            .map(|scan| {
-                let mut source = problem;
-                scan.run(
-                    scans,
-                    &mut CostResiduals {
-                        analyses,
-                        source: &mut source,
-                    },
-                )
-            })
+            .map(|scan| native_walk(analyses, problem, scans, scan))
             .collect()
     });
     results.into_iter().collect()
@@ -355,6 +383,11 @@ pub fn profile_likelihood(
                         ));
                     }
                     continue 'parameter;
+                }
+                #[cfg(feature = "native")]
+                if let Some(problem) = source.profile_cost() {
+                    native_walk(analyses, problem, &scans, scan)?;
+                    continue;
                 }
                 scan.run(&scans, &mut CostResiduals { analyses, source })?;
             }

@@ -245,6 +245,15 @@ impl<S: CostSource + ?Sized> Residuals for CostResiduals<'_, S> {
             .collect())
     }
 
+    fn trial(&mut self, x: &[f64]) -> Result<(Vec<f64>, bool), Miss> {
+        let rows = self.source.cost_trial(self.analyses.engine_point(x))?;
+        Ok((self.analyses.placed(&rows.values)?, rows.failed))
+    }
+
+    fn completed(&mut self) {
+        self.source.completed();
+    }
+
     fn pending(error: &Miss) -> bool {
         matches!(error, Miss::Pending)
     }
