@@ -1136,6 +1136,7 @@ mod tests {
             before_events: false,
             selections: vec!["time".to_string(), "[S]".to_string()],
             settings: IntegratorSettings {
+                replay_rate_rules: true,
                 relative_tolerance: 1e-8,
                 absolute_tolerance: Tolerance::PerState(vec![1e-12, 1e-10]),
                 maximum_num_steps: 500,
