@@ -37,7 +37,7 @@ pub enum Op {
 }
 
 /// An expression over the arguments of a [`crate::FormulaReduction`].
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Expression {
     /// A number.

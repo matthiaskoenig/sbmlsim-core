@@ -225,6 +225,7 @@ impl ModelFns for NativeCode {
 
 /// The compiled functions of a model of a [`NativeRuntime`].
 pub(crate) struct CompiledNative {
+    pub(crate) equations: Option<Arc<sbmlsim_ir::Model>>,
     pub(crate) timeout: Option<std::time::Duration>,
     pub(crate) model: NativeCode,
     /// The backend of the runtime which loaded the model.
@@ -394,6 +395,11 @@ impl NativeRuntime {
                 }
                 Err(error) => return Err(error.into()),
             };
+        let model = Arc::new(model);
+        let equations = (self.timeout.is_none()
+            && jitted.description.n_delays == 0
+            && !model.rate_rules.is_empty())
+        .then(|| model.clone());
         let code = match self.backend {
             NativeBackend::Tiered => {
                 let tier = Arc::new(Tier {
@@ -432,7 +438,14 @@ impl NativeRuntime {
             }
             _ => NativeCode::Single(jitted.model),
         };
-        Ok(self.loaded(jitted.description, code, self.backend, None, None))
+        Ok(self.loaded(
+            jitted.description,
+            code,
+            self.backend,
+            None,
+            None,
+            equations,
+        ))
     }
 
     /// Build or reuse the native library for already generated C (the backend
@@ -457,6 +470,7 @@ impl NativeRuntime {
             backend,
             Some(provenance),
             fallback,
+            None,
         ))
     }
 
@@ -467,6 +481,7 @@ impl NativeRuntime {
         backend: NativeBackend,
         provenance: Option<NativeCProvenance>,
         fallback: Option<String>,
+        equations: Option<Arc<sbmlsim_ir::Model>>,
     ) -> LoadedModel {
         LoadedModel {
             desc: Arc::new(description),
@@ -474,6 +489,7 @@ impl NativeRuntime {
             max_memory: self.max_memory,
             code: ModelCode::Native(Box::new(CompiledNative {
                 timeout: self.timeout,
+                equations,
                 model,
                 backend,
                 provenance,

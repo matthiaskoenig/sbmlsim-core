@@ -439,6 +439,10 @@ impl NegativePropensity {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntegratorSettings {
+    /// Allow a native batch to drive downstream rate rules from a shared
+    /// upstream solution. Unsupported or unverified splits use the full solver.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub replay_rate_rules: bool,
     /// The relative tolerance.
     pub relative_tolerance: f64,
     /// The absolute tolerance.
@@ -525,6 +529,7 @@ pub struct IntegratorSettings {
 impl Default for IntegratorSettings {
     fn default() -> Self {
         Self {
+            replay_rate_rules: false,
             relative_tolerance: 1e-6,
             absolute_tolerance: Tolerance::Scalar(1e-12),
             maximum_num_steps: 20000,

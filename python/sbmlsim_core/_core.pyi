@@ -45,6 +45,7 @@ SCAN_RESULT_CONTRACT: str
 """The contract of the result of a scan, `scanresult/1` (since 0.45.0)."""
 REFERENCES_CONTRACT: str
 """The contract of the request of the references of a design, `references/1` (since 0.46.0)."""
+REPLAY_RATE_RULES: bool
 SIMULATION_CONTRACT: str
 THIRD_PARTY: str
 __version__: str

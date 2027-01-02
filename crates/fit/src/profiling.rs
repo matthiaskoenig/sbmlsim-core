@@ -29,6 +29,8 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::optimize::minimize_data;
+#[cfg(feature = "native")]
+pub use crate::problem::trial::NoiseTrial;
 use crate::{CONVERGED, FitError, Objective, Scale, Settings, numbers};
 
 /// A parameter closer to its bound than this, in the space of the optimizer, is at the bound.
@@ -236,6 +238,19 @@ pub trait Residuals {
     /// An evaluation the host has not told ([`Residuals::pending`]), or an error of the engine.
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, Self::Error>;
 
+    /// Evaluate a trust-region trial. A native walk may keep its unweighted
+    /// predictions for the immediately following difference quotient.
+    ///
+    /// # Errors
+    ///
+    /// As [`Residuals::residuals`].
+    fn trial(&mut self, point: &[f64]) -> Result<(Vec<f64>, bool), Self::Error> {
+        Ok(self.residuals(&[point.to_vec()])?.remove(0))
+    }
+
+    /// The step is complete, including any probes of an accepted trial.
+    fn completed(&mut self) {}
+
     /// Whether an error is an evaluation the host has not told yet, which ends the walk of a
     /// point where it is, instead of a failure, which makes the point a failed point.
     fn pending(error: &Self::Error) -> bool;
@@ -285,6 +300,15 @@ impl<S> Held<'_, S> {
         }
         theta
     }
+
+    fn record(&mut self, point: &[f64], (values, failed): (Vec<f64>, bool)) -> Vec<f64> {
+        if failed {
+            self.failed.insert(key(point));
+        } else if !self.failed.is_empty() {
+            self.failed.remove(&key(point));
+        }
+        values
+    }
 }
 
 impl<S: Residuals> Objective for Held<'_, S> {
@@ -296,15 +320,18 @@ impl<S: Residuals> Objective for Held<'_, S> {
         Ok(embedded
             .iter()
             .zip(evaluated)
-            .map(|(point, (values, failed))| {
-                if failed {
-                    self.failed.insert(key(point));
-                } else if !self.failed.is_empty() {
-                    self.failed.remove(&key(point));
-                }
-                values
-            })
+            .map(|(point, result)| self.record(point, result))
             .collect())
+    }
+
+    fn trial(&mut self, x: &[f64]) -> Result<Vec<f64>, S::Error> {
+        let point = self.embed(x);
+        let result = self.source.trial(&point)?;
+        Ok(self.record(&point, result))
+    }
+
+    fn completed(&mut self) {
+        self.source.completed();
     }
 
     fn sensitive(&self) -> bool {
@@ -438,7 +465,11 @@ impl Scans {
                 (&start, &lower, &upper),
                 0,
                 data,
-            )?;
+            );
+            // Termination and errors can return from the driver before its
+            // usual completed-step hook. The next held value starts afresh.
+            held.completed();
+            let minimum = minimum?;
             let optimum = held.embed(&minimum.x);
             // the residuals of the optimum are the ones the fit evaluated there, whose failure
             // the fit recorded; they are evaluated again only where the optimizer gives none

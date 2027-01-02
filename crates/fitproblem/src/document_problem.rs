@@ -1168,7 +1168,7 @@ impl DocumentProblem {
         };
         let analyses = self
             .analyses
-            .with_variability(&self.inputs, &variability, indices)?;
+            .with_separate_subjects(&self.inputs, &variability, indices)?;
         let mut engines = Self::engines_of(
             &analyses,
             &self.cost,

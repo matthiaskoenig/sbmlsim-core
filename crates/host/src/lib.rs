@@ -59,6 +59,8 @@ mod native;
 #[cfg(feature = "native")]
 mod native_c;
 #[cfg(feature = "native")]
+mod replay;
+#[cfg(feature = "native")]
 mod timed_model;
 #[cfg(feature = "native")]
 pub use native_c::{NativeBackend, NativeCProvenance, NativeRuntime};
@@ -1312,6 +1314,8 @@ pub struct PreparedSimulation {
 
 #[cfg(any(feature = "native", feature = "wasm-runtime"))]
 pub(crate) struct PreparedInner {
+    #[cfg(feature = "native")]
+    replay: std::sync::OnceLock<Option<Box<replay::Trajectory>>>,
     model: Arc<()>,
     #[cfg(feature = "wasm-runtime")]
     input: Vec<u8>,
@@ -1353,6 +1357,8 @@ impl PreparedSimulation {
             .map_err(|error| internal(format!("prepared request serialization failed: {error}")))?;
         Ok(PreparedSimulation {
             inner: Arc::new(PreparedInner {
+                #[cfg(feature = "native")]
+                replay: std::sync::OnceLock::new(),
                 model,
                 #[cfg(feature = "wasm-runtime")]
                 input,
@@ -1587,6 +1593,8 @@ impl Instance {
         let (id, n_values) = self.prepare_guest(&input)?;
         let prepared = PreparedSimulation {
             inner: Arc::new(PreparedInner {
+                #[cfg(feature = "native")]
+                replay: std::sync::OnceLock::new(),
                 model: self.identity.clone(),
                 input,
                 n_values,

@@ -319,14 +319,17 @@ impl Source for Engines {
         self.problem(of)?.cost_rows(points)
     }
 
-    fn parallel_cost(&self) -> Option<&Problem> {
+    fn profile_cost(&self) -> Option<&Problem> {
         // The optimum has already resolved the cost. Host callbacks may carry state
-        // or depend on the order of their calls, so never invoke them concurrently.
+        // or depend on the order of their calls, so never bypass them.
         if self.observe.is_some() || self.deriving.derive.is_some() {
             return None;
         }
-        let problem = self.cost.problem.as_ref()?.as_ref().ok()?;
-        (problem.threads() > 1).then_some(problem)
+        self.cost.problem.as_ref()?.as_ref().ok()
+    }
+
+    fn parallel_cost(&self) -> Option<&Problem> {
+        self.profile_cost().filter(|problem| problem.threads() > 1)
     }
 
     fn sensitivities(&mut self, point: &[f64]) -> Result<Vec<f64>, Miss> {

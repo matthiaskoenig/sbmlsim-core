@@ -36,6 +36,7 @@ mod fisher;
 mod metrics;
 mod posterior;
 mod predictive;
+mod prefixes;
 mod profile;
 mod run;
 mod sample;
@@ -122,6 +123,13 @@ pub trait Source {
     /// [`Miss::Pending`] for points the host has not told, an error of the engine otherwise.
     fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss>;
 
+    /// The resolved native problem for an ordered profile walk that may use
+    /// step-local predictions. Stateful hosts keep the ordinary request path.
+    #[cfg(feature = "native")]
+    fn profile_cost(&self) -> Option<&sbmlsim_fit::Problem> {
+        None
+    }
+
     /// The resolved cost problem when independent profile walks can share its native
     /// batch. Sources which depend on the order of requests keep the serial walk.
     #[cfg(feature = "native")]
@@ -186,6 +194,12 @@ pub trait Source {
 /// directly on the shared, already resolved problem of a parallel walk.
 pub(crate) trait CostSource {
     fn cost_rows(&mut self, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss>;
+
+    fn cost_trial(&mut self, point: Vec<f64>) -> Result<Rows, Miss> {
+        Ok(self.cost_rows(&[point])?.remove(0))
+    }
+
+    fn completed(&mut self) {}
 }
 
 impl<S: Source + ?Sized> CostSource for S {
@@ -399,6 +413,23 @@ impl Analyses {
     /// which a simulation sets by a formula, a parameter of the fit a point of a scan pins, a
     /// target of no value of its model and one of several models of other values.
     pub fn with_variability(
+        &self,
+        models: &[crate::ModelInput],
+        variability: &Variability,
+        indices: Option<&[usize]>,
+    ) -> Result<Analyses, FitProblemError> {
+        let mut analyses = self.with_separate_subjects(models, variability, indices)?;
+        let subjects = analyses
+            .subjects
+            .as_mut()
+            .expect("prepared for the variability");
+        prefixes::share(&mut subjects.request, models);
+        Ok(analyses)
+    }
+
+    /// Keep a separate integration for each condition when callers consume individual
+    /// predictions even if the integration of another condition of the subject failed.
+    pub(crate) fn with_separate_subjects(
         &self,
         models: &[crate::ModelInput],
         variability: &Variability,

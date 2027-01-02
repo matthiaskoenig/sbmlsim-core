@@ -334,7 +334,7 @@ pub struct ConditionRequest {
 
 /// A parameter of a fit whose target a condition holds at a value of its own, see
 /// [`ConditionRequest::pinned`].
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct PinnedRequest {
     /// The position of the parameter in the parameters of the fit.
     pub parameter: usize,
@@ -349,7 +349,7 @@ pub struct PinnedRequest {
 /// The form is linear by its shape, so a jacobian of the sensitivities carries it exactly, by
 /// the chain rule over its terms, see [`crate::Derived`]; an expression carries it by the
 /// chain rule over its derivatives (forward mode).
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct DerivedRequest {
     /// The entity of the model the value is set on, a settable selection, which must be no
     /// parameter of the fit and no other derived value of the same condition.
@@ -372,7 +372,7 @@ pub struct DerivedRequest {
 }
 
 /// One term of a linear form of a derived value, the parameter it reads and its factor.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct TermRequest {
     /// The position of the parameter in the parameters of the fit.
     pub parameter: usize,
